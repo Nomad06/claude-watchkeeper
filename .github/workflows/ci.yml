@@ -33,6 +33,7 @@ jobs:
 
       - name: jq download fallback (checksum-verified)
         run: |
-          # load the whole installer except its last line (main "$@"), then run only the jq step
-          WATCHKEEPER_DIR="$RUNNER_TEMP/wk" bash -c "$(sed '$d' install.sh); install_jq"
+          # the whole installer except its last line (main "$@"), then only the jq step
+          { sed '$d' install.sh; echo 'install_jq'; } > "$RUNNER_TEMP/jq-step.sh"
+          WATCHKEEPER_DIR="$RUNNER_TEMP/wk" bash "$RUNNER_TEMP/jq-step.sh"
           "$RUNNER_TEMP/wk/bin/jq" --version
