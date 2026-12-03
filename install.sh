@@ -1,0 +1,311 @@
+#!/usr/bin/env bash
+# Claude Watchkeeper installer
+#
+#   curl -fsSL https://raw.githubusercontent.com/Nomad06/claude-watchkeeper/main/install.sh | bash
+#
+# Options (when piping, put them after `bash -s --`):
+#   --yes          don't ask anything
+#   --no-menubar   only the Claude Code plugin, no menu-bar item
+#   --uninstall    remove watchkeeper (keeps SwiftBar and saved session data)
+#   --purge        with --uninstall: also delete saved session data
+#
+# What it changes:
+#   - Claude Code: adds the "claude-watchkeeper" plugin source and the "watchkeeper" plugin
+#   - ~/.claude/watchkeeper/: session status files, plus a private copy of jq if you have none
+#   - macOS menu bar: installs SwiftBar (free, open-source) if missing and adds one plugin file
+# Nothing is sent anywhere: no account, no telemetry, no network use after installing.
+
+set -euo pipefail
+
+REPO="Nomad06/claude-watchkeeper"
+MARKET="claude-watchkeeper"
+PLUGIN="watchkeeper@$MARKET"
+WK_HOME="${WATCHKEEPER_DIR:-$HOME/.claude/watchkeeper}"
+SWIFTBAR_ID="${WATCHKEEPER_SWIFTBAR_ID:-com.ameba.SwiftBar}"   # override only for tests
+STUB="watchkeeper.30s.sh"
+STUB_MARK="installed-by: claude-watchkeeper"
+JQ_VERSION="1.7.1"
+INSTALL_URL="https://raw.githubusercontent.com/$REPO/main/install.sh"
+
+if [ -t 1 ]; then B=$'\033[1m'; G=$'\033[32m'; Y=$'\033[33m'; R=$'\033[31m'; N=$'\033[0m'; else B=""; G=""; Y=""; R=""; N=""; fi
+step() { printf '\n%s▸ %s%s\n' "$B" "$*" "$N"; }
+ok()   { printf '  %s✓%s %s\n' "$G" "$N" "$*"; }
+warn() { printf '  %s!%s %s\n' "$Y" "$N" "$*"; }
+die()  {
+  trap - ERR
+  printf '\n  %s✗ %s%s\n' "$R" "$*" "$N" >&2
+  printf '  Need help? Open an issue: https://github.com/%s/issues\n\n' "$REPO" >&2
+  exit 1
+}
+
+usage() {
+  cat <<EOF
+Claude Watchkeeper installer
+
+  Install:    curl -fsSL $INSTALL_URL | bash
+  Uninstall:  curl -fsSL $INSTALL_URL | bash -s -- --uninstall
+
+Options: --yes  --no-menubar  --uninstall  --purge (with --uninstall: also delete saved data)
+EOF
+}
+
+ask() {  # ask "question": Enter means yes
+  [ "$YES" = 1 ] && return 0
+  local a=""
+  if (: </dev/tty) 2>/dev/null; then
+    printf '  %s [Y/n] ' "$1"
+    read -r a </dev/tty || a=""
+  fi
+  case "$a" in [nN]*) return 1 ;; *) return 0 ;; esac
+}
+
+sha256() { if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1"; else sha256sum "$1"; fi | awk '{print $1}'; }
+
+find_claude() {
+  local c
+  for c in "$(command -v claude 2>/dev/null || true)" "$HOME/.local/bin/claude" "$HOME/.claude/local/claude" \
+           /opt/homebrew/bin/claude /usr/local/bin/claude; do
+    if [ -n "$c" ] && [ -x "$c" ]; then echo "$c"; return 0; fi
+  done
+  return 1
+}
+
+find_jq() {
+  local j
+  for j in "$(command -v jq 2>/dev/null || true)" /usr/bin/jq /opt/homebrew/bin/jq /usr/local/bin/jq "$WK_HOME/bin/jq"; do
+    if [ -n "$j" ] && [ -x "$j" ] && "$j" -n 1 >/dev/null 2>&1; then echo "$j"; return 0; fi
+  done
+  return 1
+}
+
+install_jq() {  # official jq release binary, checked against its published SHA-256
+  local os arch asset base tmp want have
+  case "$(uname -s)" in Darwin) os=macos ;; Linux) os=linux ;; *) return 1 ;; esac
+  case "$(uname -m)" in arm64|aarch64) arch=arm64 ;; x86_64|amd64) arch=amd64 ;; *) return 1 ;; esac
+  asset="jq-$os-$arch"
+  base="https://github.com/jqlang/jq/releases/download/jq-$JQ_VERSION"
+  tmp=$(mktemp -d)
+  curl -fsSL "$base/$asset" -o "$tmp/$asset" || return 1
+  curl -fsSL "$base/sha256sum.txt" -o "$tmp/sums" || return 1
+  want=$(awk -v a="$asset" '$2 == a || $2 == "*" a {print $1}' "$tmp/sums")
+  have=$(sha256 "$tmp/$asset")
+  [ -n "$want" ] && [ "$want" = "$have" ] || return 1
+  mkdir -p "$WK_HOME/bin"
+  cp "$tmp/$asset" "$WK_HOME/bin/jq"
+  chmod 755 "$WK_HOME/bin/jq"
+  rm -rf "$tmp"
+}
+
+find_swiftbar() {
+  local d
+  for d in /Applications/SwiftBar.app "$HOME/Applications/SwiftBar.app"; do
+    if [ -d "$d" ]; then echo "$d"; return 0; fi
+  done
+  return 1
+}
+
+install_swiftbar() {  # Homebrew if you have it, else the official GitHub release
+  if command -v brew >/dev/null 2>&1; then
+    brew install --cask swiftbar </dev/null >/dev/null 2>&1 && return 0
+  fi
+  local api url digest tmp
+  api=$(curl -fsSL https://api.github.com/repos/swiftbar/SwiftBar/releases/latest) || return 1
+  url=$("$JQ" -r '[.assets[] | select(.name | endswith(".zip"))][0].browser_download_url // empty' <<<"$api")
+  digest=$("$JQ" -r '[.assets[] | select(.name | endswith(".zip"))][0].digest // empty' <<<"$api")
+  [ -n "$url" ] || return 1
+  tmp=$(mktemp -d)
+  curl -fsSL "$url" -o "$tmp/SwiftBar.zip" || return 1
+  if [ -n "$digest" ] && [ "sha256:$(sha256 "$tmp/SwiftBar.zip")" != "$digest" ]; then return 1; fi
+  mkdir -p "$HOME/Applications"
+  ditto -x -k "$tmp/SwiftBar.zip" "$HOME/Applications/"
+  rm -rf "$tmp"
+  [ -d "$HOME/Applications/SwiftBar.app" ]
+}
+
+swiftbar_plugin_dir() {  # current folder, or "" if none is set yet
+  local d
+  d=$(defaults read "$SWIFTBAR_ID" PluginDirectory 2>/dev/null || true)
+  d="${d/#\~/$HOME}"
+  if [ -n "$d" ] && [ -d "$d" ]; then echo "$d"; fi
+}
+
+# ------------------------------------------------------------------ uninstall
+do_uninstall() {
+  step "Removing Claude Watchkeeper"
+  local c pd
+  if c=$(find_claude); then
+    if "$c" plugin uninstall "$PLUGIN" </dev/null >/dev/null 2>&1; then ok "Plugin removed"; else ok "Plugin was not installed"; fi
+    "$c" plugin marketplace remove "$MARKET" </dev/null >/dev/null 2>&1 || true
+  fi
+  if [ "$(uname -s)" = Darwin ]; then
+    pd=$(swiftbar_plugin_dir)
+    if [ -n "$pd" ] && grep -qs "$STUB_MARK" "$pd/$STUB"; then
+      rm -f "$pd/$STUB"
+      open -g "swiftbar://refreshallplugins" >/dev/null 2>&1 || true
+      ok "Menu-bar item removed"
+    fi
+  fi
+  if [ "$PURGE" = 1 ]; then
+    rm -rf "${WK_HOME:?}"
+    ok "Saved session data deleted"
+  elif [ -d "$WK_HOME" ]; then
+    ok "Saved session data kept in $WK_HOME (add --purge to delete it)"
+  fi
+  printf '\n  Done. SwiftBar was left installed: if you do not use it, drag it from Applications to the Trash.\n'
+  printf '  Sessions that are open right now stop reporting after a restart.\n\n'
+}
+
+# ------------------------------------------------------------------ install
+do_install() {
+  local os source here
+  os="$(uname -s)"
+  case "$os" in
+    Darwin) ;;
+    Linux)  MENUBAR=0; warn "Linux: installing the Claude Code part only (the menu bar is macOS-only)." ;;
+    *)      die "Sorry, only macOS and Linux are supported." ;;
+  esac
+
+  # Plugin source: a local copy when run as ./install.sh from a download, else GitHub.
+  source="${WATCHKEEPER_SOURCE:-}"
+  if [ -z "$source" ] && [ -f "${BASH_SOURCE[0]:-}" ]; then
+    here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    if [ -f "$here/.claude-plugin/marketplace.json" ]; then source="$here"; fi
+  fi
+  source="${source:-$REPO}"
+
+  step "Checking your setup"
+  CLAUDE_BIN=$(find_claude) || die "Claude Code is not installed. Install it first (https://claude.com/claude-code), then run this again."
+  ok "Claude Code $("$CLAUDE_BIN" --version </dev/null 2>/dev/null | awk '{print $1}')"
+  "$CLAUDE_BIN" plugin --help </dev/null >/dev/null 2>&1 \
+    || die "Your Claude Code is too old for plugins. Run  claude update  and try again."
+
+  if JQ=$(find_jq); then
+    ok "jq found"
+  else
+    printf '  Downloading jq (a small JSON tool watchkeeper needs)…\n'
+    install_jq || die "Could not download jq. Install it yourself (brew install jq) and run this again."
+    JQ="$WK_HOME/bin/jq"
+    ok "jq installed into $WK_HOME/bin"
+  fi
+
+  step "Adding the watchkeeper plugin to Claude Code"
+  local known list
+  known="$HOME/.claude/plugins/known_marketplaces.json"
+  if [ -f "$known" ] && "$JQ" -e --arg m "$MARKET" 'has($m)' "$known" >/dev/null 2>&1; then
+    "$CLAUDE_BIN" plugin marketplace update "$MARKET" </dev/null >/dev/null 2>&1 \
+      || warn "Could not refresh the plugin source; keeping the copy you have."
+  else
+    "$CLAUDE_BIN" plugin marketplace add "$source" </dev/null >/dev/null \
+      || die "Claude Code could not add the plugin source ($source)."
+  fi
+  list=$("$CLAUDE_BIN" plugin list </dev/null 2>/dev/null || true)
+  if grep -qF "$PLUGIN" <<<"$list"; then
+    "$CLAUDE_BIN" plugin update "$PLUGIN" </dev/null >/dev/null 2>&1 || true
+    "$CLAUDE_BIN" plugin enable "$PLUGIN" </dev/null >/dev/null 2>&1 || true
+    ok "Plugin updated"
+  else
+    "$CLAUDE_BIN" plugin install "$PLUGIN" </dev/null >/dev/null || die "Claude Code could not install the plugin."
+    ok "Plugin installed"
+  fi
+
+  if [ "$MENUBAR" = 1 ]; then
+    step "Setting up the menu-bar item"
+    if ! "$CLAUDE_BIN" agents --json </dev/null >/dev/null 2>&1; then
+      warn "This Claude Code version can't list its sessions yet, so the menu bar will ask you to update."
+      warn "Run  claude update  when you can."
+    fi
+    local app pd fallback
+    if app=$(find_swiftbar); then
+      ok "SwiftBar found"
+    elif ask "The menu-bar item needs SwiftBar, a free open-source menu-bar app. Install it?"; then
+      printf '  Installing SwiftBar (this can take a minute)…\n'
+      install_swiftbar || die "Could not install SwiftBar. Get it from https://swiftbar.app and run this again."
+      app=$(find_swiftbar) || die "SwiftBar did not end up in Applications."
+      ok "SwiftBar installed"
+    else
+      warn "Skipped. Run the installer again any time to add the menu bar."
+      MENUBAR=0
+    fi
+  fi
+
+  if [ "$MENUBAR" = 1 ]; then
+    pd=$(swiftbar_plugin_dir)
+    if [ -z "$pd" ]; then
+      pd="$HOME/.config/swiftbar"                         # no spaces: the path ends up in click actions
+      mkdir -p "$pd"
+      defaults write "$SWIFTBAR_ID" PluginDirectory "$pd"
+    fi
+    fallback=""; [ -d "$source" ] && fallback="$source"
+    # A small launcher: SwiftBar runs it, it runs the menu script from the installed
+    # plugin source, so plugin updates reach the menu bar without reinstalling.
+    cat >"$pd/$STUB" <<EOF
+#!/bin/bash
+# <xbar.title>Claude Watchkeeper</xbar.title>
+# <xbar.desc>Which Claude Code sessions need you, which are done, which you forgot.</xbar.desc>
+# <swiftbar.hideRunInTerminal>true</swiftbar.hideRunInTerminal>
+# <swiftbar.hideDisablePlugin>true</swiftbar.hideDisablePlugin>
+# $STUB_MARK. Remove it with the installer's --uninstall option, or delete this file.
+export WATCHKEEPER_CLAUDE="$CLAUDE_BIN"
+export WATCHKEEPER_SELF="\$0"
+export PATH="$(dirname "$JQ"):\$PATH"
+loc=\$(jq -r '.["$MARKET"].installLocation // empty' "\$HOME/.claude/plugins/known_marketplaces.json" 2>/dev/null)
+for d in "\$loc" "$fallback"; do
+  if [ -n "\$d" ] && [ -f "\$d/menubar/watchkeeper.30s.sh" ]; then exec /bin/bash "\$d/menubar/watchkeeper.30s.sh" "\$@"; fi
+done
+echo "⚓ !"; echo "---"; echo "Watchkeeper files are missing. Run the installer again."
+EOF
+    chmod 755 "$pd/$STUB"
+    ok "Menu-bar item added"
+    if [ -n "${WATCHKEEPER_NO_LAUNCH:-}" ]; then
+      :                                                    # tests
+    elif pgrep -x SwiftBar >/dev/null 2>&1; then
+      open -g "swiftbar://refreshallplugins" >/dev/null 2>&1 || true
+    else
+      open "$app" >/dev/null 2>&1 || open -a SwiftBar >/dev/null 2>&1 || true
+    fi
+    ok "SwiftBar is running: look for the ⚓ (or ✋ ✅ ⚙️ 💤 counts) at the top right of your screen"
+  fi
+
+  cat <<EOF
+
+${G}${B}All set!${N}
+
+  ${B}What happens now${N}
+  • Each NEW Claude Code session ends its replies with a status line, for example:
+      ⟦mission: fix login redirect⟧ ⟦state: needs-you⟧ ⟦next: confirm the fix⟧
+  • Sessions that are open right now: restart them (or resume with  claude -r ) to join in.
+EOF
+  if [ "$MENUBAR" = 1 ]; then
+    cat <<EOF
+  • The menu bar shows ✋ sessions that need you, ✅ finished ones, ⚙️ working ones, 💤 idle ones.
+    Click it to see what each session is for and how long it has been waiting.
+  • To keep it after a reboot: click the SwiftBar icon → Preferences → Launch at Login.
+EOF
+  fi
+  cat <<EOF
+
+  Turn it off any time:  /plugin  inside Claude Code
+  Remove everything:     curl -fsSL $INSTALL_URL | bash -s -- --uninstall
+
+EOF
+}
+
+main() {
+  YES=0; MENUBAR=1; MODE=install; PURGE=0
+  local a
+  for a in "$@"; do
+    case "$a" in
+      -y|--yes)     YES=1 ;;
+      --no-menubar) MENUBAR=0 ;;
+      --uninstall)  MODE=uninstall ;;
+      --purge)      PURGE=1 ;;
+      -h|--help)    usage; exit 0 ;;
+      *)            usage >&2; die "Unknown option: $a" ;;
+    esac
+  done
+  trap 'die "Something went wrong (line $LINENO)."' ERR
+  if [ "$MODE" = uninstall ]; then do_uninstall; else do_install; fi
+}
+
+# Everything above only defines functions, so a half-downloaded script does nothing.
+main "$@"

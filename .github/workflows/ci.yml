@@ -1,0 +1,38 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: ShellCheck
+        if: runner.os == 'Linux'
+        run: shellcheck -S warning install.sh scripts/watchkeeper.sh menubar/watchkeeper.30s.sh tests/run.sh
+
+      - name: Manifests are valid JSON
+        run: for f in .claude-plugin/*.json hooks/hooks.json; do jq empty "$f"; done
+
+      - name: Tests
+        run: tests/run.sh
+
+      - name: Tests with the system bash (macOS ships bash 3.2)
+        if: runner.os == 'macOS'
+        run: /bin/bash tests/run.sh
+
+      - name: jq download fallback (checksum-verified)
+        run: |
+          # load the whole installer except its last line (main "$@"), then run only the jq step
+          WATCHKEEPER_DIR="$RUNNER_TEMP/wk" bash -c "$(sed '$d' install.sh); install_jq"
+          "$RUNNER_TEMP/wk/bin/jq" --version

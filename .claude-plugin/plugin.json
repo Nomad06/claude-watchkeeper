@@ -1,0 +1,10 @@
+{
+  "name": "watchkeeper",
+  "version": "0.1.0",
+  "description": "Keeps track of all your Claude Code sessions: what each one is for, and which ones need you. Works with the macOS menu bar.",
+  "author": { "name": "Nomad06", "url": "https://github.com/Nomad06" },
+  "homepage": "https://github.com/Nomad06/claude-watchkeeper",
+  "repository": "https://github.com/Nomad06/claude-watchkeeper",
+  "license": "MIT",
+  "keywords": ["sessions", "status", "menu bar", "notifications", "productivity"]
+}
