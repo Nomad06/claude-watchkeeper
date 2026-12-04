@@ -10,6 +10,10 @@ export WATCHKEEPER_DIR="$T/wk"
 export WATCHKEEPER_SYNC="$T/sync.log"      # timers are recorded here instead of started
 export WATCHKEEPER_SECRET_BACKEND=file     # never touch the real Keychain
 HOOK=scripts/watchkeeper.sh
+if [ -n "${WATCHKEEPER_BIN:-}" ] && { [ ! -f "$WATCHKEEPER_BIN" ] || [ ! -x "$WATCHKEEPER_BIN" ]; }; then
+  echo "tests/run.sh: WATCHKEEPER_BIN is not an executable file: $WATCHKEEPER_BIN" >&2
+  exit 1
+fi
 MENU=menubar/watchkeeper.30s.sh
 pass=0; fail=0
 
@@ -24,7 +28,7 @@ contains() {  # contains NAME HAYSTACK NEEDLE
 ev() {  # ev EVENT EXTRA_JSON [SESSION_ID]: run the hook, print its stdout
   jq -nc --arg ev "$1" --arg sid "${3:-s-1}" --argjson x "$2" \
     '{session_id: $sid, cwd: "/tmp/demo-project", transcript_path: "/dev/null", hook_event_name: $ev} + $x' \
-    | "$HOOK" "$1"
+    | "${BASH:-bash}" "$HOOK" "$1"
 }
 st() { jq -r "$1" "$WATCHKEEPER_DIR/sessions/s-1.json"; }
 
@@ -34,6 +38,11 @@ contains "interactive session gets the footer rule" "$out" "⟦mission:"
 check "claude -p gets no footer rule" "$(CLAUDE_CODE_ENTRYPOINT=sdk-cli ev SessionStart '{"source":"startup"}' | wc -l | tr -d ' ')" "0"
 check "forced footer rule" "$(CLAUDE_CODE_ENTRYPOINT=sdk-cli WATCHKEEPER_FORCE=1 ev SessionStart '{}' | grep -c '⟦mission:')" "1"
 check "state after start" "$(st .state)" "idle"
+if [ -n "${WATCHKEEPER_BIN:-}" ]; then
+  check "hook path is the binary" "$([ -d "$WATCHKEEPER_DIR/events" ] && echo events || echo none)" "events"
+else
+  check "hook path is bash" "$([ -d "$WATCHKEEPER_DIR/events" ] && echo events || echo none)" "none"
+fi
 
 check "prompt hook prints nothing" "$(ev UserPromptSubmit '{"prompt":"Fix the   login\nredirect bug"}' | wc -c | tr -d ' ')" "0"
 check "prompt -> working" "$(st .state)" "working"
@@ -73,7 +82,22 @@ ev SessionEnd '{"reason":"prompt_input_exit"}' >/dev/null
 check "session end" "$(st '.state + "|" + .ended_reason')" "ended|prompt_input_exit"
 
 ev Stop '{}' "../escape" >/dev/null
-check "unsafe session id ignored" "$(find "$WATCHKEEPER_DIR" "$(dirname "$WATCHKEEPER_DIR")" -name 'escape*' 2>/dev/null | wc -l | tr -d ' ')|$(ls "$WATCHKEEPER_DIR" | grep -v -e '^sessions$' -e '^events$' | wc -l | tr -d ' ')" "0|0"
+check "unsafe session id ignored" "$(find "$WATCHKEEPER_DIR" "$(dirname "$WATCHKEEPER_DIR")" -name 'escape*' 2>/dev/null | wc -l | tr -d ' ')|$(find "$WATCHKEEPER_DIR" -mindepth 1 -maxdepth 1 ! -name sessions ! -name events | wc -l | tr -d ' ')" "0|0"
+# a binary that cannot start falls back to the bash hook: still tracked, exit 0
+mkdir -p "$T/notabin"; printf '\000\001\002garbage\000' >"$T/garbage-bin"; chmod +x "$T/garbage-bin"
+for bad in "$T/notabin" "$T/garbage-bin"; do
+  WATCHKEEPER_BIN="$bad" ev Stop '{"stop_hook_active":false,"last_assistant_message":"⟦state: done⟧"}' "s-broken" >/dev/null 2>&1
+  rc=$?
+  check "broken binary $(basename "$bad"): exit 0" "$rc" "0"
+  check "broken binary $(basename "$bad"): session still written" "$(jq -r .state "$WATCHKEEPER_DIR/sessions/s-broken.json" 2>/dev/null)" "done"
+  rm -f "$WATCHKEEPER_DIR/sessions/s-broken.json"
+done
+
+# SessionEnd clears the mute marker
+mkdir -p "$WATCHKEEPER_DIR/state/muted"; touch "$WATCHKEEPER_DIR/state/muted/s-mute"
+ev SessionEnd '{"reason":"other"}' "s-mute" >/dev/null
+check "session end clears the mute marker" "$([ -e "$WATCHKEEPER_DIR/state/muted/s-mute" ] && echo kept || echo gone)" "gone"
+
 WATCHKEEPER_CHILD=1 ev Stop '{}' "s-child" >/dev/null
 check "WATCHKEEPER_CHILD does nothing" "$([ -e "$WATCHKEEPER_DIR/sessions/s-child.json" ] && echo yes || echo no)" "no"
 
@@ -202,6 +226,7 @@ check "daily cap" "$(desk | wc -l | tr -d ' ')" "0"
 reset_out; printf 'notify=desktop\n' >"$W/config"; session s-9 needs-you
 WATCHKEEPER_NOW=$((S0 + 600)) run "$D" check s-9 "$S0" notify 1
 check "unmuted session: ping sent" "$(desk | grep -c 'Claude needs you')" "1"
+check "unmuted session: reminder scheduled" "$(wc -l <"$WATCHKEEPER_SYNC" | tr -d ' ')" "1"
 reset_out; mkdir -p "$W/state/muted"; touch "$W/state/muted/s-9"
 WATCHKEEPER_NOW=$((S0 + 600)) run "$D" check s-9 "$S0" notify 1
 check "muted session: no ping" "$(desk | wc -l | tr -d ' ')" "0"
