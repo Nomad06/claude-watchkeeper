@@ -30,7 +30,7 @@ Inside a group, the session that has waited longest comes first.
 
 **The `reason` field** distinguishes a permission prompt (`permission`) from a question. Surfaces show "permission?" or "Wants to run …" for it.
 
-The source of truth for how the state is computed today is `scripts/watchkeeper.sh` (hook side) and `menubar/watchkeeper.30s.sh` (merge with `claude agents --json` and `~/.claude/sessions/<pid>.json`). M0 moves the merge into `scripts/sessions.sh` without changing behaviour.
+The source of truth for how the state is computed today is `scripts/watchkeeper.sh` (hook side) and `menubar/watchkeeper.30s.sh` (merge with `claude agents --json` and `~/.claude/sessions/<pid>.json`). M1 moves the merge into `wk-core::sessions` with the same results.
 
 ## 2. Files under `~/.claude/watchkeeper/` (`WATCHKEEPER_DIR` overrides)
 
@@ -70,7 +70,7 @@ Check by hand in M0 that each variable really reaches the hook in that terminal.
 
 ## 4. The session list (new)
 
-`scripts/sessions.sh list --json` (M0) and the agent's `snapshot` (M3) return the same shape: one object per session, already sorted.
+`watchkeeper sessions --json` (M1) and the agent's `snapshot` (M2) return the same shape: one object per session, already sorted.
 
 ```json
 {
@@ -117,7 +117,7 @@ Every line has `at` (epoch seconds) and `kind`. The state history (Session scree
 
 ## 6. How pings are scheduled
 
-Today this lives in `scripts/dispatch.sh` (sleeping background timers). From M3 the agent owns it, and `dispatch.sh` stays as the fallback when no agent is running.
+Today this lives in `scripts/dispatch.sh` (sleeping background timers). From M2 the agent owns it, and `dispatch.sh` stays as the fallback when no agent is running.
 
 1. A session enters group 1 (needs you or blocked, or a permission prompt). Its `updated_at` becomes the **stamp**.
 2. For each step in `notify_steps` (see `settings.md`; default steps come from `notify_after` and `notify_repeat`), schedule a ping at `stamp + minutes`.

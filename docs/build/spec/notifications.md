@@ -19,7 +19,7 @@ Formatting rules:
 | finished | becomes done, only if `notify_done=1` | once, no reminders |
 | daily summary | `digest=HH:MM` (Slack only) | once a day |
 
-## 2. Mac banners (Watchkeeper.app, M7)
+## 2. Mac banners (Watchkeeper.app, M5)
 
 All banners share these settings:
 - **App icon:** the anchor on `#1C1A17`.
@@ -47,7 +47,7 @@ Rules:
 - When the app isn't running, the agent falls back to today's AppleScript notification (title and body only, no buttons).
 - Dark appearance: same content, `tokens.json` → `notification.banner_dark`. The system draws the banner; the app only supplies content and the attachment.
 
-## 3. Linux (agent, M7)
+## 3. Linux (agent, M5)
 
 Sent over the desktop notification D-Bus interface.
 

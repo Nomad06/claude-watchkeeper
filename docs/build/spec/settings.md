@@ -2,7 +2,7 @@
 
 Every setting, where it lives, its default, and which control shows it. Screens: `docs/design/menubar/n1-notification-settings.html` (Mac settings window) and `docs/design/tui/07-settings.html` (terminal app).
 
-The config file is `~/.claude/watchkeeper/config`: `key=value` lines and `#` comments. The bash reader (`conf` in `scripts/lib.sh`) strips spaces and quotes from values, so **no value may contain a space**. Every writer (bash, Go, Swift) goes through one validated path: `watchkeeper config set` (M1), which also keeps comments and unknown keys.
+The config file is `~/.claude/watchkeeper/config`: `key=value` lines and `#` comments. The bash reader (`conf` in `scripts/lib.sh`) strips spaces and quotes from values, so **no value may contain a space**. Every writer (bash, Rust, Swift) goes through one validated path: `watchkeeper config set` (M1), which also keeps comments and unknown keys.
 
 ## 1. Existing keys (keep names and meaning)
 
@@ -25,10 +25,10 @@ The config file is `~/.claude/watchkeeper/config`: `key=value` lines and `#` com
 
 | Key | Default | Values | Shown in | Milestone |
 |-----|---------|--------|----------|-----------|
-| `notify_on` | `question,permission,blocked` | any of those, comma separated | N1 "Ping me when a session" (finishes stays `notify_done`) | M3 |
-| `notify_steps` | unset → built from `notify_after`, `notify_repeat` and `notify` | `10:desktop,30:desktop+slack,90:desktop+slack+focus` | N1 Reminders editor | M3 |
-| `notify_sound` | `Glass` | a system sound name, or `none` | N1 "Sound" | M7 |
-| `quiet_all_day` | empty | days, e.g. `sat,sun` | N1 day chips (highlighted = quiet all day) | M3 |
+| `notify_on` | `question,permission,blocked` | any of those, comma separated | N1 "Ping me when a session" (finishes stays `notify_done`) | M2 |
+| `notify_steps` | unset → built from `notify_after`, `notify_repeat` and `notify` | `10:desktop,30:desktop+slack,90:desktop+slack+focus` | N1 Reminders editor | M2 |
+| `notify_sound` | `Glass` | a system sound name, or `none` | N1 "Sound" | M5 |
+| `quiet_all_day` | empty | days, e.g. `sat,sun` | N1 day chips (highlighted = quiet all day) | M2 |
 | `slack_mode` | `webhook` | `webhook` / `app` | Slack setup | M8 |
 | `digest` | `off` | `HH:MM` or `off` | Settings › Logbook | M8 |
 | `reply` | `0` | `0` / `1` | Settings › General (hidden until M9 works) | M9 |
@@ -38,7 +38,7 @@ How `notify_steps` works:
 - If it's unset, the steps are built from the old keys: `notify_after:{notify}` followed by each `notify_repeat` value with `{notify}`.
 - Saving in the N1 editor writes `notify_steps` and leaves the old keys as they are.
 
-## 3. Folder rules (`~/.claude/watchkeeper/rules`, new in M3)
+## 3. Folder rules (`~/.claude/watchkeeper/rules`, new in M2)
 
 One rule per line. `#` starts a comment. Fields are separated by whitespace.
 

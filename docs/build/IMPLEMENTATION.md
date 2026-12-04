@@ -285,5 +285,5 @@ Each milestone is one branch `m<N>-<slug>` and one PR that can ship on its own. 
 | `claude agents --json` changes shape | one parser, a doctor check, and the "update Claude Code" state from `m5` |
 | Terminal variables don't reach hooks | check by hand in M0; fall back to tty matching |
 | Claude Code's prompt UI changes, breaking key-based answers | M9 stays off by default; check the version; prefer a hook-based answer if the spike shows it works |
-| Unsigned app can't post rich notifications | M5 starts with a spike; until a Developer ID exists, ad-hoc signing, `native_notifications=auto|off` and the AppleScript fallback |
+| Unsigned app can't post rich notifications | M5 starts with a spike; until a Developer ID exists, ad-hoc signing, `native_notifications=auto\|off` and the AppleScript fallback |
 | Two writers of the same file | events are append-only short lines; session files keep write-then-rename; config only through `config set` |
