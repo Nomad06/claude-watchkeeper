@@ -400,3 +400,53 @@ fn cache_holds_counts_only() {
         }
     }
 }
+
+#[test]
+fn an_unwritable_cache_is_retried_at_most_once_per_lock_age() {
+    let fx = fixture();
+    // A directory where the cache file goes: the rename can never succeed.
+    std::fs::create_dir_all(fx.data().join("state/status.cache")).unwrap();
+    run(&fx, &["status", "--tmux"], &[]);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while fx.calls() < 1 && std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(fx.calls(), 1);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    for _ in 0..5 {
+        assert_eq!(run(&fx, &["status", "--tmux"], &[]), (0, String::new()));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(fx.calls(), 1);
+    assert!(fx.data().join("state/status.lock").exists());
+}
+
+#[test]
+fn a_far_future_cache_time_is_just_stale() {
+    let fx = fixture();
+    write_cache(&fx, &format!("1 {} 2 1 2 3 1 4 0\n", i64::MIN));
+    let (code, _) = run(&fx, &["status", "--tmux"], &[]);
+    assert_eq!(code, 0);
+    assert!(fx.wait_cache_at(&fx.now, 5));
+}
+
+#[test]
+fn the_refresh_does_not_hold_a_callers_pipe() {
+    let fx = fixture();
+    write_cache(&fx, &stale_text(&fx));
+    let bin = env!("CARGO_BIN_EXE_watchkeeper");
+    let start = std::time::Instant::now();
+    // fd 3 is a copy of the caller's stdout pipe; the refresh sleeps 2 s.
+    let mut c = std::process::Command::new("/bin/sh");
+    c.args(["-c", "\"$0\" status --tmux 3>&1 >/dev/null", bin]);
+    for (k, v) in fx.cmd(&[]).get_envs() {
+        if let Some(v) = v {
+            c.env(k, v);
+        }
+    }
+    c.env("FAKE_SLEEP", "2");
+    let o = c.output().unwrap();
+    assert_eq!(o.status.code(), Some(0));
+    assert!(start.elapsed() < std::time::Duration::from_millis(1500));
+    assert!(fx.wait_cache_at(&fx.now, 6));
+}

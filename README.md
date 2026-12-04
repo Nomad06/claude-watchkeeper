@@ -88,7 +88,7 @@ Counts for a status bar or a prompt come from a cache that is at most 10 s old, 
 
 ```bash
 set -g status-right '#(watchkeeper status --tmux)'          # tmux.conf: ▲ needs you, ■ blocked, ✓ done, ~ not looked at
-PROMPT+='$(watchkeeper status --prompt)'                     # zsh: ▲ and ■ counts
+setopt PROMPT_SUBST; PROMPT+='$(watchkeeper status --prompt)' # zsh: ▲ and ■ counts
 PS1='$(watchkeeper status --prompt=bash) '"$PS1"             # bash
 ```
 

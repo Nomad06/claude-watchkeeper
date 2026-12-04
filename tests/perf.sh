@@ -25,6 +25,8 @@ TIME=/usr/bin/time
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 export WATCHKEEPER_DIR="$T/wk"
+mkdir -p "$T/home"
+export HOME="$T/home" # no row may see the real home
 unset WATCHKEEPER_ENFORCE WATCHKEEPER_CHILD WATCHKEEPER_FORCE WATCHKEEPER_SCRIPTS WATCHKEEPER_BASH_HOOK
 mkdir -p "$WATCHKEEPER_DIR/sessions"
 cat >"$WATCHKEEPER_DIR/sessions/perf-1.json" <<'JSON'
@@ -102,7 +104,7 @@ measure "hook SessionStart (report only)" "$START" "$BIN" hook SessionStart
 
 # status --tmux with a warm cache. HOME is an empty folder, never the real one; the
 # warm-up and the loop share one WATCHKEEPER_NOW so the cache cannot age mid-loop.
-mkdir -p "$T/home" "$T/bin"
+mkdir -p "$T/bin"
 cat >"$T/bin/claude" <<'SH'
 #!/bin/sh
 cat <<'JSON'
@@ -113,7 +115,7 @@ chmod 755 "$T/bin/claude"
 EMPTY="$T/empty"
 : >"$EMPTY"
 (
-  export HOME="$T/home" WATCHKEEPER_CLAUDE="$T/bin/claude" WATCHKEEPER_NOW=1764850000
+  export WATCHKEEPER_CLAUDE="$T/bin/claude" WATCHKEEPER_NOW=1764850000
   "$BIN" status >/dev/null || die "status warm-up failed"
   [ -f "$WATCHKEEPER_DIR/state/status.cache" ] || die "status wrote no cache"
   measure "status --tmux" "$EMPTY" "$BIN" status --tmux

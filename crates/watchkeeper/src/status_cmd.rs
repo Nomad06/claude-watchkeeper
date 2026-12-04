@@ -134,18 +134,63 @@ pub fn write_cache(root: &Path, c: &Cache) -> std::io::Result<()> {
 }
 
 fn is_fresh(c: &Cache, now: i64) -> bool {
-    (0..CACHE_FRESH_SECS).contains(&(now - c.at))
+    now.checked_sub(c.at)
+        .is_some_and(|d| (0..CACHE_FRESH_SECS).contains(&d))
 }
 
-/// True when the lock is missing or older than `LOCK_EXPIRES` by the wall
-/// clock (never `WATCHKEEPER_NOW`).
+/// A lock modified `LOCK_EXPIRES` ago is a crashed refresh. A modification
+/// time in the future (a clock that jumped back) counts as expired too.
+fn mtime_expired(mtime: std::time::SystemTime, now: std::time::SystemTime) -> bool {
+    now.duration_since(mtime)
+        .map_or(true, |age| age > LOCK_EXPIRES)
+}
+
+/// True when the lock is missing or expired by the wall clock (never
+/// `WATCHKEEPER_NOW`).
 fn lock_is_free(root: &Path) -> bool {
     match std::fs::metadata(lock_path(root)).and_then(|m| m.modified()) {
         Err(e) => e.kind() == std::io::ErrorKind::NotFound,
-        Ok(t) => std::time::SystemTime::now()
-            .duration_since(t)
-            .is_ok_and(|age| age > LOCK_EXPIRES),
+        Ok(t) => mtime_expired(t, std::time::SystemTime::now()),
     }
+}
+
+/// Takes `state/status.lock` for one refresh. An expired lock is moved
+/// aside by an atomic rename to a name of our own, so only one taker wins
+/// it, and the moved file is checked to be the expired one before it is
+/// deleted. A lock that turns out to be fresh is put back, never removed.
+fn take_lock(root: &Path) -> bool {
+    let lock = lock_path(root);
+    let create = || {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&lock)
+            .is_ok()
+    };
+    if std::fs::create_dir_all(root.join("state")).is_err() {
+        return false;
+    }
+    if create() {
+        return true;
+    }
+    if !lock_is_free(root) {
+        return false;
+    }
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    let aside = root.join(format!("state/status.lock.{}.{nanos}", std::process::id()));
+    if std::fs::rename(&lock, &aside).is_err() {
+        return false;
+    }
+    let was_expired = std::fs::metadata(&aside)
+        .and_then(|m| m.modified())
+        .is_ok_and(|t| mtime_expired(t, std::time::SystemTime::now()));
+    if !was_expired {
+        let _ = std::fs::hard_link(&aside, &lock);
+    }
+    let _ = std::fs::remove_file(&aside);
+    was_expired && create()
 }
 
 /// Starts `watchkeeper status --refresh-cache` with no stdio, in its own
@@ -161,10 +206,18 @@ fn spawn_refresh() {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    // SAFETY: setsid is async-signal-safe and touches no memory of ours.
+    // SAFETY: setsid, getdtablesize and fcntl are async-signal-safe and
+    // touch no memory of ours.
     unsafe {
         c.pre_exec(|| {
             libc::setsid();
+            // The refresh must never hold a caller's pipe open: close every
+            // inherited descriptor above 2 on exec (marking, not closing, so
+            // the spawn's own error pipe keeps working).
+            let max = libc::getdtablesize().clamp(3, 65536);
+            for fd in 3..max {
+                libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+            }
             Ok(())
         });
     }
@@ -175,27 +228,20 @@ fn spawn_refresh() {
 /// number of readers that saw a stale cache at the same time.
 fn refresh_cache() -> i32 {
     let root = paths::root();
-    if !root.is_dir() {
+    if !root.is_dir() || !take_lock(&root) {
         return 0;
     }
     let lock = lock_path(&root);
-    if lock_is_free(&root) {
+    if read_cache(&root).is_some_and(|c| is_fresh(&c, wk_core::now())) {
         let _ = std::fs::remove_file(&lock);
-    }
-    let _ = std::fs::create_dir_all(root.join("state"));
-    if std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&lock)
-        .is_err()
-    {
         return 0;
     }
-    let fresh = read_cache(&root).is_some_and(|c| is_fresh(&c, wk_core::now()));
-    if !fresh {
-        let _ = load_list(false);
+    let loaded = load_list(false);
+    // When the cache can't be written the lock stays: its 30 s age is then
+    // the shortest time between two refreshes.
+    if read_cache(&root).is_some_and(|c| c.at == loaded.now) {
+        let _ = std::fs::remove_file(&lock);
     }
-    let _ = std::fs::remove_file(&lock);
     0
 }
 
@@ -412,5 +458,54 @@ mod tests {
             resolve_claude("./claude", Some("/h"), None, &[]),
             "./claude"
         );
+    }
+
+    #[test]
+    fn one_taker_wins_an_expired_lock() {
+        let d = tmp("lock");
+        std::fs::create_dir_all(d.join("state")).unwrap();
+        let lock = d.join("state/status.lock");
+        let f = std::fs::File::create(&lock).unwrap();
+        f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60))
+            .unwrap();
+        assert!(take_lock(&d));
+        assert!(!take_lock(&d), "the second taker saw the fresh lock");
+        assert!(lock.exists());
+        let n = std::fs::read_dir(d.join("state")).unwrap().count();
+        assert_eq!(n, 1, "no moved-aside file is left");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_fresh_lock_is_never_taken() {
+        let d = tmp("fresh-lock");
+        std::fs::create_dir_all(d.join("state")).unwrap();
+        std::fs::File::create(d.join("state/status.lock")).unwrap();
+        assert!(!take_lock(&d));
+        assert!(d.join("state/status.lock").exists());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn freshness_survives_extreme_times() {
+        let c = |at| Cache {
+            at,
+            counts: Counts::default(),
+            error: false,
+        };
+        assert!(!is_fresh(&c(i64::MIN), 1_000));
+        assert!(!is_fresh(&c(i64::MAX), i64::MIN));
+        assert!(is_fresh(&c(995), 1_000));
+        assert!(!is_fresh(&c(990), 1_000));
+        assert!(!is_fresh(&c(1_001), 1_000));
+    }
+
+    #[test]
+    fn lock_expiry_by_age_and_future_mtime() {
+        use std::time::{Duration, SystemTime};
+        let now = SystemTime::now();
+        assert!(!mtime_expired(now - Duration::from_secs(5), now));
+        assert!(mtime_expired(now - Duration::from_secs(31), now));
+        assert!(mtime_expired(now + Duration::from_secs(3600), now));
     }
 }
