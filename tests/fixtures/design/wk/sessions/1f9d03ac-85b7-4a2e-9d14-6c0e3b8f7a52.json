@@ -1,0 +1,1 @@
+{"session_id":"1f9d03ac-85b7-4a2e-9d14-6c0e3b8f7a52","cwd":"/Users/you/code/infra","state":"blocked","mission":"nightly backup job","next":"needs S3 write access","started_at":1764836400,"updated_at":1764845460,"turn_ended_at":1764845460,"terminal":{"program":"tmux","label":"tmux ops:1","tmux_pane":"%7"}}

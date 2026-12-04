@@ -1,0 +1,2 @@
+{"type":"user","timestamp":"2025-12-04T11:20:00Z","message":{"content":"upgrade Stripe SDK"}}
+{"type":"assistant","timestamp":"2025-12-04T11:28:00Z","message":{"content":[{"type":"tool_use","id":"toolu_01","name":"Bash","input":{"command":"npm run migrate","description":"Run the migration"}}]}}

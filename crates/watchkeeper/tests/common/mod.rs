@@ -1,0 +1,91 @@
+//! A temp copy of the design fixture (`tests/fixtures/design`), a fake
+//! `claude` and a command that sees only that.
+#![allow(dead_code)]
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+static N: AtomicU32 = AtomicU32::new(0);
+
+pub struct Fixture {
+    pub dir: PathBuf,
+    pub now: String,
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let target = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_dir(&e.path(), &target);
+        } else {
+            std::fs::copy(e.path(), &target).unwrap();
+        }
+    }
+}
+
+pub fn fixture() -> Fixture {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/design");
+    let dir = std::env::temp_dir().join(format!(
+        "wk-fixture-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    copy_dir(&src, &dir);
+    std::fs::create_dir_all(dir.join("bin")).unwrap();
+    let claude = dir.join("bin/claude");
+    std::fs::write(
+        &claude,
+        "#!/bin/bash\n[ \"$1 $2\" = \"agents --json\" ] || exit 1\ncat \"$FAKE_AGENTS\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let env = std::fs::read_to_string(dir.join("fixture.env")).unwrap();
+    let now = env
+        .lines()
+        .find_map(|l| l.strip_prefix("WATCHKEEPER_NOW="))
+        .unwrap()
+        .trim()
+        .to_string();
+    Fixture { dir, now }
+}
+
+impl Fixture {
+    pub fn home(&self) -> PathBuf {
+        self.dir.join("home")
+    }
+
+    pub fn data(&self) -> PathBuf {
+        self.dir.join("wk")
+    }
+
+    pub fn cmd(&self, args: &[&str]) -> Command {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_watchkeeper"));
+        c.args(args)
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", self.dir.join("bin").display()),
+            )
+            .env("HOME", self.home())
+            .env("WATCHKEEPER_DIR", self.data())
+            .env("WATCHKEEPER_NOW", &self.now)
+            .env("FAKE_AGENTS", self.dir.join("agents.json"))
+            .env("TZ", "UTC")
+            .env_remove("WATCHKEEPER_CLAUDE")
+            .env_remove("WATCHKEEPER_STALE_MIN")
+            .env_remove("NO_COLOR")
+            .env_remove("CLICOLOR_FORCE")
+            .env_remove("COLORTERM");
+        c
+    }
+}
