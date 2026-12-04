@@ -72,7 +72,7 @@ done
 
 # one run with a ~10 MB last_assistant_message: stored, and bounded memory
 BIG="$T/big.json"
-perl -e 'print "{\"session_id\":\"perf-1\",\"cwd\":\"/tmp/demo-project\",\"hook_event_name\":\"Stop\",\"stop_hook_active\":false,\"last_assistant_message\":\"", "x" x 10000000, " done\n\u27e6mission: big input\u27e7 \u27e6state: done\u27e7\"}\n"' >"$BIG"
+perl -e 'print "{\"session_id\":\"perf-1\",\"cwd\":\"/tmp/demo-project\",\"hook_event_name\":\"Stop\",\"stop_hook_active\":false,\"last_assistant_message\":\"", "x" x 10000000, " done\\n\\u27e6mission: big input\\u27e7 \\u27e6state: done\\u27e7\"}\n"' >"$BIG"
 if [ "$(uname -s)" = Darwin ]; then
   "$TIME" -l "$BIN" hook Stop <"$BIG" >/dev/null 2>"$T/time.txt" || die "10 MB run failed"
   big_rss=$(awk '/maximum resident set size/ {print $1}' "$T/time.txt")
@@ -81,6 +81,7 @@ else
   big_rss=$(awk -F': ' '/Maximum resident set size/ {print $2 * 1024}' "$T/time.txt")
 fi
 case "$big_rss" in ''|*[!0-9]*) die "could not read max RSS of the 10 MB run" ;; esac
+grep -q '"mission":"big input"' "$WATCHKEEPER_DIR/sessions/perf-1.json" || die "the 10 MB run did not store the session"
 
 size=$(wc -c <"$BIN" | tr -d ' ')
 
