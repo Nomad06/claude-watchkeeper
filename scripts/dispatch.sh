@@ -154,6 +154,7 @@ check() {  # check SID STAMP KIND LEVEL
   case "$kind" in
     notify)
       notify_worthy "$state" || return 0
+      [ -e "$ROOT/state/muted/$sid" ] && return 0     # muted session: no ping, no reminder
       [ -n "$(channels)" ] || return 0
       if may_send; then
         { IFS= read -r title; IFS= read -r body; slack=$(cat); } < <(message "$f")

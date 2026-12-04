@@ -1,0 +1,81 @@
+use std::path::Path;
+
+/// `key=value` settings, read the way `conf` in `scripts/lib.sh` reads them.
+#[derive(Debug, Default, Clone)]
+pub struct Config {
+    entries: Vec<(String, String)>,
+}
+
+impl Config {
+    /// Reads `<root>/config`; a missing or unreadable file gives an empty Config.
+    pub fn load(root: &Path) -> Config {
+        match std::fs::read(root.join("config")) {
+            Ok(b) => Config::parse(&String::from_utf8_lossy(&b)),
+            Err(_) => Config::default(),
+        }
+    }
+
+    pub fn parse(text: &str) -> Config {
+        let mut entries = Vec::new();
+        for line in text.split('\n') {
+            let line = line.trim_start_matches(is_space);
+            let Some(eq) = line.find('=') else { continue };
+            let key = line[..eq].trim_end_matches(is_space);
+            if key.is_empty() || key.contains(is_space) {
+                continue;
+            }
+            let value = line[eq + 1..].trim_start_matches(is_space);
+            let value = value.split('#').next().unwrap_or("");
+            let value: String = value
+                .chars()
+                .filter(|c| !matches!(c, '"' | '\'' | ' ' | '\r'))
+                .collect();
+            entries.push((key.to_string(), value));
+        }
+        Config { entries }
+    }
+
+    /// Last matching line wins; `None` when unset or empty.
+    pub fn get(&self, key: &str) -> Option<&str> {
+        self.entries
+            .iter()
+            .rev()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.as_str())
+            .filter(|v| !v.is_empty())
+    }
+
+    /// A whole number, else `default`.
+    pub fn num(&self, key: &str, default: u64) -> u64 {
+        match self.get(key) {
+            Some(v) if v.bytes().all(|b| b.is_ascii_digit()) => v.parse().unwrap_or(default),
+            _ => default,
+        }
+    }
+}
+
+fn is_space(c: char) -> bool {
+    c.is_whitespace()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_like_bash_conf() {
+        let c = Config::parse("enforce_footer = 1\nquiet_hours=22-8 # night\nnotify=\"desktop,slack\"\r\n  notify_after=5\nnotify_after=7\nodd=a b\nempty=\nhash=a#b\n");
+        assert_eq!(c.get("hash"), Some("a"));
+        assert_eq!(c.get("enforce_footer"), Some("1"));
+        assert_eq!(c.get("quiet_hours"), Some("22-8"));
+        assert_eq!(c.get("notify"), Some("desktop,slack"));
+        assert_eq!(c.get("notify_after"), Some("7"));
+        assert_eq!(c.get("odd"), Some("ab"));
+        assert_eq!(c.get("empty"), None);
+        assert_eq!(c.num("stale_minutes", 15), 15);
+        assert_eq!(
+            Config::parse("stale_minutes=1x").num("stale_minutes", 15),
+            15
+        );
+    }
+}
