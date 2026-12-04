@@ -124,8 +124,8 @@ skip_binary() {  # skip_binary MESSAGE: warn, and never leave a stale binary or 
   warn "$1"
   if [ -e "$bin" ] || [ -L "$bin" ]; then
     if [ "$(bin_version "$bin")" != "$WK_VERSION" ]; then
-      rm -f "$bin"
-      if [ -L "$link" ] && [ "$(readlink "$link")" = "$bin" ]; then rm -f "$link"; fi
+      rm -f "$bin" || true
+      if [ -L "$link" ] && [ "$(readlink "$link")" = "$bin" ]; then rm -f "$link" || true; fi
     fi
   fi
   return 0
@@ -136,11 +136,9 @@ link_binary() {
   bin="$WK_HOME/bin/watchkeeper"
   dir="$HOME/.local/bin"
   link="$dir/watchkeeper"
-  if [ ! -e "$link" ] && [ ! -L "$link" ]; then
-    mkdir -p "$dir"
-    ln -sfn "$bin" "$link"
-  elif [ -L "$link" ] && [ "$(readlink "$link")" = "$bin" ]; then
-    ln -sfn "$bin" "$link"
+  if { [ ! -e "$link" ] && [ ! -L "$link" ]; } || { [ -L "$link" ] && [ "$(readlink "$link")" = "$bin" ]; }; then
+    { mkdir -p "$dir" && ln -sfn "$bin" "$link"; } \
+      || { warn "Could not link ~/.local/bin/watchkeeper; run $bin instead."; return 0; }
   else
     warn "~/.local/bin/watchkeeper exists and isn't watchkeeper's; left as is."
   fi
@@ -150,23 +148,35 @@ link_binary() {
   esac
 }
 
+bin_fail() {  # bin_fail MESSAGE: drop the download folder and any half-copied file, then skip_binary
+  if [ -n "${WK_TMP:-}" ]; then rm -rf "$WK_TMP" || true; fi
+  WK_TMP=""
+  rm -f "$WK_HOME/bin/watchkeeper.new" || true
+  skip_binary "$1"
+}
+
 install_binary() {  # always returns 0: without the binary, hooks keep running in bash
   local asset tmp want have
-  asset=$(wk_asset) || { skip_binary "No watchkeeper binary for this computer; hooks keep running in bash."; return 0; }
-  tmp=$(mktemp -d)
+  WK_TMP=""
+  trap 'if [ -n "${WK_TMP:-}" ]; then rm -rf "$WK_TMP"; fi' EXIT   # an abort or Ctrl-C leaves no download folder
+  asset=$(wk_asset) || { bin_fail "No watchkeeper binary for this computer; hooks keep running in bash."; return 0; }
+  tmp=$(mktemp -d) || { bin_fail "Could not download the watchkeeper binary; hooks keep running in bash."; return 0; }
+  WK_TMP="$tmp"
   { curl -fsSL "$RELEASE_URL/$asset" -o "$tmp/$asset" && curl -fsSL "$RELEASE_URL/SHA256SUMS" -o "$tmp/sums"; } \
-    || { rm -rf "$tmp"; skip_binary "Could not download the watchkeeper binary; hooks keep running in bash."; return 0; }
-  want=$(awk -v a="$asset" '$2 == a || $2 == "*" a {print $1}' "$tmp/sums")
-  have=$(sha256 "$tmp/$asset")
+    || { bin_fail "Could not download the watchkeeper binary; hooks keep running in bash."; return 0; }
+  want=$(awk -v a="$asset" '$2 == a || $2 == "*" a {print $1}' "$tmp/sums") || want=""
+  have=$(sha256 "$tmp/$asset") || have=""
   { [ -n "$want" ] && [ "$want" = "$have" ]; } \
-    || { rm -rf "$tmp"; skip_binary "The downloaded binary did not match its checksum; not installed."; return 0; }
-  chmod 755 "$tmp/$asset"
+    || { bin_fail "The downloaded binary did not match its checksum; not installed."; return 0; }
+  chmod 755 "$tmp/$asset" \
+    || { bin_fail "The downloaded binary did not start; not installed."; return 0; }
   [ "$(bin_version "$tmp/$asset")" = "$WK_VERSION" ] \
-    || { rm -rf "$tmp"; skip_binary "The downloaded binary did not start; not installed."; return 0; }
-  mkdir -p "$WK_HOME/bin"
-  cp "$tmp/$asset" "$WK_HOME/bin/watchkeeper.new"
-  mv -f "$WK_HOME/bin/watchkeeper.new" "$WK_HOME/bin/watchkeeper"
-  rm -rf "$tmp"
+    || { bin_fail "The downloaded binary did not start; not installed."; return 0; }
+  { mkdir -p "$WK_HOME/bin" && cp "$tmp/$asset" "$WK_HOME/bin/watchkeeper.new" && mv -f "$WK_HOME/bin/watchkeeper.new" "$WK_HOME/bin/watchkeeper"; } \
+    || { bin_fail "Could not install the watchkeeper binary; hooks keep running in bash."; return 0; }
+  rm -rf "$tmp" || true
+  WK_TMP=""
+  trap - EXIT
   ok "watchkeeper $WK_VERSION installed"
   link_binary
   return 0
