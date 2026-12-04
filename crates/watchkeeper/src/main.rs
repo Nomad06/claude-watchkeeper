@@ -1,4 +1,5 @@
 mod config_cmd;
+mod doctor_cmd;
 mod hook_cmd;
 mod render;
 mod status_cmd;
@@ -16,6 +17,7 @@ fn main() {
         Some("sessions") => std::process::exit(status_cmd::sessions(&args[1..])),
         Some("status") => std::process::exit(status_cmd::status(&args[1..])),
         Some("next") => std::process::exit(status_cmd::next(&args[1..])),
+        Some("doctor") => std::process::exit(doctor_cmd::run(&args[1..])),
         Some("--version") => println!("watchkeeper {}", env!("CARGO_PKG_VERSION")),
         Some("help" | "-h" | "--help") => print!("{USAGE}"),
         _ => {

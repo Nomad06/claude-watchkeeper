@@ -11,15 +11,12 @@ use wk_core::paths;
 use wk_core::problems::{Problem, Severity};
 use wk_core::sessions::{self, Counts, Inputs, List};
 
-/// What the session commands share. `root`, `cfg` and `agents` are read by
-/// `doctor` (a later task); `status` and `next` use `now` and `list`.
+/// What the session commands share: `status` and `next` use `now` and
+/// `list`; `doctor` also reads `root`, `cfg` and `agents`.
 pub struct Loaded {
     pub now: i64,
-    #[allow(dead_code)] // doctor
     pub root: PathBuf,
-    #[allow(dead_code)] // doctor
     pub cfg: Config,
-    #[allow(dead_code)] // doctor
     pub agents: Result<Vec<Agent>, Problem>,
     pub list: List,
 }

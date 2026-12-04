@@ -81,6 +81,7 @@ impl Fixture {
             .env("WATCHKEEPER_NOW", &self.now)
             .env("FAKE_AGENTS", self.dir.join("agents.json"))
             .env("TZ", "UTC")
+            .env("WATCHKEEPER_SECRET_BACKEND", "file")
             .env("WATCHKEEPER_CLAUDE", self.dir.join("bin/claude"))
             .env_remove("WATCHKEEPER_STALE_MIN")
             .env_remove("NO_COLOR")
@@ -129,5 +130,34 @@ impl Fixture {
     /// Makes the fake `claude` exit 1.
     pub fn claude_fails(&self) {
         std::fs::write(self.dir.join("bin/claude"), "#!/bin/bash\nexit 1\n").unwrap();
+    }
+}
+
+impl Fixture {
+    /// What `doctor` needs to find: the plugin (the repo root, through
+    /// `known_marketplaces.json`), the Slack secret as a 0600 file and a `jq`.
+    pub fn doctor_setup(&self) {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .unwrap();
+        let plugins = self.home().join(".claude/plugins");
+        std::fs::create_dir_all(&plugins).unwrap();
+        std::fs::write(
+            plugins.join("known_marketplaces.json"),
+            format!(
+                "{{\"claude-watchkeeper\":{{\"installLocation\":\"{}\"}}}}",
+                repo.display()
+            ),
+        )
+        .unwrap();
+        let secrets = self.data().join("secrets");
+        std::fs::create_dir_all(&secrets).unwrap();
+        let hook = secrets.join("slack-webhook");
+        std::fs::write(&hook, "x\n").unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let jq = self.dir.join("bin/jq");
+        std::fs::write(&jq, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&jq, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 }

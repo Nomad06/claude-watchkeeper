@@ -1,6 +1,7 @@
 pub mod agents;
 pub mod config;
 pub mod copy;
+pub mod doctor;
 pub mod events;
 pub mod fmt;
 pub mod footer;

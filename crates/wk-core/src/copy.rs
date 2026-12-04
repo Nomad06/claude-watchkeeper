@@ -16,3 +16,28 @@ pub const BEFORE_INSTALL_DETAIL: &str =
 pub const NO_SESSIONS: &str = "No Claude Code sessions running";
 pub const NOTHING_NEEDS_YOU: &str = "Nothing needs you right now.";
 pub const STATUS_ALL_COMMAND: &str = "watchkeeper status --all";
+
+// `watchkeeper doctor` checks (spec §7, "The checks").
+pub const DOCTOR_CLAUDE_OK_TITLE: &str = "Claude Code lists sessions";
+pub const DOCTOR_CLAUDE_OK_DETAIL: &str = "claude agents";
+pub const DOCTOR_CLAUDE_CANNOT_LIST_DETAIL: &str = "Update Claude Code, then run the checks again.";
+pub const DOCTOR_RUN_INSTALLER: &str = "Run the watchkeeper installer again.";
+pub const DOCTOR_JQ_MISSING: &str = "jq is missing";
+pub const DOCTOR_PLUGIN_MISSING: &str = "watchkeeper plugin not found";
+pub const DOCTOR_BINARY_HOOKS: &str = "hooks run in the binary";
+pub const DOCTOR_BASH_HOOKS: &str = "hooks run in bash";
+pub const DOCTOR_MENU_BAR: &str = "menu bar";
+pub const DOCTOR_SWIFTBAR_RUNNING: &str = "SwiftBar is running";
+pub const DOCTOR_SWIFTBAR_NOT_RUNNING: &str = "SwiftBar is not running. Open it from Applications.";
+pub const DOCTOR_MAC_NOTIFICATIONS: &str = "Mac notifications";
+pub const DOCTOR_DESKTOP_NOTIFICATIONS: &str = "Desktop notifications";
+pub const DOCTOR_ON: &str = "on";
+pub const DOCTOR_OFF: &str = "off";
+pub const DOCTOR_NOTIFY_SEND_MISSING: &str = "notify-send is missing";
+pub const DOCTOR_SLACK_OK_TITLE: &str = "Slack link";
+pub const DOCTOR_SLACK_IN_KEYCHAIN: &str = "in Keychain";
+pub const DOCTOR_SLACK_IN_FILE: &str = "in a secret file";
+pub const DOCTOR_SLACK_MISSING_TITLE: &str = "Slack link is missing";
+pub const DOCTOR_SLACK_MISSING_DETAIL: &str =
+    "Run the installer with --notifications to connect it again.";
+pub const DOCTOR_SLACK_FILE_OPEN: &str = "the secret file can be read by others";

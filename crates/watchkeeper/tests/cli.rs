@@ -20,6 +20,7 @@ fn bad_invocations_exit_1() {
         &["config", "frob"][..],
         &["config", "get"][..],
         &["config", "list", "--bogus"][..],
+        &["doctor", "--bogus"][..],
     ] {
         let o = bin().args(args).output().unwrap();
         assert_eq!(o.status.code(), Some(1), "{args:?}");

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `watchkeeper doctor` (add `--json` for scripts) checks Claude Code, jq, the plugin, the binary, the menu bar, notifications and the Slack link, and prints the command that fixes each problem. It exits 1 when a check fails.
 - `watchkeeper config list`, `get KEY` and `set KEY VALUE` read and change the 12 settings. `set` checks the value, keeps your comments, order and other lines, and writes the file in one step.
 - `watchkeeper status --tmux` and `--prompt` print "needs you", blocked, done and stale counts for tmux and shell prompts from a 10 s cache, refreshed in the background.
 - `watchkeeper status` (add `--all` for every session, `--json` for scripts) and `watchkeeper next` show your sessions and the one that has waited longest, in the terminal.
