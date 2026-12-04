@@ -387,7 +387,7 @@ Branch `m0-rust-core` from `main` (after `docs/build-plan` is merged).
 - Modify: `docs/build/PROMPTS.md`: Go → Rust/Swift, new milestone numbers.
 
 - [ ] **Step 1:** Make the edits. Each later milestone's text is the Part B text.
-- [ ] **Step 2:** Check: `grep -rnE --exclude-dir=plans 'Go module|Bubble Tea|Lip Gloss|go test|MenuBarExtra|cmd/watchkeeper' CLAUDE.md docs/build` prints nothing.
+- [ ] **Step 2:** Check: `grep -rnE --exclude-dir=plans 'Go module|Bubble Tea|Lip Gloss|(^|[^a-z])go test|cmd/watchkeeper' CLAUDE.md docs/build` prints nothing. (A doc may still name `MenuBarExtra` as the rejected alternative.)
 - [ ] **Step 3:** Commit: `docs: switch the build plan to Rust and Swift`.
 
 ### Task 2: Workspace and bash-compatible config reader
