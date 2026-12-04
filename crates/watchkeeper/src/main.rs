@@ -1,4 +1,5 @@
 mod hook_cmd;
+mod render;
 mod status_cmd;
 
 const USAGE: &str = "usage: watchkeeper <command>\n";
@@ -11,6 +12,8 @@ fn main() {
             std::process::exit(code);
         }
         Some("sessions") => std::process::exit(status_cmd::sessions(&args[1..])),
+        Some("status") => std::process::exit(status_cmd::status(&args[1..])),
+        Some("next") => std::process::exit(status_cmd::next(&args[1..])),
         Some("--version") => println!("watchkeeper {}", env!("CARGO_PKG_VERSION")),
         Some("help" | "-h" | "--help") => print!("{USAGE}"),
         _ => {

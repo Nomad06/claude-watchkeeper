@@ -2,6 +2,7 @@ pub mod agents;
 pub mod config;
 pub mod copy;
 pub mod events;
+pub mod fmt;
 pub mod footer;
 pub mod hook;
 mod jq;
@@ -9,6 +10,7 @@ pub mod paths;
 pub mod problems;
 pub mod proc;
 pub mod sessions;
+pub mod style;
 pub mod terminal;
 #[cfg(test)]
 mod testutil;

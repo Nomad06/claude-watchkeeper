@@ -1,6 +1,7 @@
 //! `watchkeeper sessions`, and `load_list`, the one loader the other
 //! session commands share.
 
+use crate::render::{self, Paint};
 use serde_json::Value;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -10,15 +11,21 @@ use wk_core::paths;
 use wk_core::problems::Problem;
 use wk_core::sessions::{self, Inputs, List};
 
-/// The commands that join later read every field.
-#[allow(dead_code)]
+/// What the session commands share. `root`, `cfg` and `agents` are read by
+/// `doctor` (a later task); `status` and `next` use `now` and `list`.
 pub struct Loaded {
     pub now: i64,
+    #[allow(dead_code)] // doctor
     pub root: PathBuf,
+    #[allow(dead_code)] // doctor
     pub cfg: Config,
+    #[allow(dead_code)] // doctor
     pub agents: Result<Vec<Agent>, Problem>,
     pub list: List,
 }
+
+/// Where the menu looks for a bare program name after the user's own folders.
+const SYSTEM_DIRS: [&str; 4] = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"];
 
 /// Every step the session commands share: the clock, the data folder, the
 /// config, `claude agents --json`, and the merged list.
@@ -33,6 +40,7 @@ pub fn load_list(read_tail: bool) -> Loaded {
         &agents::claude_program(&env),
         env("HOME").as_deref(),
         env("PATH").as_deref(),
+        &SYSTEM_DIRS,
     );
     let agents = agents::fetch(&claude, agents::TIMEOUT);
     let inputs = Inputs {
@@ -56,7 +64,12 @@ pub fn load_list(read_tail: bool) -> Loaded {
 /// watchkeeper `bin`, `~/.local/bin`, the Homebrew folders, `/usr/bin` and
 /// `/bin`, then in `path`. A name with a `/` is used as it is, and so is a
 /// name found nowhere (the spawn then reports "not found").
-fn resolve_claude(program: &str, home: Option<&str>, path: Option<&str>) -> String {
+fn resolve_claude(
+    program: &str,
+    home: Option<&str>,
+    path: Option<&str>,
+    system: &[&str],
+) -> String {
     if program.contains('/') {
         return program.to_string();
     }
@@ -65,9 +78,7 @@ fn resolve_claude(program: &str, home: Option<&str>, path: Option<&str>) -> Stri
         dirs.push(Path::new(h).join(".claude/watchkeeper/bin"));
         dirs.push(Path::new(h).join(".local/bin"));
     }
-    for d in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] {
-        dirs.push(PathBuf::from(d));
-    }
+    dirs.extend(system.iter().map(PathBuf::from));
     if let Some(p) = path {
         dirs.extend(std::env::split_paths(p).filter(|d| !d.as_os_str().is_empty()));
     }
@@ -92,6 +103,62 @@ pub fn sessions(args: &[String]) -> i32 {
     let array = Value::Array(loaded.list.sessions.iter().map(|s| s.to_json()).collect());
     let text = serde_json::to_string_pretty(&array).unwrap_or_else(|_| "[]".into());
     let _ = writeln!(std::io::stdout(), "{text}");
+    0
+}
+
+fn paint_now() -> Paint {
+    let env = |k: &str| std::env::var(k).ok();
+    // SAFETY: isatty only reads the descriptor.
+    let tty = unsafe { libc::isatty(1) } == 1;
+    render::paint(&env, tty)
+}
+
+fn say(lines: &[String]) {
+    let mut out = std::io::stdout().lock();
+    for l in lines {
+        let _ = writeln!(out, "{l}");
+    }
+}
+
+/// `watchkeeper status [--all | --json]`.
+pub fn status(args: &[String]) -> i32 {
+    let (all, json) = match args {
+        [] => (false, false),
+        [a] if a == "--all" => (true, false),
+        [a] if a == "--json" => (false, true),
+        _ => {
+            eprintln!("usage: watchkeeper status [--all | --json]");
+            return 1;
+        }
+    };
+    let loaded = load_list(json);
+    if json {
+        let v = serde_json::json!({
+            "sessions": loaded.list.sessions.iter().map(|s| s.to_json()).collect::<Vec<_>>(),
+            "problems": loaded.list.problems.iter().map(|p| p.to_json()).collect::<Vec<_>>(),
+        });
+        let text = serde_json::to_string_pretty(&v).unwrap_or_else(|_| "{}".into());
+        let _ = writeln!(std::io::stdout(), "{text}");
+        return 0;
+    }
+    say(&render::status_lines(
+        &loaded.list,
+        loaded.now,
+        all,
+        paint_now(),
+    ));
+    0
+}
+
+/// `watchkeeper next`: the session that has waited longest. It never jumps.
+pub fn next(args: &[String]) -> i32 {
+    if !args.is_empty() {
+        eprintln!("usage: watchkeeper next");
+        return 1;
+    }
+    let loaded = load_list(false);
+    let line = render::next_line(loaded.list.longest_wait(), loaded.now, paint_now());
+    say(&[line]);
     0
 }
 
@@ -122,10 +189,15 @@ mod tests {
         let on_path = d.join("onpath");
         put(&on_path, "claude", 0o755);
         let local = put(&home.join(".local/bin"), "claude", 0o755);
-        let got = resolve_claude("claude", home.to_str(), Some(on_path.to_str().unwrap()));
+        let got = resolve_claude(
+            "claude",
+            home.to_str(),
+            Some(on_path.to_str().unwrap()),
+            &[],
+        );
         assert_eq!(got, local.to_string_lossy());
         let wk = put(&home.join(".claude/watchkeeper/bin"), "claude", 0o755);
-        let got = resolve_claude("claude", home.to_str(), None);
+        let got = resolve_claude("claude", home.to_str(), None, &[]);
         assert_eq!(got, wk.to_string_lossy());
         std::fs::remove_dir_all(d).unwrap();
     }
@@ -135,7 +207,7 @@ mod tests {
         let d = tmp("path");
         let bin = put(&d.join("bin"), "claude", 0o755);
         let path = format!("{}:/nonexistent", d.join("bin").display());
-        let got = resolve_claude("claude", Some("/nonexistent-home"), Some(&path));
+        let got = resolve_claude("claude", Some("/nonexistent-home"), Some(&path), &[]);
         assert_eq!(got, bin.to_string_lossy());
         std::fs::remove_dir_all(d).unwrap();
     }
@@ -146,10 +218,10 @@ mod tests {
         let home = d.join("home");
         put(&home.join(".local/bin"), "claude", 0o644);
         assert_eq!(
-            resolve_claude("claude-nowhere", home.to_str(), None),
+            resolve_claude("claude-nowhere", home.to_str(), None, &[]),
             "claude-nowhere"
         );
-        let got = resolve_claude("claude", home.to_str(), Some(""));
+        let got = resolve_claude("claude", home.to_str(), Some(""), &[]);
         assert!(!got.starts_with(home.to_str().unwrap()), "{got}");
         std::fs::remove_dir_all(d).unwrap();
     }
@@ -157,9 +229,12 @@ mod tests {
     #[test]
     fn a_path_is_used_as_given() {
         assert_eq!(
-            resolve_claude("/nonexistent/claude", Some("/h"), None),
+            resolve_claude("/nonexistent/claude", Some("/h"), None, &[]),
             "/nonexistent/claude"
         );
-        assert_eq!(resolve_claude("./claude", Some("/h"), None), "./claude");
+        assert_eq!(
+            resolve_claude("./claude", Some("/h"), None, &[]),
+            "./claude"
+        );
     }
 }

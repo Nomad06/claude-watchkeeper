@@ -81,11 +81,32 @@ impl Fixture {
             .env("WATCHKEEPER_NOW", &self.now)
             .env("FAKE_AGENTS", self.dir.join("agents.json"))
             .env("TZ", "UTC")
-            .env_remove("WATCHKEEPER_CLAUDE")
+            .env("WATCHKEEPER_CLAUDE", self.dir.join("bin/claude"))
             .env_remove("WATCHKEEPER_STALE_MIN")
             .env_remove("NO_COLOR")
             .env_remove("CLICOLOR_FORCE")
             .env_remove("COLORTERM");
         c
+    }
+}
+
+impl Fixture {
+    /// Replaces what the fake `claude agents --json` answers.
+    pub fn set_agents(&self, json: &str) {
+        std::fs::write(self.dir.join("agents.json"), json).unwrap();
+    }
+
+    /// Writes a session file under the data folder.
+    pub fn add_session(&self, sid: &str, json: &str) {
+        std::fs::write(
+            self.data().join("sessions").join(format!("{sid}.json")),
+            json,
+        )
+        .unwrap();
+    }
+
+    /// Makes the fake `claude` exit 1.
+    pub fn claude_fails(&self) {
+        std::fs::write(self.dir.join("bin/claude"), "#!/bin/bash\nexit 1\n").unwrap();
     }
 }

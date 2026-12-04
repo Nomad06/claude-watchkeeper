@@ -7,7 +7,13 @@ fn bin() -> Command {
 
 #[test]
 fn bad_invocations_exit_1() {
-    for args in [&[][..], &["bogus"][..], &["sessions", "--bogus"][..]] {
+    for args in [
+        &[][..],
+        &["bogus"][..],
+        &["sessions", "--bogus"][..],
+        &["status", "--bogus"][..],
+        &["next", "extra"][..],
+    ] {
         let o = bin().args(args).output().unwrap();
         assert_eq!(o.status.code(), Some(1), "{args:?}");
         assert!(String::from_utf8_lossy(&o.stderr).starts_with("usage: watchkeeper"));

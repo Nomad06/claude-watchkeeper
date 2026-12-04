@@ -72,6 +72,30 @@ Type these two commands in Claude Code. This adds the status lines only, without
 ```
 </details>
 
+## Commands
+
+These come with the `watchkeeper` binary that the installer adds. Without it the menu bar and notifications work as before.
+
+```bash
+watchkeeper status          # every session that needs you or is blocked, then more up to 4 rows
+watchkeeper status --all    # every session
+watchkeeper status --json   # {"sessions": [...], "problems": [...]} for scripts
+watchkeeper next            # the session that has waited longest: → infra · nightly backup job — waited 41m
+watchkeeper sessions --json # every session, with the last reply and question
+```
+
+Each row is a glyph, how long the session has been in its state, the folder and the mission:
+
+| Glyph | State | Meaning |
+|-------|-------|---------|
+| ▲ | needs you | a question or a permission prompt is waiting |
+| ■ | blocked | it can't go on without something from you |
+| ✓ | done | it finished its turn |
+| ○ | idle | open, nothing running |
+| ● | working | busy right now |
+
+A `~` before the time means nobody has looked at the session for a while. Colors follow `NO_COLOR` and `CLICOLOR_FORCE`; piped output has none.
+
 ## Uninstall
 
 ```bash

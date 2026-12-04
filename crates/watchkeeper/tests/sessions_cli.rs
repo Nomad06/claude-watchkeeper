@@ -209,6 +209,7 @@ fn claude_is_found_in_the_menus_folders() {
     // Neither PATH nor WATCHKEEPER_CLAUDE reaches the fake; only HOME does.
     let list = sessions(&fx, |c| {
         c.env("PATH", "/usr/bin:/bin");
+        c.env_remove("WATCHKEEPER_CLAUDE");
     });
     assert_eq!(list.len(), 8, "mobile is listed only by claude agents");
     assert!(list.iter().any(|s| s["folder"] == "mobile"));

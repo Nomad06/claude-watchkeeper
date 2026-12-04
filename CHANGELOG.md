@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `watchkeeper status` (add `--all` for every session, `--json` for scripts) and `watchkeeper next` show your sessions and the one that has waited longest, in the terminal.
 - `watchkeeper sessions --json` prints every session in the spec §4 shape.
 - `watchkeeper --version` prints the version. Usage errors exit 1 (not 2).
 - The events log is kept `logbook_days` days (default 30); older day files are removed at SessionStart.
