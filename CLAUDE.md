@@ -42,7 +42,7 @@ Claude Watchkeeper tracks every Claude Code session: what it is for, whether it 
    - add a dependency
    - add anything that sends input into a session
    - decide an "Open" item in IMPLEMENTATION.md §2
-8. **Test everything.** `cargo t` (cargo's built-in alias for its test command), `cargo clippy --all-targets -- -D warnings`, `bash tests/run.sh` (against the bash hook, and with `WATCHKEEPER_BIN=target/release/watchkeeper`; CI also runs it with macOS `/bin/bash`), and `swift test --package-path macos` (from M4). No network, no real Slack, no real Claude Code. UI work gets golden or snapshot tests from the design's sample data.
+8. **Test everything.** `cargo test`, `cargo clippy --all-targets -- -D warnings`, `bash tests/run.sh` (against the bash hook, and with `WATCHKEEPER_BIN=target/release/watchkeeper`; CI also runs it with macOS `/bin/bash`), and `swift test --package-path macos` (from M4). No network, no real Slack, no real Claude Code. UI work gets golden or snapshot tests from the design's sample data.
 9. **Before saying done:** run all tests and list each "Done when" item with how you checked it. Name any visual difference from the design you couldn't remove. Update `README.md` and `CHANGELOG.md` for user-visible changes.
 10. **Words:**
     - Write "needs you" (not needs-you) in anything people read.
@@ -53,7 +53,7 @@ Claude Watchkeeper tracks every Claude Code session: what it is for, whether it 
 ## Commands
 
 ```bash
-cargo t
+cargo test
 cargo clippy --all-targets -- -D warnings
 bash tests/run.sh                                            # bash hook
 WATCHKEEPER_BIN=target/release/watchkeeper bash tests/run.sh # Rust hook

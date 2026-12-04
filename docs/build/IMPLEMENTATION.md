@@ -46,7 +46,7 @@ Fallbacks, so nothing breaks while parts are missing:
 Already decided (follow them):
 1. Hooks run in the Rust binary. The bash hook stays as the fallback, compatible with macOS `/bin/bash` 3.2, and must keep passing `tests/run.sh`. Hooks are fast and never block Claude Code.
 2. The `watchkeeper` binary is Rust: `ratatui` and `crossterm` for the terminal app. It is one binary per platform (same commands, same release targets), published on GitHub Releases with SHA-256 checksums. `install.sh` downloads and verifies it the same way it does jq. No async runtime: the agent uses `std` threads.
-3. The Mac app is Swift: an AppKit lifecycle with an `NSStatusItem` and an `NSPanel` that hosts SwiftUI views (not SwiftUI's menu bar scene). It is a client: no scheduling logic, it asks the agent. SwiftBar is removed at M4.
+3. The Mac app is Swift: an AppKit lifecycle with an `NSStatusItem` and an `NSPanel` that hosts SwiftUI views (not `MenuBarExtra`, because its label can't draw the amber pill). It is a client: no scheduling logic, it asks the agent. SwiftBar is removed at M4.
 4. The agent owns notification scheduling once it is running. `dispatch.sh` stays as the fallback, and its behaviour defines the expected results for the agent's tests.
 5. One color meaning everywhere: amber = needs you (this replaces the menu bar's red). Values come from `tokens.json`.
 6. Slack can never reply to a session or approve a command. Its only button is "Mute this session".
@@ -104,7 +104,7 @@ Each milestone is one branch `m<N>-<slug>` and one PR that can ship on its own. 
 - `dispatch.sh` honours mute (`state/muted/<sid>`, cleared at `SessionEnd`).
 - The docs switch from Go to Rust and Swift.
 - **Done when:**
-  - `cargo t` passes.
+  - `cargo test` passes.
   - `tests/run.sh` passes with the bash hook and with `WATCHKEEPER_BIN=target/release/watchkeeper`, on Linux and on macOS (also with `/bin/bash`).
   - ShellCheck is clean.
   - `tests/perf.sh` meets the hook budget.
@@ -264,7 +264,7 @@ Each milestone is one branch `m<N>-<slug>` and one PR that can ship on its own. 
 - **Performance:** the hook, agent, terminal app and `status --tmux` stay within the budgets in the plan file (hook ≤ 5 MB and p50 ≤ 10 ms; agent idle ≤ 10 MB with no busy loops; terminal app ≤ 20 MB; `status --tmux` ≤ 50 ms; release binary ≤ 8 MB). `tests/perf.sh` checks them. The menu opens instantly from the agent's snapshot.
 - **Privacy:** nothing new leaves the computer. Secrets only in Keychain or a 0600 file. Never log reply text, prompts or transcripts.
 - **Compatibility:** session JSON additions are optional; config stays `key=value` without spaces; existing installs keep working at every milestone.
-- **Tests:** bash in `tests/run.sh` (bash 3.2 on macOS CI, against the bash hook and with `WATCHKEEPER_BIN` the Rust hook), Rust with `cargo t` and golden screens, Swift with `swift test --package-path macos` (unit tests for view models, snapshot tests for views). No network and no real Claude Code in tests.
+- **Tests:** bash in `tests/run.sh` (bash 3.2 on macOS CI, against the bash hook and with `WATCHKEEPER_BIN` the Rust hook), Rust with `cargo test` and golden screens, Swift with `swift test --package-path macos` (unit tests for view models, snapshot tests for views). No network and no real Claude Code in tests.
 - **Docs:** each PR updates the README and `CHANGELOG.md` for anything a user can notice.
 
 ## 6. Jump adapters (reference for M3)

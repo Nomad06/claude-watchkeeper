@@ -43,7 +43,7 @@ Notes:
 - Hostile input: bad session ids, control characters, garbage on stdin, 50 parallel hooks on one file.
 
 Before you say done:
-- cargo t passes; bash tests/run.sh passes with the bash hook and with
+- cargo test passes; bash tests/run.sh passes with the bash hook and with
   WATCHKEEPER_BIN=target/release/watchkeeper; ShellCheck is clean; tests/perf.sh meets the hook budget.
 - List each "Done when" item and how you checked it.
 - Update CHANGELOG.md. Open a PR "M0: Rust core and hook" from branch m0-rust-core.
@@ -68,7 +68,7 @@ Notes:
 - The release workflow builds 4 targets with SHA256SUMS; install.sh verifies like it does for jq.
   install.sh is an install change: ask me before merging.
 
-Before you say done: cargo t, cargo clippy --all-targets -- -D warnings and bash tests/run.sh pass;
+Before you say done: cargo test, cargo clippy --all-targets -- -D warnings and bash tests/run.sh pass;
 `watchkeeper status` output matches the shell window in tui/08 for the fixture data (paste both).
 Release dry run: 4 binaries under 8 MB. Update README and CHANGELOG. PR "M1: sessions and commands".
 ```
@@ -131,7 +131,7 @@ Start with the RSS baseline, then ask me about the undrawn parts in Part A item 
 
 Notes:
 - Swift package in macos/, macOS 13+. AppKit lifecycle (NSApplicationDelegate), an NSStatusItem with a
-  drawn NSImage, and an NSPanel hosting SwiftUI views. Not SwiftUI's menu bar scene. The app is a client of agent.sock.
+  drawn NSImage, and an NSPanel hosting SwiftUI views. Not MenuBarExtra, because its label can't draw the amber pill. The app is a client of agent.sock.
 - Panel and settings are dark only; the status item follows the menu bar's appearance.
 - Add the missing tokens to tokens.json, then generate Tokens.swift with `cargo xtask tokens`.
 - Hide Reply, Allow once and Deny until M9. Show only actions that work.
