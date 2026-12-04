@@ -71,7 +71,7 @@ Unix domain socket at `~/.claude/watchkeeper/agent.sock`, mode 0600, newline-del
 | `pause` / `resume` | `minutes` | `{ok, paused_until}` |
 | `test_notify` | `channel` | `{ok, error?}` |
 | `config_get` / `config_set` | `key`, `value` | `{ok, value \| error}` (same validation as the CLI) |
-| `doctor` | — | `{checks: [{id, ok, title, detail, fix?}]}` |
+| `doctor` | — | `{checked_at, checks: [...]}` (spec §7) |
 | `logbook` | `date` | `{entries: [...]}` |
 | `resume_command` / `attach_command` | `sid` | `{command}` |
 | `reply` | `sid`, `text` | M9 only; `{ok}` or `{error: "unsupported"}` |
