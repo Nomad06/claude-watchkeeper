@@ -2,8 +2,10 @@
 use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+const GRACE: Duration = Duration::from_millis(50);
 const MAX_OUT: u64 = 4 << 20;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -29,13 +31,15 @@ pub fn run(program: &str, args: &[&str], timeout: Duration) -> Result<Vec<u8>, R
             _ => RunError::Failed,
         })?;
     let out = child.stdout.take().ok_or(RunError::Failed)?;
-    let reader = std::thread::spawn(move || {
+    let (tx, rx) = mpsc::channel();
+    // Never joined: a process outside the group may hold the pipe open.
+    std::thread::spawn(move || {
         let mut buf = Vec::new();
         let mut out = out;
         let _ = (&mut out).take(MAX_OUT).read_to_end(&mut buf);
+        let _ = tx.send(buf);
         // Keep draining so a chatty child is never stuck on a full pipe.
         let _ = std::io::copy(&mut out, &mut std::io::sink());
-        buf
     });
     let pid = child.id() as libc::pid_t;
     let deadline = Instant::now() + timeout;
@@ -48,22 +52,19 @@ pub fn run(program: &str, args: &[&str], timeout: Duration) -> Result<Vec<u8>, R
         }
     };
     let Some(status) = status else {
+        // The child is not reaped yet, so its pid and group are still ours.
         // SAFETY: signalling the child's own process group.
         unsafe { libc::kill(-pid, libc::SIGKILL) };
         let _ = child.kill();
         let _ = child.wait();
-        let _ = reader.join();
         return Err(RunError::TimedOut);
     };
-    // A grandchild may still hold the pipe open; the group kill releases it.
-    // SAFETY: as above.
-    unsafe { libc::kill(-pid, libc::SIGKILL) };
     if !status.success() {
-        let _ = reader.join();
         return Err(RunError::Failed);
     }
-    let buf = reader.join().map_err(|_| RunError::Failed)?;
-    Ok(buf)
+    let left = deadline.saturating_duration_since(Instant::now());
+    rx.recv_timeout(left.max(GRACE))
+        .map_err(|_| RunError::TimedOut)
 }
 
 #[cfg(test)]
@@ -98,5 +99,18 @@ mod tests {
     fn big_output_does_not_stall() {
         let out = run("/bin/sh", &["-c", "yes | head -c 300000"], T).unwrap();
         assert_eq!(out.len(), 300000);
+    }
+
+    #[test]
+    fn detached_grandchild_holding_stdout_does_not_hang() {
+        let t = Instant::now();
+        let script = "perl -e 'use POSIX; POSIX::setsid(); exec @ARGV' sleep 5 & sleep 0.3; exit 0";
+        let r = run("/bin/sh", &["-c", script], Duration::from_millis(800));
+        assert!(
+            t.elapsed() < Duration::from_millis(1600),
+            "{:?}",
+            t.elapsed()
+        );
+        assert!(matches!(r, Ok(_) | Err(RunError::TimedOut)), "{r:?}");
     }
 }

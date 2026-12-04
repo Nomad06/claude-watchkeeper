@@ -3,6 +3,8 @@ use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
+/// Longest retention honoured by `prune` (100 years).
+const MAX_KEEP_DAYS: u64 = 36500;
 const MAX_LINE: usize = 4000;
 
 /// Append one JSON line to `events/YYYY-MM-DD.jsonl` (local date of `at`).
@@ -32,7 +34,14 @@ pub fn append(root: &Path, at: i64, kind: &str, fields: Map<String, Value>) -> i
 /// Removes `events/YYYY-MM-DD.jsonl` files dated before the local date of
 /// `now - keep_days * 86400`. Other names stay. Returns how many were removed.
 pub fn prune(root: &Path, now: i64, keep_days: u64) -> usize {
-    let cutoff = local_date(now.saturating_sub((keep_days as i64).saturating_mul(86400)));
+    let keep = keep_days.min(MAX_KEEP_DAYS) as i64;
+    let Some(at) = now.checked_sub(keep * 86400) else {
+        return 0;
+    };
+    let cutoff = local_date(at);
+    if cutoff == "unknown" {
+        return 0;
+    }
     let Ok(rd) = std::fs::read_dir(root.join("events")) else {
         return 0;
     };
@@ -139,5 +148,25 @@ mod tests {
             assert!(ev.join(&kept).exists(), "{kept}");
         }
         assert_eq!(prune(d.path(), now, 30), 0);
+    }
+
+    #[test]
+    fn prune_with_absurd_keep_days_deletes_nothing() {
+        let d = tempdir();
+        let now = 1764847200;
+        let ev = d.path().join("events");
+        std::fs::create_dir_all(&ev).unwrap();
+        let today = format!("{}.jsonl", local_date(now));
+        std::fs::write(ev.join(&today), "{}\n").unwrap();
+        std::fs::write(ev.join("2000-01-01.jsonl"), "{}\n").unwrap();
+        for keep in [1_000_000_000_000u64, u64::MAX] {
+            assert_eq!(prune(d.path(), now, keep), 0, "{keep}");
+            assert!(ev.join(&today).exists());
+            assert!(ev.join("2000-01-01.jsonl").exists());
+        }
+        // 100 years is the cap; 2000-01-01 is within it of 2025.
+        assert_eq!(prune(d.path(), now, 36500), 0);
+        assert_eq!(prune(d.path(), now, 30), 1);
+        assert!(ev.join(&today).exists());
     }
 }
