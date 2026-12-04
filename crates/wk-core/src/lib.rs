@@ -1,9 +1,13 @@
+pub mod agents;
 pub mod config;
+pub mod copy;
 pub mod events;
 pub mod footer;
 pub mod hook;
 pub mod paths;
+pub mod problems;
 pub mod proc;
+pub mod sessions;
 pub mod terminal;
 #[cfg(test)]
 mod testutil;
