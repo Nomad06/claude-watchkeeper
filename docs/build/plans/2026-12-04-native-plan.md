@@ -52,7 +52,7 @@
 
 1. **Hostile session ids and text.** A session id like `../escape`, `.hidden` or `a/b` is ignored without writing anything. Mission and next text containing control characters, `|`, `⟦`, or 10 kB of text is clipped and stored as plain text. *Tests:* M0 Task 4 and Task 6.
 2. **Hooks racing on one session file.** 50 parallel hook runs on the same session leave valid JSON and never a half-written file. *Test:* M0 Task 6.
-3. **Garbage on stdin.** Empty input, non-JSON, or a 10 MB `last_assistant_message`: the hook exits 0, writes nothing, and stays within the RSS budget. *Test:* M0 Task 6.
+3. **Garbage on stdin.** Empty input, non-JSON, or a 10 MB `last_assistant_message`: the hook exits 0 and writes nothing for bad input. A 10 MB `last_assistant_message` is stored and the hook stays within 48 MiB of RSS (the budget is 5 MB for normal input); input over the 16 MiB cap writes nothing. *Test:* M0 Task 6, and `tests/perf.sh` for the 10 MB run.
 4. **Claude Code missing, or `claude agents --json` changes shape.** Every surface shows the "needs fixing" state from `menubar/m5` with its fix. Nothing crashes and no session is lost. *Test:* M1 `doctor` and `sessions` fixtures.
 5. **The Mac sleeps through a ping, or quiet hours cover one.** On wake, exactly one catch-up ping per still-waiting session; missed reminders are skipped. *Test:* M2 scheduler fake-clock cases (port of the bash "Mac slept 2 hours" test).
 
@@ -593,8 +593,10 @@ Behaviour, in order (mirrors the bash script):
 
 ```bash
 WK_BIN="${WATCHKEEPER_BIN:-${WATCHKEEPER_DIR:-$HOME/.claude/watchkeeper}/bin/watchkeeper}"
-if [ -z "${WATCHKEEPER_BASH_HOOK:-}" ] && [ -x "$WK_BIN" ]; then
+if [ -z "${WATCHKEEPER_BASH_HOOK:-}" ] && [ -f "$WK_BIN" ] && [ -x "$WK_BIN" ]; then
+  shopt -s execfail   # a binary that can't start falls through to the bash hook below
   WATCHKEEPER_SCRIPTS="$(cd "$(dirname "$0")" && pwd)" exec "$WK_BIN" hook "${1:-}"
+  shopt -u execfail
 fi
 ```
 

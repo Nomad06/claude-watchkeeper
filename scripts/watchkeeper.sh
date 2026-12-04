@@ -29,8 +29,11 @@ set -u
 
 # Hand over to the native binary when there is one (WATCHKEEPER_BASH_HOOK=1 forces this script).
 WK_BIN="${WATCHKEEPER_BIN:-${WATCHKEEPER_DIR:-$HOME/.claude/watchkeeper}/bin/watchkeeper}"
-if [ -z "${WATCHKEEPER_BASH_HOOK:-}" ] && [ -x "$WK_BIN" ]; then
+if [ -z "${WATCHKEEPER_BASH_HOOK:-}" ] && [ -f "$WK_BIN" ] && [ -x "$WK_BIN" ]; then
+  shopt -s execfail   # a binary that can't start falls through to the bash hook below
+  # shellcheck disable=SC2093
   WATCHKEEPER_SCRIPTS="$(cd "$(dirname "$0")" && pwd)" exec "$WK_BIN" hook "${1:-}"
+  shopt -u execfail
 fi
 
 ROOT="${WATCHKEEPER_DIR:-$HOME/.claude/watchkeeper}"
@@ -112,6 +115,9 @@ case "$event" in
 esac
 
 case "$event" in
+  SessionEnd)
+    rm -f "$ROOT/state/muted/$sid"                    # mute lasts until the session ends
+    ;;
   SessionStart)
     rm -f "$ROOT/disabled"                            # left by the uninstaller; we are installed again
     find "$DIR" -name '*.json' -mtime +7 -delete 2>/dev/null
