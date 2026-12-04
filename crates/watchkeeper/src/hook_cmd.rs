@@ -121,6 +121,28 @@ fn str_of<'a>(m: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
     m.get(k).and_then(Value::as_str)
 }
 
+/// jq `//` truthiness: only null and false are replaced by the default.
+fn truthy_non_string(v: Option<&Value>) -> bool {
+    !matches!(
+        v,
+        None | Some(Value::Null | Value::Bool(false) | Value::String(_))
+    )
+}
+
+/// Where the bash hook's jq program fails (and so writes nothing): `test` on a
+/// non-string Notification `message` (only reached when the type is not
+/// permission_prompt), and `scan` on a non-string Stop `last_assistant_message`.
+fn jq_would_error(event: &str, input: &Value) -> bool {
+    match event {
+        "Notification" => {
+            input.get("notification_type").and_then(Value::as_str) != Some("permission_prompt")
+                && truthy_non_string(input.get("message"))
+        }
+        "Stop" => truthy_non_string(input.get("last_assistant_message")),
+        _ => false,
+    }
+}
+
 pub fn run(event: &str) -> i32 {
     let _ = run_inner(event);
     0
@@ -129,6 +151,10 @@ pub fn run(event: &str) -> i32 {
 fn run_inner(event: &str) -> Option<()> {
     if env_nonempty("WATCHKEEPER_CHILD").is_some() {
         drain();
+        return None;
+    }
+    if env_nonempty("WATCHKEEPER_DIR").is_none() && env_nonempty("HOME").is_none() {
+        drain(); // never fall back to a relative path
         return None;
     }
     let root = paths::root();
@@ -141,7 +167,7 @@ fn run_inner(event: &str) -> Option<()> {
     let input: Value = serde_json::from_slice(&raw).ok()?;
     drop(raw);
     let sid = input.as_object()?.get("session_id")?.as_str()?.to_string();
-    if !hook::safe_sid(&sid) {
+    if !hook::safe_sid(&sid) || jq_would_error(event, &input) {
         return None;
     }
     std::fs::create_dir_all(&dir).ok()?;

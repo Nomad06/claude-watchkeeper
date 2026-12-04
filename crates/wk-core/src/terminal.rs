@@ -32,7 +32,7 @@ fn label(program: &Option<String>, get: &dyn Fn(&str) -> Option<String>) -> Opti
     match program.as_deref() {
         None => kitty(),
         Some("iTerm.app") => Some(match get("ITERM_SESSION_ID").and_then(|s| iterm_tab(&s)) {
-            Some(t) => format!("iTerm2 · tab {}", t + 1),
+            Some(t) => format!("iTerm2 · tab {}", t.saturating_add(1)),
             None => "iTerm2".to_string(),
         }),
         Some("Apple_Terminal") => Some("Terminal".into()),
@@ -63,6 +63,15 @@ fn iterm_tab(s: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn iterm_tab_does_not_overflow() {
+        let t = with(&[
+            ("TERM_PROGRAM", "iTerm.app"),
+            ("ITERM_SESSION_ID", "w0t18446744073709551615p0:X"),
+        ]);
+        assert_eq!(t["label"], "iTerm2 · tab 18446744073709551615");
+    }
 
     #[test]
     fn iterm_label() {

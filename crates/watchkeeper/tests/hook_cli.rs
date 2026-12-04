@@ -328,7 +328,7 @@ fn dispatch_called_with_args() {
     let msg = serde_json::json!({"last_assistant_message": "⟦state: done⟧"});
     run(&data, "Stop", &input("s", msg.clone()), &env);
     assert_eq!(std::fs::read_to_string(&log).unwrap(), "schedule s Stop\n");
-    // unchanged repeat (updated_at may tick; same second is typical but force identical via no-op event)
+    // a repeat Notification without "permission" leaves the session unchanged, so nothing is scheduled
     run(
         &data,
         "Notification",
@@ -398,4 +398,79 @@ fn no_event_rewrites_old() {
         .unwrap();
     assert_eq!(ch.wait().unwrap().code(), Some(0));
     assert!(d.0.join("sessions/n.json").exists());
+}
+
+#[test]
+fn non_string_message_is_ignored_like_jq() {
+    let d = tmp();
+    let env = [("WATCHKEEPER_ENFORCE", "1")];
+    // Stop: array message -> jq errors, bash writes and prints nothing
+    let (code, out) = run(
+        &d.0,
+        "Stop",
+        &input("s", serde_json::json!({"last_assistant_message": ["x"]})),
+        &env,
+    );
+    assert_eq!(code, 0);
+    assert_eq!(out, "");
+    assert!(session_files(&d.0).is_empty());
+    assert!(!d.0.join("events").exists());
+    // Notification: non-string message (not a permission_prompt) -> no change at all
+    run(
+        &d.0,
+        "Stop",
+        &input(
+            "s",
+            serde_json::json!({"last_assistant_message": "⟦state: done⟧"}),
+        ),
+        &[],
+    );
+    let before = std::fs::read(d.0.join("sessions/s.json")).unwrap();
+    let (code, out) = run(
+        &d.0,
+        "Notification",
+        &input("s", serde_json::json!({"message": {"a": 1}})),
+        &env,
+    );
+    assert_eq!((code, out.as_str()), (0, ""));
+    assert_eq!(std::fs::read(d.0.join("sessions/s.json")).unwrap(), before);
+    // a permission_prompt never looks at message, so it still works
+    run(
+        &d.0,
+        "Notification",
+        &input(
+            "s",
+            serde_json::json!({"message": ["x"], "notification_type": "permission_prompt"}),
+        ),
+        &[],
+    );
+    assert_eq!(session(&d.0, "s")["state"], "needs-you");
+}
+
+#[test]
+fn no_home_and_no_dir_writes_nothing() {
+    let d = tmp();
+    let cwd = d.0.join("cwd");
+    std::fs::create_dir_all(&cwd).unwrap();
+    for home in [None, Some("")] {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_watchkeeper"));
+        c.arg("hook").arg("Stop").current_dir(&cwd);
+        c.env_remove("WATCHKEEPER_DIR");
+        match home {
+            None => c.env_remove("HOME"),
+            Some(h) => c.env("HOME", h),
+        };
+        c.env("WATCHKEEPER_DIR", "");
+        c.stdin(Stdio::piped()).stdout(Stdio::piped());
+        let mut child = c.spawn().unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(&input("s", serde_json::json!({})))
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(0));
+        assert_eq!(std::fs::read_dir(&cwd).unwrap().count(), 0);
+    }
 }
