@@ -1,17 +1,13 @@
 //! Status footer parsing: ports the `clip` and `field` jq helpers and the
 //! state parse from the bash hook.
 
-fn is_ws(c: char) -> bool {
-    matches!(c, ' ' | '\t' | '\n' | '\x0B' | '\x0C' | '\r')
-}
-
 /// Collapse whitespace runs to one space, trim, and cut to `n` chars
 /// (ending in an ellipsis when cut). Counts chars, not bytes.
 pub fn clip(s: &str, n: usize) -> String {
     let mut out = String::new();
     let mut in_ws = false;
     for c in s.chars() {
-        if is_ws(c) {
+        if c.is_whitespace() {
             in_ws = true;
         } else {
             if in_ws && !out.is_empty() {
@@ -96,5 +92,14 @@ mod tests {
         assert_eq!(state_of("⟦state:Done⟧"), Some("done"));
         assert_eq!(field("⟦ mission: x⟧", "mission"), None);
         assert_eq!(field("⟦mission: unclosed", "mission"), None);
+    }
+
+    #[test]
+    fn unicode_whitespace_like_jq() {
+        assert_eq!(state_of("⟦state:\u{a0}Done⟧"), Some("done"));
+        assert_eq!(
+            field("⟦mission: \u{a0} a \u{2003} b \u{3000}⟧", "mission").as_deref(),
+            Some("a b")
+        );
     }
 }
