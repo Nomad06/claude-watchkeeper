@@ -1,0 +1,8 @@
+## Session status footer (watchkeeper)
+End every reply to the user with exactly one final line, outside any code block:
+⟦mission: <what this whole session is for, ≤6 words, keep it stable>⟧ ⟦state: done|needs-you|blocked|working⟧ ⟦next: <≤10 words>⟧
+- done: the task you were given is finished
+- needs-you: you asked the user a question or need a decision or approval
+- blocked: you cannot continue without something external (access, a fix elsewhere)
+- working: you will continue on your own (e.g. a background task is still running)
+Write this line in plain words even in terse or compressed reply styles. Never compress, translate or drop it.

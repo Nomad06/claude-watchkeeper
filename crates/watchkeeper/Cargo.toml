@@ -10,3 +10,5 @@ path = "src/main.rs"
 
 [dependencies]
 wk-core = { path = "../wk-core" }
+serde_json = { version = "1", features = ["preserve_order"] }
+libc = "0.2"
