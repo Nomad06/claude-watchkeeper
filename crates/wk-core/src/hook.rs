@@ -323,22 +323,28 @@ mod tests {
 
     #[test]
     fn key_order_kept_after_reason_removed() {
-        let s = apply(
-            &start(),
-            &json!({"notification_type":"permission_prompt"}),
-            "Notification",
-            2,
+        // `reason` is followed by two more keys, so swap_remove would reorder them.
+        let mut old = Map::new();
+        for (k, v) in [
+            ("session_id", json!("s-1")),
+            ("reason", json!("permission")),
+            ("state", json!("needs-you")),
+            ("notified_at", json!(1)),
+        ] {
+            old.insert(k.into(), v);
+        }
+        let s = apply(&old, &json!({"session_id":"s-1"}), "PostToolUse", 3);
+        assert_eq!(
+            keys(&s),
+            [
+                "session_id",
+                "state",
+                "notified_at",
+                "cwd",
+                "transcript_path",
+                "updated_at"
+            ]
         );
-        assert!(keys(&s).contains(&"reason"));
-        let before: Vec<String> = keys(&s)
-            .iter()
-            .filter(|k| **k != "reason")
-            .map(|k| k.to_string())
-            .collect();
-        let s = apply(&s, &json!({"session_id":"s-1"}), "PostToolUse", 3);
-        let after: Vec<String> = keys(&s).iter().map(|k| k.to_string()).collect();
-        // state was already present, so after dropping reason the order is unchanged.
-        assert_eq!(after, before);
         assert_eq!(
             keys(&start()),
             [
