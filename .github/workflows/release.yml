@@ -113,6 +113,9 @@ jobs:
       - name: SHA256SUMS
         run: (cd dist && sha256sum watchkeeper-* > SHA256SUMS && sha256sum -c SHA256SUMS)
 
+      - name: Installer installs the real binary
+        run: WATCHKEEPER_RELEASE_DIR="$PWD/dist" bash tests/install.sh
+
       - name: Show the result
         run: |
           ls -l dist

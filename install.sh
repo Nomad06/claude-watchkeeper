@@ -13,9 +13,12 @@
 # What it changes:
 #   - Claude Code: adds the "claude-watchkeeper" plugin source and the "watchkeeper" plugin
 #   - ~/.claude/watchkeeper/: session status files, the logbook, settings, plus a private copy of jq if you have none
+#   - ~/.claude/watchkeeper/bin/watchkeeper: the watchkeeper command (downloaded, checked against its SHA-256),
+#     linked from ~/.local/bin/watchkeeper unless you already have a file of that name there
 #   - macOS menu bar: installs SwiftBar (free, open-source) if missing and adds one plugin file
 #   - macOS Keychain: your Slack webhook link, only if you turn on Slack messages
-# No account, no telemetry. After installing, the only network use is the Slack messages you turn on.
+# No account, no telemetry. The installer downloads the watchkeeper command from this project's GitHub releases.
+# After installing, the only network use is the Slack messages you turn on.
 
 set -euo pipefail
 
@@ -27,6 +30,8 @@ SWIFTBAR_ID="${WATCHKEEPER_SWIFTBAR_ID:-com.ameba.SwiftBar}"   # override only f
 STUB="watchkeeper.30s.sh"
 STUB_MARK="installed-by: claude-watchkeeper"
 JQ_VERSION="1.7.1"
+WK_VERSION="0.2.0"
+RELEASE_URL="${WATCHKEEPER_RELEASE_URL:-https://github.com/$REPO/releases/download/v$WK_VERSION}"   # override only for tests
 INSTALL_URL="https://raw.githubusercontent.com/$REPO/main/install.sh"
 
 if [ -t 1 ]; then B=$'\033[1m'; G=$'\033[32m'; Y=$'\033[33m'; R=$'\033[31m'; N=$'\033[0m'; else B=""; G=""; Y=""; R=""; N=""; fi
@@ -100,6 +105,81 @@ install_jq() {  # official jq release binary, checked against its published SHA-
   rm -rf "$tmp"
 }
 
+wk_asset() {  # release file name for this computer, or return 1
+  local os arch
+  case "$(uname -s)" in Darwin) os=darwin ;; Linux) os=linux ;; *) return 1 ;; esac
+  case "$(uname -m)" in arm64|aarch64) arch=arm64 ;; x86_64|amd64) arch=amd64 ;; *) return 1 ;; esac
+  echo "watchkeeper-$os-$arch"
+}
+
+bin_version() {  # bin_version FILE: the version FILE reports, or nothing
+  [ -x "$1" ] || return 0
+  "$1" --version </dev/null 2>/dev/null | awk 'NR == 1 {print $2}' || true
+}
+
+skip_binary() {  # skip_binary MESSAGE: warn, and never leave a stale binary or our link behind
+  local bin link
+  bin="$WK_HOME/bin/watchkeeper"
+  link="$HOME/.local/bin/watchkeeper"
+  warn "$1"
+  if [ -e "$bin" ] || [ -L "$bin" ]; then
+    if [ "$(bin_version "$bin")" != "$WK_VERSION" ]; then
+      rm -f "$bin"
+      if [ -L "$link" ] && [ "$(readlink "$link")" = "$bin" ]; then rm -f "$link"; fi
+    fi
+  fi
+  return 0
+}
+
+link_binary() {
+  local bin dir link
+  bin="$WK_HOME/bin/watchkeeper"
+  dir="$HOME/.local/bin"
+  link="$dir/watchkeeper"
+  if [ ! -e "$link" ] && [ ! -L "$link" ]; then
+    mkdir -p "$dir"
+    ln -sfn "$bin" "$link"
+  elif [ -L "$link" ] && [ "$(readlink "$link")" = "$bin" ]; then
+    ln -sfn "$bin" "$link"
+  else
+    warn "~/.local/bin/watchkeeper exists and isn't watchkeeper's; left as is."
+  fi
+  case ":$PATH:" in
+    *":$dir:"*) ;;
+    *) warn "Add ~/.local/bin to your PATH to use the watchkeeper command." ;;
+  esac
+}
+
+install_binary() {  # always returns 0: without the binary, hooks keep running in bash
+  local asset tmp want have
+  asset=$(wk_asset) || { skip_binary "No watchkeeper binary for this computer; hooks keep running in bash."; return 0; }
+  tmp=$(mktemp -d)
+  { curl -fsSL "$RELEASE_URL/$asset" -o "$tmp/$asset" && curl -fsSL "$RELEASE_URL/SHA256SUMS" -o "$tmp/sums"; } \
+    || { rm -rf "$tmp"; skip_binary "Could not download the watchkeeper binary; hooks keep running in bash."; return 0; }
+  want=$(awk -v a="$asset" '$2 == a || $2 == "*" a {print $1}' "$tmp/sums")
+  have=$(sha256 "$tmp/$asset")
+  { [ -n "$want" ] && [ "$want" = "$have" ]; } \
+    || { rm -rf "$tmp"; skip_binary "The downloaded binary did not match its checksum; not installed."; return 0; }
+  chmod 755 "$tmp/$asset"
+  [ "$(bin_version "$tmp/$asset")" = "$WK_VERSION" ] \
+    || { rm -rf "$tmp"; skip_binary "The downloaded binary did not start; not installed."; return 0; }
+  mkdir -p "$WK_HOME/bin"
+  cp "$tmp/$asset" "$WK_HOME/bin/watchkeeper.new"
+  mv -f "$WK_HOME/bin/watchkeeper.new" "$WK_HOME/bin/watchkeeper"
+  rm -rf "$tmp"
+  ok "watchkeeper $WK_VERSION installed"
+  link_binary
+  return 0
+}
+
+remove_binary() {
+  local bin link
+  bin="$WK_HOME/bin/watchkeeper"
+  link="$HOME/.local/bin/watchkeeper"
+  if [ -L "$link" ] && [ "$(readlink "$link")" = "$bin" ]; then rm -f "$link"; fi
+  rm -f "$bin" "$bin.new"
+}
+
 find_swiftbar() {
   local d
   for d in /Applications/SwiftBar.app "$HOME/Applications/SwiftBar.app"; do
@@ -165,7 +245,7 @@ do_uninstall() {
   pkill -f "dispatch.sh watchkeeper-timer" >/dev/null 2>&1 || true
   if [ -d "$WK_HOME" ]; then : >"$WK_HOME/disabled"; fi
   # Slack webhook link: always removed, so it never outlives the app.
-  if [ "$(uname -s)" = Darwin ]; then
+  if [ "$(uname -s)" = Darwin ] && [ "${WATCHKEEPER_SECRET_BACKEND:-}" != file ]; then
     if security delete-generic-password -s claude-watchkeeper -a slack-webhook >/dev/null 2>&1; then ok "Slack link removed from the Keychain"; fi
   fi
   rm -f "$WK_HOME/secrets/slack-webhook"
@@ -185,6 +265,8 @@ do_uninstall() {
       ok "Menu-bar item removed"
     fi
   fi
+  remove_binary
+  ok "watchkeeper command removed"
   if [ "$PURGE" = 1 ]; then
     rm -rf "${WK_HOME:?}"
     ok "Saved session data and logbook deleted"
@@ -249,6 +331,9 @@ do_install() {
     "$CLAUDE_BIN" plugin install "$PLUGIN" </dev/null >/dev/null || die "Claude Code could not install the plugin."
     ok "Plugin installed"
   fi
+
+  step "Installing the watchkeeper command"
+  install_binary
 
   if [ "$MENUBAR" = 1 ]; then
     step "Setting up the menu-bar item"

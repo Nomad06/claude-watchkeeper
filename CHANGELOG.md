@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The installer downloads the `watchkeeper` command from the GitHub release, checks its SHA-256 and links it into `~/.local/bin`; `--uninstall` removes it. If the download or check fails, the bash scripts keep working.
 - `watchkeeper doctor` (add `--json` for scripts) checks Claude Code, jq, the plugin, the binary, the menu bar, notifications and the Slack link, and prints the command that fixes each problem. It exits 1 when a check fails.
 - `watchkeeper config list`, `get KEY` and `set KEY VALUE` read and change the 12 settings. `set` checks the value, keeps your comments, order and other lines, and writes the file in one step.
 - `watchkeeper status --tmux` and `--prompt` print "needs you", blocked, done and stale counts for tmux and shell prompts from a 10 s cache, refreshed in the background.

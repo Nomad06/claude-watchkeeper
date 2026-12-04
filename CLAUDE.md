@@ -56,7 +56,8 @@ Claude Watchkeeper tracks every Claude Code session: what it is for, whether it 
 cargo test
 cargo clippy --all-targets -- -D warnings
 bash tests/run.sh                                            # bash hook
+bash tests/install.sh                                        # installer
 WATCHKEEPER_BIN=target/release/watchkeeper bash tests/run.sh # Rust hook
-shellcheck scripts/*.sh menubar/*.sh install.sh tests/run.sh
+shellcheck scripts/*.sh menubar/*.sh install.sh tests/run.sh tests/install.sh
 swift test --package-path macos                              # from M4
 ```
