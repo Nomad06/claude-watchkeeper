@@ -27,6 +27,12 @@
 set -u
 [ -n "${WATCHKEEPER_CHILD:-}" ] && { cat >/dev/null; exit 0; }
 
+# Hand over to the native binary when there is one (WATCHKEEPER_BASH_HOOK=1 forces this script).
+WK_BIN="${WATCHKEEPER_BIN:-${WATCHKEEPER_DIR:-$HOME/.claude/watchkeeper}/bin/watchkeeper}"
+if [ -z "${WATCHKEEPER_BASH_HOOK:-}" ] && [ -x "$WK_BIN" ]; then
+  WATCHKEEPER_SCRIPTS="$(cd "$(dirname "$0")" && pwd)" exec "$WK_BIN" hook "${1:-}"
+fi
+
 ROOT="${WATCHKEEPER_DIR:-$HOME/.claude/watchkeeper}"
 DIR="$ROOT/sessions"
 export PATH="$ROOT/bin:$PATH:/usr/bin:/opt/homebrew/bin:/usr/local/bin"   # jq fallback locations

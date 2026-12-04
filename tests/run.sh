@@ -73,7 +73,7 @@ ev SessionEnd '{"reason":"prompt_input_exit"}' >/dev/null
 check "session end" "$(st '.state + "|" + .ended_reason')" "ended|prompt_input_exit"
 
 ev Stop '{}' "../escape" >/dev/null
-check "unsafe session id ignored" "$(ls "$WATCHKEEPER_DIR" | tr '\n' ' ')" "sessions "
+check "unsafe session id ignored" "$(find "$WATCHKEEPER_DIR" "$(dirname "$WATCHKEEPER_DIR")" -name 'escape*' 2>/dev/null | wc -l | tr -d ' ')|$(ls "$WATCHKEEPER_DIR" | grep -v -e '^sessions$' -e '^events$' | wc -l | tr -d ' ')" "0|0"
 WATCHKEEPER_CHILD=1 ev Stop '{}' "s-child" >/dev/null
 check "WATCHKEEPER_CHILD does nothing" "$([ -e "$WATCHKEEPER_DIR/sessions/s-child.json" ] && echo yes || echo no)" "no"
 
