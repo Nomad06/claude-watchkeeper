@@ -146,8 +146,10 @@ link_binary() {
   fi
   case ":$PATH:" in
     *":$dir:"*) ;;
-    # shellcheck disable=SC2088 # the tilde is user-facing text, not a path to expand
-    *) warn "Add ~/.local/bin to your PATH to use the watchkeeper command." ;;
+    *)
+      # shellcheck disable=SC2088 # the tilde is user-facing text, not a path to expand
+      warn "Add ~/.local/bin to your PATH to use the watchkeeper command."
+      ;;
   esac
 }
 
