@@ -204,10 +204,7 @@ fn plugin_check(plugin: &Option<Plugin>) -> Check {
         Some(pl) => check(
             "plugin",
             Level::Ok,
-            &format!(
-                "plugin watchkeeper {}",
-                pl.version.as_deref().unwrap_or("?")
-            ),
+            &copy::doctor_plugin_title(pl.version.as_deref().unwrap_or("?")),
             &copy::doctor_plugin_hooks(pl.hooks),
         ),
         None => check(
