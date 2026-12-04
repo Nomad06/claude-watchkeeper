@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=480">
+  <title>Watchkeeper menu — logbook</title>
+  <!-- watchkeeper design template 04/08 · Menu: logbook · static HTML, 480x820 -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+  <style>
+  body{margin:0}
+  button{font:inherit;cursor:pointer}
+  </style>
+</head>
+<body>
+<div style="width: 480px; height: 820px; box-sizing: border-box; background: #5B636E; color: #EDE8DD; font-family: Inter, -apple-system, system-ui, sans-serif; font-size: 13px; line-height: 1.4; display: flex; flex-direction: column; align-items: flex-end; overflow: hidden">
+
+  <div style="align-self: stretch; height: 26px; flex: none; background: #1E1D1B; color: #F2F0EB; display: flex; align-items: center; justify-content: flex-end; gap: 14px; padding: 0 12px; font-size: 12.5px">
+    <span style="display: flex; align-items: center; gap: 5px; padding: 2px 6px; border-radius: 5px; background: rgba(255, 255, 255, 0.18)"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="2.9" r="1.5"></circle><path d="M8 4.4V14M5 6.8h6M2.8 10.2c1 2.4 3 3.8 5.2 3.8s4.2-1.4 5.2-3.8"></path></svg><span style="min-width: 18px; height: 16px; box-sizing: border-box; padding: 0 5px; border-radius: 8px; background: #F2B544; color: #2A1A00; font-size: 11.5px; font-weight: 700; display: flex; align-items: center; justify-content: center">3</span><span style="font-weight: 600; color: #E0884A">41m</span></span>
+    <span>Fri 4 Dec 14:32</span>
+  </div>
+
+  <section aria-label="Watchkeeper menu, logbook" style="margin: 6px 10px 0 0; width: 400px; box-sizing: border-box; background: #1C1A17; border: 1px solid #3A342C; border-radius: 12px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45); overflow: hidden; display: flex; flex-direction: column">
+
+    <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px 10px">
+      <div style="display: flex; align-items: center; gap: 8px">
+        <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="#F2B544" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="2.9" r="1.5"></circle><path d="M8 4.4V14M5 6.8h6M2.8 10.2c1 2.4 3 3.8 5.2 3.8s4.2-1.4 5.2-3.8"></path></svg>
+        <h1 style="margin: 0; font-size: 14px; font-weight: 600">Watchkeeper</h1>
+      </div>
+      <a href="n1-notification-settings.html" aria-label="Settings" style="width: 28px; height: 26px; display: flex; align-items: center; justify-content: center; border-radius: 7px; color: #B5AD9C"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"></path></svg></a>
+    </div>
+
+    <nav aria-label="Views" style="margin: 0 16px 10px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 3px; border-radius: 9px; background: #24211D">
+      <a href="m2-sessions.html" style="height: 26px; display: flex; align-items: center; justify-content: center; gap: 6px; border-radius: 7px; color: #B5AD9C; font-size: 12.5px; font-weight: 500; text-decoration: none">Sessions <span style="color: #F2B544">3</span></a>
+      <a href="m4-logbook.html" aria-current="page" style="height: 26px; display: flex; align-items: center; justify-content: center; border-radius: 7px; background: #3A342C; color: #EDE8DD; font-size: 12.5px; font-weight: 600; text-decoration: none">Logbook</a>
+    </nav>
+
+    <div style="display: flex; align-items: center; gap: 6px; padding: 0 16px">
+      <button type="button" aria-label="Previous day" style="width: 26px; height: 26px; border: 0; border-radius: 7px; background: #2A2620; color: #EDE8DD; display: flex; align-items: center; justify-content: center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"></path></svg></button>
+      <h2 style="margin: 0; flex: 1; text-align: center; font-size: 13.5px; font-weight: 600">Today · Fri 4 Dec</h2>
+      <button type="button" aria-label="Next day" disabled="disabled" style="width: 26px; height: 26px; border: 0; border-radius: 7px; background: #24211D; color: #5E574A; display: flex; align-items: center; justify-content: center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg></button>
+    </div>
+
+    <div aria-label="Sessions per day, last 14 days" role="img" style="margin: 10px 16px 0; height: 34px; display: grid; grid-template-columns: repeat(14, minmax(0, 1fr)); gap: 4px; align-items: end">
+      <span style="height: 2px; border-radius: 1px; background: #3A342C"></span>
+      <span style="height: 2px; border-radius: 1px; background: #3A342C"></span>
+      <span style="height: 15px; border-radius: 2px; background: #6B6455"></span>
+      <span style="height: 22px; border-radius: 2px; background: #6B6455"></span>
+      <span style="height: 11px; border-radius: 2px; background: #6B6455"></span>
+      <span style="height: 26px; border-radius: 2px; background: #6B6455"></span>
+      <span style="height: 19px; border-radius: 2px; background: #6B6455"></span>
+      <span style="height: 2px; border-radius: 1px; background: #3A342C"></span>
+      <span style="height: 4px; border-radius: 2px; background: #6B6455"></span>
+      <span style="height: 22px; border-radius: 2px; background: #6B6455"></span>
+      <span style="height: 30px; border-radius: 2px; background: #6B6455"></span>
+      <span style="height: 19px; border-radius: 2px; background: #6B6455"></span>
+      <span style="height: 26px; border-radius: 2px; background: #6B6455"></span>
+      <span style="height: 22px; border-radius: 2px; background: #F2B544"></span>
+    </div>
+    <div style="margin: 4px 16px 0; display: flex; justify-content: space-between; font-size: 11px; color: #8F8775"><span>21 Nov</span><span>6 sessions today</span></div>
+
+    <div style="margin: 12px 8px 0; padding: 10px 10px 12px; border-radius: 10px; background: #2A2620; display: flex; flex-direction: column; gap: 8px">
+      <div style="display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; align-items: start">
+        <div style="display: flex; flex-direction: column; gap: 2px; min-width: 0">
+          <span style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11.5px; color: #8F8775">09:05 – 10:40</span>
+          <span style="font-size: 13.5px"><span style="font-weight: 600">api</span> <span style="color: #B5AD9C">· fix flaky test</span></span>
+        </div>
+        <span style="display: flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; background: #1E2A1C; color: #95D08E; font-size: 11.5px; font-weight: 600"><svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 6.5 4.8 9 10 3"></path></svg>Done</span>
+      </div>
+      <div style="display: grid; grid-template-columns: 62px minmax(0, 1fr); row-gap: 3px; column-gap: 8px; font-size: 12.5px">
+        <span style="color: #8F8775">Goal</span><span>make the reconnect test stop failing on CI</span>
+        <span style="color: #8F8775">Done</span><span>found a race in the retry timer, added a fake clock</span>
+        <span style="color: #8F8775">Next</span><span>open the PR</span>
+        <span style="color: #8F8775">Blocked</span><span style="color: #B5AD9C">nothing</span>
+      </div>
+      <span style="font-size: 11px; color: #8F8775">Summary written by Haiku</span>
+      <div style="display: flex; gap: 6px">
+        <button type="button" style="height: 26px; padding: 0 11px; border: 0; border-radius: 7px; background: #F2B544; color: #2A1A00; font-size: 12.5px; font-weight: 600">Resume in new tab</button>
+        <button type="button" style="height: 26px; padding: 0 11px; border: 0; border-radius: 7px; background: #3A342C; color: #EDE8DD; font-size: 12.5px; font-weight: 500">Copy resume command</button>
+      </div>
+    </div>
+
+    <div style="margin: 4px 8px 0; display: flex; flex-direction: column">
+      <div style="padding: 7px 10px; display: grid; grid-template-columns: 92px minmax(0, 1fr) auto; column-gap: 8px; align-items: center">
+        <span style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11.5px; color: #8F8775">09:20 – 11:10</span>
+        <span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis"><span style="font-weight: 600">infra</span> <span style="color: #B5AD9C">· terraform plan for staging</span></span>
+        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="#95D08E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-label="done" role="img"><path d="M2 6.5 4.8 9 10 3"></path></svg>
+      </div>
+      <div style="padding: 7px 10px; display: grid; grid-template-columns: 92px minmax(0, 1fr) auto; column-gap: 8px; align-items: center">
+        <span style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11.5px; color: #8F8775">10:15 – 12:02</span>
+        <span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis"><span style="font-weight: 600">web-dashboard</span> <span style="color: #B5AD9C">· login redirect loop</span></span>
+        <span style="display: flex; align-items: center; gap: 5px; font-size: 11.5px; color: #E0884A"><svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5 11 10.5H1z" fill="#F2B544"></path></svg>still open</span>
+      </div>
+      <div style="padding: 7px 10px; display: grid; grid-template-columns: 92px minmax(0, 1fr) auto; column-gap: 8px; align-items: center">
+        <span style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11.5px; color: #8F8775">11:30 – 13:27</span>
+        <span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis"><span style="font-weight: 600">docs-site</span> <span style="color: #B5AD9C">· changelog for 0.3</span></span>
+        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="#95D08E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-label="done" role="img"><path d="M2 6.5 4.8 9 10 3"></path></svg>
+      </div>
+      <div style="padding: 7px 10px; display: grid; grid-template-columns: 92px minmax(0, 1fr) auto; column-gap: 8px; align-items: center">
+        <span style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11.5px; color: #8F8775">12:10 – 13:30</span>
+        <span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis"><span style="font-weight: 600">mobile</span> <span style="color: #B5AD9C">· push token refresh</span></span>
+        <span style="display: flex; align-items: center; gap: 5px; font-size: 11.5px; color: #E0884A"><svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><rect x="2" y="2" width="8" height="8" rx="1" fill="#F27A6D"></rect></svg>still open</span>
+      </div>
+      <div style="padding: 7px 10px; display: grid; grid-template-columns: 92px minmax(0, 1fr) auto; column-gap: 8px; align-items: center">
+        <span style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11.5px; color: #8F8775">13:15 – 14:26</span>
+        <span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis"><span style="font-weight: 600">billing</span> <span style="color: #B5AD9C">· stripe webhook retries</span></span>
+        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="#95D08E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-label="done" role="img"><path d="M2 6.5 4.8 9 10 3"></path></svg>
+      </div>
+    </div>
+
+    <div style="margin-top: 10px; border-top: 1px solid #2C2822; padding: 10px 16px 12px; display: flex; flex-direction: column; gap: 6px">
+      <div style="display: flex; align-items: center; justify-content: space-between; font-size: 12.5px">
+        <a href="#" style="color: #F2B544; text-decoration: none; font-weight: 500">Open today's file</a>
+        <span style="color: #8F8775">Search 30 days ⌘F</span>
+      </div>
+      <span style="font-size: 11.5px; color: #8F8775">A session gets an entry when it ends or sits idle for 60m.</span>
+    </div>
+  </section>
+</div>
+</body>
+</html>

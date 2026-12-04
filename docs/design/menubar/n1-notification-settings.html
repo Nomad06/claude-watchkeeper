@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1040">
+  <title>Watchkeeper settings — notifications</title>
+  <!-- watchkeeper design template 06/08 · Notification settings · static HTML, 1040x1260 -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+  <style>
+  body{margin:0}
+  button{font:inherit;cursor:pointer}
+  </style>
+</head>
+<body>
+<div style="width: 1040px; height: 1260px; box-sizing: border-box; background: #1C1A17; color: #EDE8DD; font-family: Inter, -apple-system, system-ui, sans-serif; font-size: 13px; line-height: 1.4; display: flex; flex-direction: column; overflow: hidden">
+
+  <div style="height: 38px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 14px; background: #191714; border-bottom: 1px solid #2C2822">
+    <span aria-hidden="true" style="width: 12px; height: 12px; border-radius: 50%; background: #3A352E"></span>
+    <span aria-hidden="true" style="width: 12px; height: 12px; border-radius: 50%; background: #3A352E"></span>
+    <span aria-hidden="true" style="width: 12px; height: 12px; border-radius: 50%; background: #3A352E"></span>
+    <span style="flex: 1; text-align: center; margin-right: 60px; font-size: 13px; font-weight: 600; color: #B5AD9C">Watchkeeper Settings</span>
+  </div>
+
+  <div style="flex: 1; min-height: 0; display: flex">
+
+    <nav aria-label="Settings sections" style="width: 210px; flex: none; box-sizing: border-box; padding: 14px 10px; background: #191714; border-right: 1px solid #2C2822; display: flex; flex-direction: column; gap: 2px">
+      <a href="#" style="height: 32px; padding: 0 10px; display: flex; align-items: center; gap: 9px; border-radius: 7px; color: #D9D2C3; text-decoration: none; font-size: 13px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"></path></svg>General</a>
+      <a href="#" aria-current="page" style="height: 32px; padding: 0 10px; display: flex; align-items: center; gap: 9px; border-radius: 7px; background: #2E2820; color: #EDE8DD; text-decoration: none; font-size: 13px; font-weight: 600"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="#F2B544" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.5a3.5 3.5 0 0 1 7 0V9.5l1.5 2H3l1.5-2z"></path><path d="M6.6 13.5a1.5 1.5 0 0 0 2.8 0"></path></svg>Notifications</a>
+      <a href="#" style="height: 32px; padding: 0 10px; display: flex; align-items: center; gap: 9px; border-radius: 7px; color: #D9D2C3; text-decoration: none; font-size: 13px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"></path><path d="M9 9h6M9 13h6"></path></svg>Logbook</a>
+      <a href="#" style="height: 32px; padding: 0 10px; display: flex; align-items: center; gap: 9px; border-radius: 7px; color: #D9D2C3; text-decoration: none; font-size: 13px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 8 4 4-4 4M12 16h7"></path></svg>Status line</a>
+      <a href="#" style="height: 32px; padding: 0 10px; display: flex; align-items: center; gap: 9px; border-radius: 7px; color: #D9D2C3; text-decoration: none; font-size: 13px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg>Doctor</a>
+    </nav>
+
+    <main style="flex: 1; min-width: 0; padding: 22px 28px; display: flex; flex-direction: column; gap: 16px">
+      <div style="display: flex; flex-direction: column; gap: 4px">
+        <h1 style="margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.01em">Notifications</h1>
+        <p style="margin: 0; color: #B5AD9C">Watchkeeper tells you when a session has been waiting for you. Replying to the session cancels its pending pings.</p>
+      </div>
+
+      <section aria-labelledby="ns-send" style="background: #24211D; border: 1px solid #2C2822; border-radius: 12px; padding: 14px 18px; display: flex; flex-direction: column; gap: 10px">
+        <h2 id="ns-send" style="margin: 0; font-size: 14px; font-weight: 600">Send to</h2>
+        <div style="display: flex; align-items: center; gap: 12px">
+          <span style="width: 32px; height: 32px; border-radius: 8px; background: #2E2820; display: flex; align-items: center; justify-content: center; color: #EDE8DD"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2"></rect><path d="M8 21h8M12 17v4"></path></svg></span>
+          <div style="flex: 1; display: flex; flex-direction: column"><span style="font-weight: 600">Mac notifications</span><span style="font-size: 12px; color: #8F8775">Banners with Reply, Jump and Allow buttons</span></div>
+          <button type="button" style="height: 28px; padding: 0 10px; border: 1px solid #3A342C; border-radius: 7px; background: transparent; color: #EDE8DD; font-size: 12.5px">Sound: Glass ▾</button>
+          <button type="button" style="height: 28px; padding: 0 10px; border: 0; border-radius: 7px; background: #3A342C; color: #EDE8DD; font-size: 12.5px">Send test</button>
+          <button type="button" role="switch" aria-checked="true" aria-label="Mac notifications" style="width: 36px; height: 20px; padding: 2px; border: 0; border-radius: 10px; background: #F2B544; display: flex; justify-content: flex-end"><span style="width: 16px; height: 16px; border-radius: 8px; background: #FFFFFF"></span></button>
+        </div>
+        <div style="display: flex; align-items: center; gap: 12px; padding-top: 10px; border-top: 1px solid #2C2822">
+          <span style="width: 32px; height: 32px; border-radius: 8px; background: #2E2820; display: flex; align-items: center; justify-content: center; color: #EDE8DD"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.8 7L4 20l1.2-4.6A8 8 0 1 1 21 12z"></path></svg></span>
+          <div style="flex: 1; display: flex; flex-direction: column"><span style="font-weight: 600">Slack</span><span style="font-size: 12px; color: #8F8775"><span style="color: #95D08E">✓ connected</span> · #claude-pings</span></div>
+          <button type="button" style="height: 28px; padding: 0 10px; border: 1px solid #3A342C; border-radius: 7px; background: transparent; color: #EDE8DD; font-size: 12.5px">Change channel…</button>
+          <button type="button" style="height: 28px; padding: 0 10px; border: 0; border-radius: 7px; background: #3A342C; color: #EDE8DD; font-size: 12.5px">Send test</button>
+          <button type="button" role="switch" aria-checked="true" aria-label="Slack" style="width: 36px; height: 20px; padding: 2px; border: 0; border-radius: 10px; background: #F2B544; display: flex; justify-content: flex-end"><span style="width: 16px; height: 16px; border-radius: 8px; background: #FFFFFF"></span></button>
+        </div>
+      </section>
+
+      <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px">
+        <section aria-labelledby="ns-when" style="background: #24211D; border: 1px solid #2C2822; border-radius: 12px; padding: 14px 18px; display: flex; flex-direction: column; gap: 8px">
+          <h2 id="ns-when" style="margin: 0; font-size: 14px; font-weight: 600">Ping me when a session</h2>
+          <button type="button" aria-pressed="true" style="display: flex; align-items: center; gap: 10px; padding: 4px 0; border: 0; background: transparent; color: #EDE8DD; font-size: 13px; text-align: left"><span style="width: 16px; height: 16px; border-radius: 4px; background: #F2B544; color: #2A1A00; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center">✓</span>asks a question</button>
+          <button type="button" aria-pressed="true" style="display: flex; align-items: center; gap: 10px; padding: 4px 0; border: 0; background: transparent; color: #EDE8DD; font-size: 13px; text-align: left"><span style="width: 16px; height: 16px; border-radius: 4px; background: #F2B544; color: #2A1A00; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center">✓</span>shows a permission prompt</button>
+          <button type="button" aria-pressed="true" style="display: flex; align-items: center; gap: 10px; padding: 4px 0; border: 0; background: transparent; color: #EDE8DD; font-size: 13px; text-align: left"><span style="width: 16px; height: 16px; border-radius: 4px; background: #F2B544; color: #2A1A00; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center">✓</span>says it is blocked</button>
+          <button type="button" aria-pressed="false" style="display: flex; align-items: center; gap: 10px; padding: 4px 0; border: 0; background: transparent; color: #EDE8DD; font-size: 13px; text-align: left"><span style="width: 14px; height: 14px; border-radius: 4px; border: 1px solid #6B6455"></span>finishes <span style="color: #8F8775">(once, no reminders)</span></button>
+        </section>
+
+        <section aria-labelledby="ns-quiet" style="background: #24211D; border: 1px solid #2C2822; border-radius: 12px; padding: 14px 18px; display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; align-items: center; justify-content: space-between">
+            <h2 id="ns-quiet" style="margin: 0; font-size: 14px; font-weight: 600">Quiet hours</h2>
+            <button type="button" role="switch" aria-checked="true" aria-label="Quiet hours" style="width: 36px; height: 20px; padding: 2px; border: 0; border-radius: 10px; background: #F2B544; display: flex; justify-content: flex-end"><span style="width: 16px; height: 16px; border-radius: 8px; background: #FFFFFF"></span></button>
+          </div>
+          <div style="display: flex; align-items: center; gap: 8px">
+            <span style="color: #B5AD9C">From</span>
+            <button type="button" aria-label="Quiet hours start, 22:00" style="height: 30px; padding: 0 12px; border: 1px solid #3A342C; border-radius: 7px; background: #1C1A17; color: #EDE8DD; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 13px">22:00</button>
+            <span style="color: #B5AD9C">to</span>
+            <button type="button" aria-label="Quiet hours end, 08:00" style="height: 30px; padding: 0 12px; border: 1px solid #3A342C; border-radius: 7px; background: #1C1A17; color: #EDE8DD; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 13px">08:00</button>
+          </div>
+          <div role="group" aria-label="Days" style="display: flex; gap: 4px">
+            <button type="button" aria-pressed="true" style="width: 32px; height: 26px; border: 0; border-radius: 6px; background: #3A342C; color: #EDE8DD; font-size: 12px; font-weight: 600">Mo</button>
+            <button type="button" aria-pressed="true" style="width: 32px; height: 26px; border: 0; border-radius: 6px; background: #3A342C; color: #EDE8DD; font-size: 12px; font-weight: 600">Tu</button>
+            <button type="button" aria-pressed="true" style="width: 32px; height: 26px; border: 0; border-radius: 6px; background: #3A342C; color: #EDE8DD; font-size: 12px; font-weight: 600">We</button>
+            <button type="button" aria-pressed="true" style="width: 32px; height: 26px; border: 0; border-radius: 6px; background: #3A342C; color: #EDE8DD; font-size: 12px; font-weight: 600">Th</button>
+            <button type="button" aria-pressed="true" style="width: 32px; height: 26px; border: 0; border-radius: 6px; background: #3A342C; color: #EDE8DD; font-size: 12px; font-weight: 600">Fr</button>
+            <button type="button" aria-pressed="true" style="width: 32px; height: 26px; border: 1px solid #F2B544; border-radius: 6px; background: #2E2820; color: #F2B544; font-size: 12px; font-weight: 600">Sa</button>
+            <button type="button" aria-pressed="true" style="width: 32px; height: 26px; border: 1px solid #F2B544; border-radius: 6px; background: #2E2820; color: #F2B544; font-size: 12px; font-weight: 600">Su</button>
+          </div>
+          <span style="font-size: 12px; color: #8F8775">Weekends highlighted: quiet all day. Waiting sessions get one message when quiet hours end.</span>
+        </section>
+      </div>
+
+      <section aria-labelledby="ns-ladder" style="background: #24211D; border: 1px solid #2C2822; border-radius: 12px; padding: 14px 18px 16px; display: flex; flex-direction: column; gap: 12px">
+        <div style="display: flex; align-items: baseline; justify-content: space-between">
+          <h2 id="ns-ladder" style="margin: 0; font-size: 14px; font-weight: 600">Reminders</h2>
+          <span style="font-size: 12px; color: #8F8775">Times count from when the session started waiting</span>
+        </div>
+
+        <div aria-hidden="true" style="position: relative; height: 44px; margin: 0 6px">
+          <div style="position: absolute; left: 0; right: 0; top: 26px; height: 4px; border-radius: 2px; background: #3A342C"></div>
+          <div style="position: absolute; left: 0; width: 75%; top: 26px; height: 4px; border-radius: 2px; background: #6B5221"></div>
+          <span style="position: absolute; left: 8.33%; top: 0; transform: translateX(-50%); font-size: 12px; font-weight: 600; color: #F2B544">10m</span>
+          <span style="position: absolute; left: 8.33%; top: 20px; width: 16px; height: 16px; margin-left: -8px; border-radius: 8px; background: #F2B544; box-shadow: 0 0 0 3px #24211D"></span>
+          <span style="position: absolute; left: 25%; top: 0; transform: translateX(-50%); font-size: 12px; font-weight: 600; color: #F2B544">30m</span>
+          <span style="position: absolute; left: 25%; top: 20px; width: 16px; height: 16px; margin-left: -8px; border-radius: 8px; background: #F2B544; box-shadow: 0 0 0 3px #24211D"></span>
+          <span style="position: absolute; left: 75%; top: 0; transform: translateX(-50%); font-size: 12px; font-weight: 600; color: #F2B544">90m</span>
+          <span style="position: absolute; left: 75%; top: 20px; width: 16px; height: 16px; margin-left: -8px; border-radius: 8px; background: #F2B544; box-shadow: 0 0 0 3px #24211D"></span>
+          <span style="position: absolute; left: 0; top: 34px; font-size: 11px; color: #8F8775">0</span>
+          <span style="position: absolute; right: 0; top: 34px; font-size: 11px; color: #8F8775">2h</span>
+        </div>
+
+        <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) 120px; gap: 10px">
+          <div style="padding: 10px 12px; border-radius: 10px; background: #1C1A17; border: 1px solid #2C2822; display: flex; flex-direction: column; gap: 8px">
+            <span style="font-size: 12px; font-weight: 600; color: #B5AD9C">First ping</span>
+            <div style="display: flex; align-items: center; gap: 6px"><button type="button" aria-label="Earlier" style="width: 24px; height: 24px; border: 0; border-radius: 6px; background: #3A342C; color: #EDE8DD">−</button><span style="min-width: 54px; text-align: center; font-weight: 600">10 min</span><button type="button" aria-label="Later" style="width: 24px; height: 24px; border: 0; border-radius: 6px; background: #3A342C; color: #EDE8DD">+</button></div>
+            <div style="display: flex; gap: 4px"><button type="button" aria-pressed="true" style="height: 24px; padding: 0 8px; border: 0; border-radius: 6px; background: #F2B544; color: #2A1A00; font-size: 12px; font-weight: 600">Mac</button><button type="button" aria-pressed="false" style="height: 24px; padding: 0 8px; border: 1px solid #3A342C; border-radius: 6px; background: transparent; color: #B5AD9C; font-size: 12px">Slack</button></div>
+          </div>
+          <div style="padding: 10px 12px; border-radius: 10px; background: #1C1A17; border: 1px solid #2C2822; display: flex; flex-direction: column; gap: 8px">
+            <span style="font-size: 12px; font-weight: 600; color: #B5AD9C">Reminder</span>
+            <div style="display: flex; align-items: center; gap: 6px"><button type="button" aria-label="Earlier" style="width: 24px; height: 24px; border: 0; border-radius: 6px; background: #3A342C; color: #EDE8DD">−</button><span style="min-width: 54px; text-align: center; font-weight: 600">30 min</span><button type="button" aria-label="Later" style="width: 24px; height: 24px; border: 0; border-radius: 6px; background: #3A342C; color: #EDE8DD">+</button></div>
+            <div style="display: flex; gap: 4px"><button type="button" aria-pressed="true" style="height: 24px; padding: 0 8px; border: 0; border-radius: 6px; background: #F2B544; color: #2A1A00; font-size: 12px; font-weight: 600">Mac</button><button type="button" aria-pressed="true" style="height: 24px; padding: 0 8px; border: 0; border-radius: 6px; background: #F2B544; color: #2A1A00; font-size: 12px; font-weight: 600">Slack</button></div>
+          </div>
+          <div style="padding: 10px 12px; border-radius: 10px; background: #1C1A17; border: 1px solid #2C2822; display: flex; flex-direction: column; gap: 8px">
+            <span style="font-size: 12px; font-weight: 600; color: #B5AD9C">Last reminder</span>
+            <div style="display: flex; align-items: center; gap: 6px"><button type="button" aria-label="Earlier" style="width: 24px; height: 24px; border: 0; border-radius: 6px; background: #3A342C; color: #EDE8DD">−</button><span style="min-width: 54px; text-align: center; font-weight: 600">90 min</span><button type="button" aria-label="Later" style="width: 24px; height: 24px; border: 0; border-radius: 6px; background: #3A342C; color: #EDE8DD">+</button></div>
+            <div style="display: flex; flex-wrap: wrap; gap: 4px"><button type="button" aria-pressed="true" style="height: 24px; padding: 0 8px; border: 0; border-radius: 6px; background: #F2B544; color: #2A1A00; font-size: 12px; font-weight: 600">Mac</button><button type="button" aria-pressed="true" style="height: 24px; padding: 0 8px; border: 0; border-radius: 6px; background: #F2B544; color: #2A1A00; font-size: 12px; font-weight: 600">Slack</button><button type="button" aria-pressed="true" style="height: 24px; padding: 0 8px; border: 0; border-radius: 6px; background: #F2B544; color: #2A1A00; font-size: 12px; font-weight: 600">Through Focus</button></div>
+          </div>
+          <button type="button" style="border: 1px dashed #4A443A; border-radius: 10px; background: transparent; color: #B5AD9C; font-size: 12.5px; font-weight: 500">+ Add reminder</button>
+        </div>
+      </section>
+
+      <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px">
+        <section aria-labelledby="ns-limits" style="background: #24211D; border: 1px solid #2C2822; border-radius: 12px; padding: 14px 18px; display: flex; flex-direction: column; gap: 12px">
+          <h2 id="ns-limits" style="margin: 0; font-size: 14px; font-weight: 600">Limits and detail</h2>
+          <div style="display: flex; align-items: center; gap: 8px">
+            <span style="flex: 1">At most per day</span>
+            <button type="button" aria-label="Fewer" style="width: 24px; height: 24px; border: 0; border-radius: 6px; background: #3A342C; color: #EDE8DD">−</button>
+            <span style="min-width: 28px; text-align: center; font-weight: 600">20</span>
+            <button type="button" aria-label="More" style="width: 24px; height: 24px; border: 0; border-radius: 6px; background: #3A342C; color: #EDE8DD">+</button>
+            <span style="font-size: 12px; color: #8F8775">7 sent today</span>
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 6px">
+            <span>What a message shows</span>
+            <div role="group" aria-label="Message detail" style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 3px; border-radius: 9px; background: #1C1A17">
+              <button type="button" aria-pressed="true" style="height: 28px; border: 0; border-radius: 7px; background: #3A342C; color: #EDE8DD; font-size: 12.5px; font-weight: 600">Mission and next step</button>
+              <button type="button" aria-pressed="false" style="height: 28px; border: 0; border-radius: 7px; background: transparent; color: #B5AD9C; font-size: 12.5px; font-weight: 600">Folder only</button>
+            </div>
+            <span style="font-size: 12px; color: #8F8775">Never your prompts, the transcript or your code.</span>
+          </div>
+        </section>
+
+        <section aria-labelledby="ns-rules" style="background: #24211D; border: 1px solid #2C2822; border-radius: 12px; padding: 14px 18px; display: flex; flex-direction: column; gap: 8px">
+          <h2 id="ns-rules" style="margin: 0; font-size: 14px; font-weight: 600">Rules for some folders</h2>
+          <div style="display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; background: #1C1A17">
+            <span style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12.5px; padding: 2px 7px; border-radius: 5px; background: #2E2820">infra</span>
+            <span style="flex: 1; font-size: 12.5px">Ping right away, Mac and Slack</span>
+            <button type="button" style="height: 24px; padding: 0 8px; border: 0; border-radius: 6px; background: #3A342C; color: #EDE8DD; font-size: 12px">Edit</button>
+          </div>
+          <div style="display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; background: #1C1A17">
+            <span style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12.5px; padding: 2px 7px; border-radius: 5px; background: #2E2820">site</span>
+            <span style="flex: 1; font-size: 12.5px">Never ping, menu only</span>
+            <button type="button" style="height: 24px; padding: 0 8px; border: 0; border-radius: 6px; background: #3A342C; color: #EDE8DD; font-size: 12px">Edit</button>
+          </div>
+          <button type="button" style="align-self: flex-start; height: 26px; padding: 0 10px; border: 1px dashed #4A443A; border-radius: 7px; background: transparent; color: #B5AD9C; font-size: 12.5px">+ Add a folder rule</button>
+        </section>
+      </div>
+
+      <section aria-labelledby="ns-preview" style="background: #24211D; border: 1px solid #2C2822; border-radius: 12px; padding: 14px 18px 16px; display: flex; flex-direction: column; gap: 10px">
+        <h2 id="ns-preview" style="margin: 0; font-size: 14px; font-weight: 600">Preview</h2>
+        <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start">
+          <div style="background: #F3F2EF; color: #1C1A17; border-radius: 14px; padding: 11px 12px; display: grid; grid-template-columns: 34px minmax(0, 1fr); column-gap: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3)">
+            <span style="width: 34px; height: 34px; border-radius: 8px; background: #1C1A17; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="#F2B544" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="2.9" r="1.5"></circle><path d="M8 4.4V14M5 6.8h6M2.8 10.2c1 2.4 3 3.8 5.2 3.8s4.2-1.4 5.2-3.8"></path></svg></span>
+            <div style="display: flex; flex-direction: column; gap: 1px; min-width: 0">
+              <div style="display: flex; justify-content: space-between; font-size: 11.5px; color: #6B6455"><span style="font-weight: 600">Watchkeeper</span><span>now</span></div>
+              <span style="font-size: 13.5px; font-weight: 600">docs needs you</span>
+              
+                <span style="font-size: 13px">update API reference</span>
+                <span style="font-size: 13px; color: #4A443A">Waiting 10m. Next: approve the new endpoint table</span>
+              
+              
+            </div>
+          </div>
+          <div style="background: #FFFFFF; color: #1C1A17; border-radius: 10px; padding: 12px 14px; display: grid; grid-template-columns: 34px minmax(0, 1fr); column-gap: 10px">
+            <span style="width: 34px; height: 34px; border-radius: 8px; background: #1C1A17; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="#F2B544" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="2.9" r="1.5"></circle><path d="M8 4.4V14M5 6.8h6M2.8 10.2c1 2.4 3 3.8 5.2 3.8s4.2-1.4 5.2-3.8"></path></svg></span>
+            <div style="display: flex; flex-direction: column; gap: 2px; min-width: 0">
+              <div style="display: flex; align-items: center; gap: 6px; font-size: 12.5px"><span style="font-weight: 700">Watchkeeper</span><span style="font-size: 10px; font-weight: 600; padding: 0 4px; border-radius: 3px; background: #ECEAE5; color: #4A443A">APP</span><span style="color: #6B6455">14:30</span></div>
+              
+                <span style="font-size: 13.5px">✋ <b>docs</b> · update API reference — needs you, waiting 10m</span>
+                <span style="font-size: 13.5px">Next: approve the new endpoint table</span>
+              
+              
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+</body>
+</html>

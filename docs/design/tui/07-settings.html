@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1280">
+  <title>watchkeeper — Settings</title>
+  <!-- watchkeeper design template 07/08 · Settings and doctor · static HTML, 1280x800 -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&amp;display=swap">
+  <style>
+  body{margin:0}
+  </style>
+</head>
+<body>
+<div style="width: 1280px; height: 800px; box-sizing: border-box; background: #14120F; color: #E8E2D4; font-family: 'JetBrains Mono', ui-monospace, Menlo, monospace; font-size: 13px; line-height: 22px; display: flex; flex-direction: column; overflow: hidden">
+
+  <div style="height: 34px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 14px; background: #1D1A16; border-bottom: 1px solid #2C2822">
+    <span aria-hidden="true" style="width: 11px; height: 11px; border-radius: 50%; background: #3A352E"></span>
+    <span aria-hidden="true" style="width: 11px; height: 11px; border-radius: 50%; background: #3A352E"></span>
+    <span aria-hidden="true" style="width: 11px; height: 11px; border-radius: 50%; background: #3A352E"></span>
+    <span style="flex: 1; text-align: center; color: #8F8775; font-size: 12px; margin-right: 51px">watchkeeper — ~/code — 164×34</span>
+  </div>
+
+  <nav aria-label="Views" style="height: 30px; flex: none; display: flex; align-items: stretch; gap: 2px; padding: 0 12px; background: #191612; border-bottom: 1px solid #2C2822">
+    <span style="display: flex; align-items: center; padding: 0 14px 0 4px; color: #F2B544; font-weight: 700">watchkeeper</span>
+    <a href="01-watch.html" style="display: flex; align-items: center; padding: 0 12px; color: #C9C1AF; text-decoration: none">1 Watch</a>
+    <a href="05-logbook.html" style="display: flex; align-items: center; padding: 0 12px; color: #C9C1AF; text-decoration: none">2 Logbook</a>
+    <a href="06-signals.html" style="display: flex; align-items: center; padding: 0 12px; color: #C9C1AF; text-decoration: none">3 Signals</a>
+    <a href="07-settings.html" aria-current="page" style="display: flex; align-items: center; padding: 0 12px; background: #F2B544; color: #14120F; font-weight: 700; text-decoration: none">4 Settings</a>
+    <span style="margin-left: auto; display: flex; align-items: center; gap: 18px; color: #8F8775"><span>signals <span style="color: #C9C1AF">Mac + Slack</span> · 7/20 today</span><span>14:32:08</span></span>
+  </nav>
+
+  <div style="flex: 1; min-height: 0; padding: 12px 16px; display: flex; flex-direction: column; gap: 18px">
+
+    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 0 3ch">
+      <h1 style="margin: 0; font-size: 13px; font-weight: 700">Settings</h1>
+      <span style="color: #8F8775">~/.claude/watchkeeper/config</span>
+      <span style="margin-left: auto; color: #8F8775"><span style="color: #F2B544">•</span> changed from the default</span>
+    </div>
+
+    <div style="flex: 1; min-height: 0; display: flex; gap: 2ch">
+
+      <section aria-label="Config" style="flex: 1.55 1 0; min-width: 0; position: relative; border: 1px solid #3A342C; padding: 14px 6px 10px; display: flex; flex-direction: column">
+        <div style="position: absolute; top: -12px; left: 10px"><span style="background: #14120F; padding: 0 6px; font-weight: 700">12 settings</span></div>
+
+        <div style="padding: 0 8px; color: #8F8775">watch</div>
+        <div style="display: grid; grid-template-columns: 2ch 18ch 15ch minmax(0, 1fr); column-gap: 1ch; padding: 1px 8px">
+          <span></span><span>stale_minutes</span><span>15</span><span style="color: #8F8775; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">mark a session stale after this many minutes</span>
+        </div>
+        <div style="display: grid; grid-template-columns: 2ch 18ch 15ch minmax(0, 1fr); column-gap: 1ch; padding: 1px 8px">
+          <span></span><span>enforce_footer</span><span>0</span><span style="color: #8F8775; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">1 = if Claude forgets the status line, ask once</span>
+        </div>
+
+        <div style="padding: 8px 8px 0; color: #8F8775">signals</div>
+        <div style="display: grid; grid-template-columns: 2ch 18ch 15ch minmax(0, 1fr); column-gap: 1ch; padding: 1px 8px">
+          <span style="color: #F2B544">•</span><span>notify</span><span>desktop,slack</span><span style="color: #8F8775; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">desktop, slack, both, or none</span>
+        </div>
+        <div style="display: grid; grid-template-columns: 2ch 18ch 15ch minmax(0, 1fr); column-gap: 1ch; padding: 1px 8px; background: #2E2820">
+          <span style="color: #F2B544">▶</span><span style="font-weight: 700">notify_after</span><span><span style="display: inline-flex; align-items: center; border: 1px solid #F2B544; padding: 0 6px; line-height: 18px">10<span aria-hidden="true" style="display: inline-block; width: 1ch; height: 14px; margin-left: 1px; background: #F2B544"></span></span></span><span style="color: #C9C1AF; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">minutes a session waits before the first ping</span>
+        </div>
+        <div style="display: grid; grid-template-columns: 2ch 18ch 15ch minmax(0, 1fr); column-gap: 1ch; padding: 1px 8px">
+          <span></span><span>notify_repeat</span><span>30,90</span><span style="color: #8F8775; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">reminders, minutes since it started waiting</span>
+        </div>
+        <div style="display: grid; grid-template-columns: 2ch 18ch 15ch minmax(0, 1fr); column-gap: 1ch; padding: 1px 8px">
+          <span></span><span>notify_done</span><span>0</span><span style="color: #8F8775; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">1 = also ping when a session finishes</span>
+        </div>
+        <div style="display: grid; grid-template-columns: 2ch 18ch 15ch minmax(0, 1fr); column-gap: 1ch; padding: 1px 8px">
+          <span></span><span>notify_detail</span><span>mission</span><span style="color: #8F8775; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">mission, or minimal = folder only</span>
+        </div>
+        <div style="display: grid; grid-template-columns: 2ch 18ch 15ch minmax(0, 1fr); column-gap: 1ch; padding: 1px 8px">
+          <span></span><span>notify_daily_max</span><span>20</span><span style="color: #8F8775; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">at most this many pings a day</span>
+        </div>
+        <div style="display: grid; grid-template-columns: 2ch 18ch 15ch minmax(0, 1fr); column-gap: 1ch; padding: 1px 8px">
+          <span style="color: #F2B544">•</span><span>quiet_hours</span><span>22-8</span><span style="color: #8F8775; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">no pings from 22:00 to 08:00</span>
+        </div>
+
+        <div style="padding: 8px 8px 0; color: #8F8775">logbook</div>
+        <div style="display: grid; grid-template-columns: 2ch 18ch 15ch minmax(0, 1fr); column-gap: 1ch; padding: 1px 8px">
+          <span></span><span>logbook_after</span><span>60</span><span style="color: #8F8775; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">idle minutes before an open session gets an entry</span>
+        </div>
+        <div style="display: grid; grid-template-columns: 2ch 18ch 15ch minmax(0, 1fr); column-gap: 1ch; padding: 1px 8px">
+          <span></span><span>logbook_days</span><span>30</span><span style="color: #8F8775; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">days to keep the logbook</span>
+        </div>
+        <div style="display: grid; grid-template-columns: 2ch 18ch 15ch minmax(0, 1fr); column-gap: 1ch; padding: 1px 8px">
+          <span style="color: #F2B544">•</span><span>logbook_summary</span><span>ai</span><span style="color: #8F8775; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Haiku writes a 4-line summary (uses your plan)</span>
+        </div>
+
+        <div style="margin-top: auto; padding: 8px 8px 0; border-top: 1px dashed #3A342C; color: #8F8775">editing notify_after · default 10 · <span style="color: #C9C1AF">↵</span> save · <span style="color: #C9C1AF">esc</span> cancel · <span style="color: #C9C1AF">d</span> back to default</div>
+      </section>
+
+      <div style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 22px">
+
+        <section aria-label="Doctor" style="position: relative; border: 1px solid #3A342C; padding: 14px 14px 10px">
+          <div style="position: absolute; top: -12px; left: 10px; right: 10px; display: flex; justify-content: space-between">
+            <span style="background: #14120F; padding: 0 6px; font-weight: 700">doctor</span>
+            <span style="background: #14120F; padding: 0 6px; color: #8F8775">checked 14:31 · r again</span>
+          </div>
+          <div style="display: grid; grid-template-columns: 2ch minmax(0, 1fr); column-gap: 1ch">
+            <span style="color: #95D08E">✓</span><span>Claude Code lists sessions <span style="color: #8F8775">claude agents</span></span>
+            <span style="color: #95D08E">✓</span><span>jq <span style="color: #8F8775">/opt/homebrew/bin/jq</span></span>
+            <span style="color: #95D08E">✓</span><span>plugin watchkeeper 0.2.0 <span style="color: #8F8775">6 hooks</span></span>
+            <span style="color: #95D08E">✓</span><span>menu bar <span style="color: #8F8775">SwiftBar is running</span></span>
+            <span style="color: #95D08E">✓</span><span>Mac notifications <span style="color: #8F8775">allowed</span></span>
+            <span style="color: #95D08E">✓</span><span>Slack link <span style="color: #8F8775">in Keychain</span></span>
+            <span style="color: #F2B544; font-weight: 700">!</span><span><span style="color: #F2B544">2 sessions started before install</span></span>
+            <span></span><span style="color: #8F8775">they show up fully after a restart, or resume them with claude -r</span>
+          </div>
+        </section>
+
+        <section aria-label="Data on this Mac" style="position: relative; border: 1px solid #3A342C; padding: 14px 14px 10px">
+          <div style="position: absolute; top: -12px; left: 10px"><span style="background: #14120F; padding: 0 6px; font-weight: 700">data on this Mac</span></div>
+          <div style="display: grid; grid-template-columns: 10ch 12ch minmax(0, 1fr); column-gap: 1ch">
+            <span style="color: #8F8775">sessions</span><span>8 files</span><span style="color: #C9C1AF">deleted after 7 days</span>
+            <span style="color: #8F8775">logbook</span><span>23 days</span><span style="color: #C9C1AF">kept 30 days</span>
+            <span style="color: #8F8775">network</span><span style="grid-column: span 2; color: #C9C1AF">only Slack and the AI summary</span>
+          </div>
+        </section>
+
+        <div style="display: flex; flex-wrap: wrap; gap: 4px 20px">
+          <span><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">o</span> open the config file</span>
+          <span><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">r</span> run checks again</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div style="flex: none; display: flex; flex-wrap: wrap; background: #1D1A16; border-top: 1px solid #2C2822; padding: 4px 10px">
+    <span style="display: flex"><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">↑↓</span><span style="padding: 0 14px 0 6px; color: #C9C1AF">setting</span></span>
+    <span style="display: flex"><span style="background: #F2B544; color: #14120F; padding: 0 6px; font-weight: 700">↵</span><span style="padding: 0 14px 0 6px; color: #C9C1AF">edit / save</span></span>
+    <span style="display: flex"><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">esc</span><span style="padding: 0 14px 0 6px; color: #C9C1AF">cancel</span></span>
+    <span style="display: flex"><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">d</span><span style="padding: 0 14px 0 6px; color: #C9C1AF">default</span></span>
+    <span style="display: flex"><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">o</span><span style="padding: 0 14px 0 6px; color: #C9C1AF">open file</span></span>
+    <span style="display: flex"><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">r</span><span style="padding: 0 14px 0 6px; color: #C9C1AF">recheck</span></span>
+    <span style="display: flex"><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">q</span><span style="padding: 0 14px 0 6px; color: #C9C1AF">quit</span></span>
+  </div>
+
+</div>
+</body>
+</html>

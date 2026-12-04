@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1280">
+  <title>watchkeeper — small terminals, tmux and shell</title>
+  <!-- watchkeeper design template 08/08 · Small terminals, tmux and shell · static HTML, 1280x800 -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&amp;display=swap">
+  <style>
+  body{margin:0}
+  </style>
+</head>
+<body>
+<div style="width: 1280px; height: 800px; box-sizing: border-box; padding: 40px; background: #E9E5DC; color: #14120F; font-family: 'JetBrains Mono', ui-monospace, Menlo, monospace; font-size: 13px; line-height: 20px; display: flex; flex-direction: column; gap: 24px; overflow: hidden">
+
+  <h1 style="margin: 0; font-size: 16px; line-height: 22px; font-weight: 700">Same watch, wherever you are in the terminal</h1>
+
+  <div style="flex: 1; min-height: 0; display: flex; gap: 40px; align-items: flex-start">
+
+    <div style="flex: none; display: flex; flex-direction: column; gap: 10px">
+      <span style="color: #4A443A">80 × 24 · one line per session, next step under the ones that wait</span>
+      <div style="width: 664px; box-sizing: border-box; background: #14120F; color: #E8E2D4; border-radius: 10px; overflow: hidden; box-shadow: 0 18px 40px rgba(20, 18, 15, 0.25)">
+        <div style="height: 28px; display: flex; align-items: center; gap: 7px; padding: 0 12px; background: #1D1A16; border-bottom: 1px solid #2C2822">
+          <span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 50%; background: #3A352E"></span>
+          <span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 50%; background: #3A352E"></span>
+          <span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 50%; background: #3A352E"></span>
+          <span style="flex: 1; text-align: center; color: #8F8775; font-size: 11px; margin-right: 44px">watchkeeper — 80×24</span>
+        </div>
+        <div style="padding: 10px 12px 8px; display: flex; flex-direction: column">
+          <div style="white-space: pre"><span style="color: #F2B544; font-weight: 700">watchkeeper</span>  <span style="color: #F2B544">▲2</span> <span style="color: #F27A6D">■1</span> <span style="color: #95D08E">✓2</span> <span style="color: #A39B88">○1</span> <span style="color: #6CC6D9">●2</span> <span style="color: #E0884A">~4</span>             <span style="color: #8F8775">Mac+Slack  14:32</span></div>
+          <div style="white-space: nowrap; overflow: hidden; color: #3A342C">────────────────────────────────────────────────────────────────────────────────────</div>
+          <div style="white-space: pre; background: #2E2820"><span style="color: #F2B544">▶▲</span> 12m   <span style="font-weight: 700">docs</span>           update API reference</div>
+          <div style="white-space: pre; background: #2E2820; color: #C9C1AF">         → approve the new endpoint table</div>
+          <div style="white-space: pre"> <span style="color: #F2B544">▲</span> 3m    billing        <span style="color: #F2B544">permission?</span> upgrade Stripe SDK</div>
+          <div style="white-space: pre; color: #C9C1AF">         → Bash(npm run migrate)</div>
+          <div style="white-space: pre"> <span style="color: #F27A6D">■</span> <span style="color: #E0884A">~41m</span>  infra          nightly backup job</div>
+          <div style="white-space: pre; color: #C9C1AF">         → needs S3 write access</div>
+          <div style="white-space: pre"> <span style="color: #95D08E">✓</span> <span style="color: #E0884A">~20m</span>  web-app        fix login redirect</div>
+          <div style="white-space: pre"> <span style="color: #95D08E">✓</span> <span style="color: #E0884A">~1h05</span> site           pricing page copy</div>
+          <div style="white-space: pre"> <span style="color: #A39B88">○</span> <span style="color: #E0884A">~48m</span>  data-pipeline  null date parsing</div>
+          <div style="white-space: pre"> <span style="color: #6CC6D9">●</span> <span style="color: #8F8775">6m</span>    api            flaky reconnect test</div>
+          <div style="white-space: pre"> <span style="color: #6CC6D9">●</span> <span style="color: #8F8775">2m</span>    mobile         offline sync queue</div>
+          <div style="white-space: pre"> </div>
+          <div style="white-space: nowrap; overflow: hidden; color: #3A342C">─ <span style="color: #F2B544">docs</span> ─────────────────────────────────────────────────────────────────────────────</div>
+          <div>Should I mark the old ones deprecated, or remove them from the reference?</div>
+          <div style="white-space: pre; color: #8F8775">pings <span style="color: #95D08E">✓10m</span> · 30m at 14:50 · 90m at 15:50</div>
+          <div style="white-space: pre"> </div>
+          <div style="white-space: pre; margin-top: 4px"><span style="background: #F2B544; color: #14120F; font-weight: 700"> ↵ </span> jump  <span style="background: #E8E2D4; color: #14120F; font-weight: 700"> r </span> reply  <span style="background: #E8E2D4; color: #14120F; font-weight: 700"> o </span> open  <span style="background: #E8E2D4; color: #14120F; font-weight: 700"> n </span> next  <span style="background: #E8E2D4; color: #14120F; font-weight: 700"> : </span> cmds  <span style="background: #E8E2D4; color: #14120F; font-weight: 700"> q </span> quit</div>
+        </div>
+      </div>
+    </div>
+
+    <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 28px">
+
+      <div style="display: flex; flex-direction: column; gap: 10px">
+        <span style="color: #4A443A">tmux status line · the counts follow you into every pane</span>
+        <div style="background: #14120F; color: #E8E2D4; border-radius: 10px; overflow: hidden; box-shadow: 0 18px 40px rgba(20, 18, 15, 0.25)">
+          <div style="padding: 10px 12px 6px; display: flex; flex-direction: column">
+            <div style="white-space: pre; color: #8F8775">$ npm test -- --watch</div>
+            <div style="white-space: pre"><span style="background: #95D08E; color: #14120F; font-weight: 700"> PASS </span> test/reconnect.spec.ts</div>
+          </div>
+          <div style="display: flex; justify-content: space-between; gap: 2ch; padding: 1px 12px; background: #2C2822; white-space: nowrap; overflow: hidden">
+            <span><span style="color: #8F8775">[work]</span> 0:zsh  <span style="color: #F2B544; font-weight: 700">1:api*</span>  2:docs</span>
+            <span><span style="color: #F2B544">▲2</span> <span style="color: #F27A6D">■1</span> <span style="color: #95D08E">✓2</span> <span style="color: #E0884A">~4</span>  <span style="color: #8F8775">│ 14:32</span></span>
+          </div>
+        </div>
+        <code style="font-family: inherit; font-size: 12px; color: #4A443A">set -g status-right '#(watchkeeper status --tmux)'</code>
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 10px">
+        <span style="color: #4A443A">shell · one-shot commands for prompts and scripts</span>
+        <div style="background: #14120F; color: #E8E2D4; border-radius: 10px; overflow: hidden; box-shadow: 0 18px 40px rgba(20, 18, 15, 0.25)">
+          <div style="padding: 10px 12px 10px; display: flex; flex-direction: column">
+            <div style="white-space: pre"><span style="color: #6CC6D9">~/code/api</span> <span style="color: #8F8775">main</span> <span style="color: #F2B544">▲2</span> <span style="color: #F27A6D">■1</span> › watchkeeper status</div>
+            <div style="white-space: pre"><span style="color: #F2B544">▲</span> 12m  docs     update API reference</div>
+            <div style="white-space: pre"><span style="color: #F2B544">▲</span>  3m  billing  <span style="color: #F2B544">permission?</span> upgrade Stripe SDK</div>
+            <div style="white-space: pre"><span style="color: #F27A6D">■</span> <span style="color: #E0884A">~41m</span> infra    nightly backup job</div>
+            <div style="white-space: pre"><span style="color: #95D08E">✓</span> <span style="color: #E0884A">~20m</span> web-app  fix login redirect</div>
+            <div style="white-space: pre; color: #8F8775">  … 4 more · watchkeeper status --all</div>
+            <div style="white-space: pre; margin-top: 6px"><span style="color: #6CC6D9">~/code/api</span> <span style="color: #8F8775">main</span> <span style="color: #F2B544">▲2</span> <span style="color: #F27A6D">■1</span> › watchkeeper next</div>
+            <div style="white-space: pre">→ <span style="font-weight: 700">infra</span> · nightly backup job <span style="color: #8F8775">— waited 41m</span></div>
+            <div style="white-space: pre; color: #8F8775">  switching to tmux ops:1 …</div>
+            <div style="white-space: pre; margin-top: 6px"><span style="color: #6CC6D9">~/code/api</span> <span style="color: #8F8775">main</span> <span style="color: #F2B544">▲2</span> <span style="color: #F27A6D">■1</span> › <span aria-hidden="true" style="display: inline-block; width: 1ch; height: 15px; vertical-align: -3px; background: #E8E2D4"></span></div>
+          </div>
+        </div>
+        <code style="font-family: inherit; font-size: 12px; color: #4A443A">PROMPT+='$(watchkeeper status --prompt)'</code>
+      </div>
+
+    </div>
+  </div>
+</div>
+</body>
+</html>

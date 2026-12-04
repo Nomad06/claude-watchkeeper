@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=940">
+  <title>Watchkeeper menu — one session and a permission prompt</title>
+  <!-- watchkeeper design template 03/08 · Menu: one session, and a permission prompt · static HTML, 940x820 -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+  <style>
+  body{margin:0}
+  button{font:inherit;cursor:pointer}
+  </style>
+</head>
+<body>
+<div style="width: 940px; height: 820px; box-sizing: border-box; background: #5B636E; color: #EDE8DD; font-family: Inter, -apple-system, system-ui, sans-serif; font-size: 13px; line-height: 1.4; display: flex; flex-direction: column; overflow: hidden">
+
+  <div style="height: 26px; flex: none; background: #1E1D1B; color: #F2F0EB; display: flex; align-items: center; justify-content: flex-end; gap: 14px; padding: 0 12px; font-size: 12.5px">
+    <span style="display: flex; align-items: center; gap: 5px; padding: 2px 6px; border-radius: 5px; background: rgba(255, 255, 255, 0.18)"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="2.9" r="1.5"></circle><path d="M8 4.4V14M5 6.8h6M2.8 10.2c1 2.4 3 3.8 5.2 3.8s4.2-1.4 5.2-3.8"></path></svg><span style="min-width: 18px; height: 16px; box-sizing: border-box; padding: 0 5px; border-radius: 8px; background: #F2B544; color: #2A1A00; font-size: 11.5px; font-weight: 700; display: flex; align-items: center; justify-content: center">3</span><span style="font-weight: 600; color: #E0884A">41m</span></span>
+    <span>Fri 4 Dec 14:32</span>
+  </div>
+
+  <div style="flex: 1; display: flex; justify-content: flex-end; align-items: flex-start; gap: 40px; padding: 6px 10px 0 0">
+
+    <section aria-label="docs session" style="width: 400px; box-sizing: border-box; background: #1C1A17; border: 1px solid #3A342C; border-radius: 12px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45); overflow: hidden; display: flex; flex-direction: column">
+      <div style="display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; border-bottom: 1px solid #2C2822">
+        <a href="m2-sessions.html" style="display: flex; align-items: center; gap: 4px; color: #B5AD9C; text-decoration: none; font-size: 12.5px; font-weight: 500"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"></path></svg>Sessions</a>
+        <span style="font-size: 12px; color: #8F8775">iTerm2 · tab 3</span>
+      </div>
+
+      <div style="padding: 14px 16px 6px; display: flex; flex-direction: column; gap: 6px">
+        <span style="align-self: flex-start; display: flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; background: #3A2B10; color: #F2B544; font-size: 12px; font-weight: 600"><svg width="10" height="10" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5 11 10.5H1z" fill="#F2B544"></path></svg>Needs you · 12m</span>
+        <h1 style="margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.01em">docs</h1>
+        <span style="color: #B5AD9C; font-size: 13.5px">update API reference</span>
+      </div>
+
+      <div style="margin: 8px 16px 0; padding: 12px 14px; border-radius: 10px; background: #24211D; display: flex; flex-direction: column; gap: 6px">
+        <span style="font-size: 11.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: #8F8775">Claude asked · 14:20</span>
+        <p style="margin: 0; font-size: 13.5px; line-height: 1.5; color: #EDE8DD">I've regenerated the endpoint table from openapi.yaml. Two endpoints changed shape, /v2/invoices and /v2/refunds. Should I mark the old ones deprecated, or remove them from the reference?</p>
+        <span style="font-size: 12.5px; color: #8F8775">Next: approve the new endpoint table</span>
+      </div>
+
+      <div style="margin: 12px 16px 0; display: flex; flex-direction: column; gap: 6px">
+        <label for="mb-reply" style="font-size: 12px; font-weight: 600; color: #B5AD9C">Reply to docs</label>
+        <textarea id="mb-reply" rows="3" style="box-sizing: border-box; width: 100%; resize: none; padding: 9px 11px; border-radius: 9px; border: 1px solid #F2B544; background: #141310; color: #EDE8DD; font-family: inherit; font-size: 13.5px; line-height: 1.45">Mark them deprecated and keep them for one release. Add a short note at the top of the page.</textarea>
+        <div style="display: flex; align-items: center; gap: 8px">
+          <span style="font-size: 12px; color: #8F8775">Goes to iTerm2 tab 3 · cancels pending pings</span>
+          <button type="button" style="margin-left: auto; height: 28px; padding: 0 14px; border: 0; border-radius: 7px; background: #F2B544; color: #2A1A00; font-size: 12.5px; font-weight: 600">Send ⌘↵</button>
+        </div>
+      </div>
+
+      <div style="margin: 14px 16px 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px">
+        <button type="button" style="height: 30px; border: 0; border-radius: 7px; background: #3A342C; color: #EDE8DD; font-size: 12.5px; font-weight: 500">Jump to terminal</button>
+        <button type="button" style="height: 30px; border: 0; border-radius: 7px; background: #3A342C; color: #EDE8DD; font-size: 12.5px; font-weight: 500">Mute pings</button>
+        <button type="button" style="height: 30px; border: 0; border-radius: 7px; background: #3A342C; color: #EDE8DD; font-size: 12.5px; font-weight: 500">Copy attach command</button>
+        <button type="button" style="height: 30px; border: 0; border-radius: 7px; background: #3A342C; color: #EDE8DD; font-size: 12.5px; font-weight: 500">Copy resume command</button>
+      </div>
+
+      <div style="margin: 16px 16px 0; display: flex; flex-direction: column; gap: 8px">
+        <span style="font-size: 11.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: #8F8775">Pings</span>
+        <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px">
+          <div style="padding: 8px 10px; border-radius: 8px; background: #24211D; display: flex; flex-direction: column; gap: 1px"><span style="font-size: 12.5px; font-weight: 600; color: #95D08E">✓ 10m</span><span style="font-size: 11.5px; color: #8F8775">14:30 · Mac, Slack</span></div>
+          <div style="padding: 8px 10px; border-radius: 8px; border: 1px dashed #3A342C; display: flex; flex-direction: column; gap: 1px"><span style="font-size: 12.5px; font-weight: 600">30m</span><span style="font-size: 11.5px; color: #8F8775">at 14:50</span></div>
+          <div style="padding: 8px 10px; border-radius: 8px; border: 1px dashed #3A342C; display: flex; flex-direction: column; gap: 1px"><span style="font-size: 12.5px; font-weight: 600">90m</span><span style="font-size: 11.5px; color: #8F8775">at 15:50</span></div>
+        </div>
+      </div>
+
+      <div style="margin: 16px 16px 16px; display: flex; flex-direction: column; gap: 6px">
+        <span style="font-size: 11.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: #8F8775">Since 13:58</span>
+        <div aria-hidden="true" style="display: flex; height: 8px; border-radius: 4px; overflow: hidden"><span style="flex: 22; background: #6CC6D9"></span><span style="flex: 12; background: #F2B544"></span></div>
+        <div style="display: flex; justify-content: space-between; font-size: 12px; color: #B5AD9C"><span>Working 22m</span><span>Waiting on you 12m</span></div>
+      </div>
+    </section>
+
+    <section aria-label="billing permission prompt" style="width: 400px; box-sizing: border-box; background: #1C1A17; border: 1px solid #3A342C; border-radius: 12px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45); overflow: hidden; display: flex; flex-direction: column">
+      <div style="display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; border-bottom: 1px solid #2C2822">
+        <a href="m2-sessions.html" style="display: flex; align-items: center; gap: 4px; color: #B5AD9C; text-decoration: none; font-size: 12.5px; font-weight: 500"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"></path></svg>Sessions</a>
+        <span style="font-size: 12px; color: #8F8775">ghostty · tab 2</span>
+      </div>
+
+      <div style="padding: 14px 16px 6px; display: flex; flex-direction: column; gap: 6px">
+        <span style="align-self: flex-start; display: flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; background: #3A2B10; color: #F2B544; font-size: 12px; font-weight: 600"><svg width="10" height="10" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5 11 10.5H1z" fill="#F2B544"></path></svg>Permission · 3m</span>
+        <h2 style="margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.01em">billing</h2>
+        <span style="color: #B5AD9C; font-size: 13.5px">upgrade Stripe SDK</span>
+      </div>
+
+      <div style="margin: 8px 16px 0; display: flex; flex-direction: column; gap: 6px">
+        <span style="font-size: 11.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: #8F8775">Claude wants to run</span>
+        <div style="padding: 10px 12px; border-radius: 9px; background: #0F0E0C; border: 1px solid #2C2822; display: flex; flex-direction: column; gap: 3px">
+          <code style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 13px; color: #EDE8DD"><span style="color: #6CC6D9">Bash</span>  npm run migrate -- --env=staging</code>
+          <span style="font-size: 12px; color: #8F8775">in ~/code/billing</span>
+        </div>
+      </div>
+
+      <div style="margin: 12px 16px 0; padding: 12px 14px; border-radius: 10px; background: #24211D; display: flex; flex-direction: column; gap: 4px">
+        <span style="font-size: 11.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: #8F8775">Why, from the last reply</span>
+        <p style="margin: 0; font-size: 13.5px; line-height: 1.5">The SDK upgrade adds a column to the payments table. I want to run the migration on staging before the test suite.</p>
+      </div>
+
+      <div style="margin: 16px 16px 0; display: flex; flex-direction: column; gap: 8px">
+        <button type="button" style="height: 36px; border: 0; border-radius: 8px; background: #F2B544; color: #2A1A00; font-size: 13.5px; font-weight: 600">Allow once</button>
+        <button type="button" style="min-height: 36px; padding: 6px 12px; border: 0; border-radius: 8px; background: #3A342C; color: #EDE8DD; font-size: 13px; font-weight: 500; display: flex; flex-direction: column; align-items: center; gap: 1px">Always allow in billing<span style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11.5px; color: #B5AD9C">Bash(npm run migrate:*)</span></button>
+        <button type="button" style="height: 36px; border: 0; border-radius: 8px; background: #3A342C; color: #EDE8DD; font-size: 13px; font-weight: 500">Deny and tell Claude why…</button>
+        <button type="button" style="height: 32px; border: 0; background: transparent; color: #F2B544; font-size: 13px; font-weight: 500">Jump to the terminal instead</button>
+      </div>
+
+      <p style="margin: 10px 16px 16px; padding-top: 10px; border-top: 1px solid #2C2822; font-size: 12px; color: #8F8775">Your answer goes to the session's own prompt. "Always allow" is saved in the project's .claude/settings.local.json. The 14:39 ping is cancelled.</p>
+    </section>
+  </div>
+</div>
+</body>
+</html>

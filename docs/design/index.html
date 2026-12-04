@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>watchkeeper — design</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;700&amp;display=swap">
+  <style>
+    body { margin: 0; background: #0E0D0B; color: #E8E2D4; font: 14px/1.5 Inter, system-ui, sans-serif; }
+    main { max-width: 1500px; margin: 0 auto; padding: 40px 32px 64px; }
+    h1 { margin: 0; font-size: 24px; font-weight: 600; color: #F2B544; }
+    h2 { margin: 44px 0 0; font-size: 17px; font-weight: 600; }
+    p { margin: 8px 0 0; color: #C9C1AF; max-width: 90ch; }
+    code { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 13px; color: #E8E2D4; }
+    ol { list-style: none; margin: 20px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(450px, 1fr)); gap: 32px 28px; }
+    a.card { color: #E8E2D4; text-decoration: none; display: flex; flex-direction: column; gap: 10px; }
+    a.card:hover .name, a.card:focus-visible .name { color: #F2B544; }
+    a.card:focus-visible .thumb { outline: 2px solid #F2B544; outline-offset: 2px; }
+    .thumb { width: 448px; height: 280px; border: 1px solid #3A342C; background: #1A1814; display: flex; align-items: center; justify-content: center; }
+    .fit { overflow: hidden; }
+    .fit iframe { border: 0; transform-origin: 0 0; pointer-events: none; }
+    .num { color: #8F8775; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 13px; }
+    .what { color: #8F8775; }
+    a.inline { color: #F2B544; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>watchkeeper · design</h1>
+  <p>Sixteen static screens: the terminal app, the Mac menu bar app, and every notification on Mac, Linux and Slack. Open one to see it full size. Inside a set, the tabs and highlighted rows link screens together. All sessions, times and counts are sample data.</p>
+  <p>Values: <a class="inline" href="tokens.json">tokens.json</a> · icons: <code>icons/</code> · screenshots: <code>tui/screenshots/</code>, <code>menubar/screenshots/</code> · how to build it: <code>docs/build/IMPLEMENTATION.md</code></p>
+
+  <h2>Terminal app <span class="what">· 1280×800, about 164×34 cells</span></h2>
+  <ol>
+    <li><a class="card" href="tui/01-watch.html"><div class="thumb"><div class="fit" style="width: 448px; height: 280px"><iframe src="tui/01-watch.html" title="Preview of Watch" tabindex="-1" loading="lazy" style="width: 1280px; height: 800px; transform: scale(0.35)"></iframe></div></div><div><span class="num">01</span> <span class="name">Watch</span> <span class="what">— every session at a glance</span></div></a></li>
+    <li><a class="card" href="tui/02-session.html"><div class="thumb"><div class="fit" style="width: 448px; height: 280px"><iframe src="tui/02-session.html" title="Preview of Session" tabindex="-1" loading="lazy" style="width: 1280px; height: 800px; transform: scale(0.35)"></iframe></div></div><div><span class="num">02</span> <span class="name">Session</span> <span class="what">— transcript, history, reply</span></div></a></li>
+    <li><a class="card" href="tui/03-permission-prompt.html"><div class="thumb"><div class="fit" style="width: 448px; height: 280px"><iframe src="tui/03-permission-prompt.html" title="Preview of the permission prompt" tabindex="-1" loading="lazy" style="width: 1280px; height: 800px; transform: scale(0.35)"></iframe></div></div><div><span class="num">03</span> <span class="name">Permission prompt</span> <span class="what">— answer without switching tabs</span></div></a></li>
+    <li><a class="card" href="tui/04-command-palette.html"><div class="thumb"><div class="fit" style="width: 448px; height: 280px"><iframe src="tui/04-command-palette.html" title="Preview of the command palette" tabindex="-1" loading="lazy" style="width: 1280px; height: 800px; transform: scale(0.35)"></iframe></div></div><div><span class="num">04</span> <span class="name">Command palette</span> <span class="what">— jump, act, resume</span></div></a></li>
+    <li><a class="card" href="tui/05-logbook.html"><div class="thumb"><div class="fit" style="width: 448px; height: 280px"><iframe src="tui/05-logbook.html" title="Preview of Logbook" tabindex="-1" loading="lazy" style="width: 1280px; height: 800px; transform: scale(0.35)"></iframe></div></div><div><span class="num">05</span> <span class="name">Logbook</span> <span class="what">— what you did, how to pick it up</span></div></a></li>
+    <li><a class="card" href="tui/06-signals.html"><div class="thumb"><div class="fit" style="width: 448px; height: 280px"><iframe src="tui/06-signals.html" title="Preview of Signals" tabindex="-1" loading="lazy" style="width: 1280px; height: 800px; transform: scale(0.35)"></iframe></div></div><div><span class="num">06</span> <span class="name">Signals</span> <span class="what">— notifications, scheduled and sent</span></div></a></li>
+    <li><a class="card" href="tui/07-settings.html"><div class="thumb"><div class="fit" style="width: 448px; height: 280px"><iframe src="tui/07-settings.html" title="Preview of Settings" tabindex="-1" loading="lazy" style="width: 1280px; height: 800px; transform: scale(0.35)"></iframe></div></div><div><span class="num">07</span> <span class="name">Settings</span> <span class="what">— config editor and doctor</span></div></a></li>
+    <li><a class="card" href="tui/08-small-terminals.html"><div class="thumb"><div class="fit" style="width: 448px; height: 280px"><iframe src="tui/08-small-terminals.html" title="Preview of small terminals" tabindex="-1" loading="lazy" style="width: 1280px; height: 800px; transform: scale(0.35)"></iframe></div></div><div><span class="num">08</span> <span class="name">Small terminals</span> <span class="what">— 80×24, tmux, shell</span></div></a></li>
+  </ol>
+
+  <h2>Menu bar app and notifications <span class="what">· macOS, with Linux and Slack</span></h2>
+  <ol>
+    <li><a class="card" href="menubar/m1-icon.html"><div class="thumb"><div class="fit" style="width: 352px; height: 280px"><iframe src="menubar/m1-icon.html" title="Preview of the menu bar icon" tabindex="-1" loading="lazy" style="width: 880px; height: 700px; transform: scale(0.4)"></iframe></div></div><div><span class="num">M1</span> <span class="name">Menu bar icon</span> <span class="what">— every state, light and dark</span></div></a></li>
+    <li><a class="card" href="menubar/m2-sessions.html"><div class="thumb"><div class="fit" style="width: 164px; height: 280px"><iframe src="menubar/m2-sessions.html" title="Preview of the sessions menu" tabindex="-1" loading="lazy" style="width: 480px; height: 820px; transform: scale(0.3414)"></iframe></div></div><div><span class="num">M2</span> <span class="name">Menu · sessions</span> <span class="what">— grouped list with actions</span></div></a></li>
+    <li><a class="card" href="menubar/m3-session-and-permission.html"><div class="thumb"><div class="fit" style="width: 321px; height: 280px"><iframe src="menubar/m3-session-and-permission.html" title="Preview of one session and a permission prompt" tabindex="-1" loading="lazy" style="width: 940px; height: 820px; transform: scale(0.3414)"></iframe></div></div><div><span class="num">M3</span> <span class="name">Menu · one session, permission</span> <span class="what">— reply, answer</span></div></a></li>
+    <li><a class="card" href="menubar/m4-logbook.html"><div class="thumb"><div class="fit" style="width: 164px; height: 280px"><iframe src="menubar/m4-logbook.html" title="Preview of the logbook menu" tabindex="-1" loading="lazy" style="width: 480px; height: 820px; transform: scale(0.3414)"></iframe></div></div><div><span class="num">M4</span> <span class="name">Menu · logbook</span> <span class="what">— days, summary, resume</span></div></a></li>
+    <li><a class="card" href="menubar/m5-edge-states.html"><div class="thumb"><div class="fit" style="width: 448px; height: 204px"><iframe src="menubar/m5-edge-states.html" title="Preview of the edge states" tabindex="-1" loading="lazy" style="width: 1360px; height: 620px; transform: scale(0.3294)"></iframe></div></div><div><span class="num">M5</span> <span class="name">Menu · edge states</span> <span class="what">— empty, paused, quiet, needs fixing</span></div></a></li>
+    <li><a class="card" href="menubar/n1-notification-settings.html"><div class="thumb"><div class="fit" style="width: 231px; height: 280px"><iframe src="menubar/n1-notification-settings.html" title="Preview of notification settings" tabindex="-1" loading="lazy" style="width: 1040px; height: 1260px; transform: scale(0.2222)"></iframe></div></div><div><span class="num">N1</span> <span class="name">Notification settings</span> <span class="what">— channels, reminders, rules</span></div></a></li>
+    <li><a class="card" href="menubar/n2-desktop-notifications.html"><div class="thumb"><div class="fit" style="width: 344px; height: 280px"><iframe src="menubar/n2-desktop-notifications.html" title="Preview of desktop notifications" tabindex="-1" loading="lazy" style="width: 1280px; height: 1040px; transform: scale(0.2692)"></iframe></div></div><div><span class="num">N2</span> <span class="name">Desktop notifications</span> <span class="what">— Mac and Linux</span></div></a></li>
+    <li><a class="card" href="menubar/n3-slack-messages.html"><div class="thumb"><div class="fit" style="width: 320px; height: 280px"><iframe src="menubar/n3-slack-messages.html" title="Preview of Slack messages" tabindex="-1" loading="lazy" style="width: 1280px; height: 1120px; transform: scale(0.25)"></iframe></div></div><div><span class="num">N3</span> <span class="name">Slack messages</span> <span class="what">— threads, updates, digest</span></div></a></li>
+  </ol>
+</main>
+</body>
+</html>

@@ -1,0 +1,29 @@
+# Slack app manifest for watchkeeper's "app mode" (milestone M8).
+# Each user creates their own app from this manifest at api.slack.com/apps
+# ("Create New App" -> "From a manifest"), installs it to their workspace,
+# invites the bot to one channel, and gives watchkeeper two tokens:
+#   - the bot token (xoxb-...)   from OAuth & Permissions
+#   - an app-level token (xapp-...) with the connections:write scope, for Socket Mode
+# Check these keys against Slack's current manifest reference before relying on them.
+
+display_information:
+  name: Watchkeeper
+  description: Tells you when a Claude Code session has been waiting for you.
+  background_color: "#1c1a17"
+
+features:
+  bot_user:
+    display_name: Watchkeeper
+    always_online: false
+
+oauth_config:
+  scopes:
+    bot:
+      - chat:write          # post, reply in threads, edit its own messages
+
+settings:
+  interactivity:
+    is_enabled: true        # the "Mute this session" button; delivered over Socket Mode
+  socket_mode_enabled: true # no public server: the agent on your computer holds the connection
+  org_deploy_enabled: false
+  token_rotation_enabled: false

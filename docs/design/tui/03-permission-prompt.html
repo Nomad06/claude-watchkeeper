@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1280">
+  <title>watchkeeper — answer a permission prompt</title>
+  <!-- watchkeeper design template 03/08 · Answer a permission prompt · static HTML, 1280x800 -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&amp;display=swap">
+  <style>
+  body{margin:0}
+  </style>
+</head>
+<body>
+<div style="position: relative; width: 1280px; height: 800px; overflow: hidden; background: #14120F; color: #E8E2D4; font-family: 'JetBrains Mono', ui-monospace, Menlo, monospace; font-size: 13px; line-height: 22px">
+
+  <iframe src="01-watch.html" title="Watch screen, shown behind the overlay" tabindex="-1" aria-hidden="true" style="display: block; width: 1280px; height: 800px; border: 0"></iframe>
+
+  <div aria-hidden="true" style="position: absolute; left: 0; top: 0; right: 0; bottom: 0; background: rgba(10, 9, 7, 0.74)"></div>
+
+  <section role="dialog" aria-label="Permission prompt from billing" style="position: absolute; left: 260px; top: 150px; width: 760px; box-sizing: border-box; background: #1A1713; border: 1px solid #F2B544; padding: 20px 18px 14px; display: flex; flex-direction: column">
+    <div style="position: absolute; top: -12px; left: 10px; right: 10px; display: flex; justify-content: space-between; gap: 2ch">
+      <h1 style="margin: 0; font-size: 13px; line-height: 22px; background: #1A1713; padding: 0 6px; color: #F2B544; font-weight: 700">billing · upgrade Stripe SDK</h1>
+      <span style="background: #1A1713; padding: 0 6px; color: #8F8775">waiting 3m · ghostty tab 2</span>
+    </div>
+
+    <div><span style="color: #F2B544; font-weight: 700">▲ permission prompt</span> <span style="color: #8F8775">· Claude wants to run a command</span></div>
+
+    <div style="margin-top: 10px; background: #0F0E0C; border: 1px solid #2C2822; padding: 8px 12px">
+      <div style="white-space: pre"><span style="color: #6CC6D9; font-weight: 700">Bash</span>  npm run migrate -- --env=staging</div>
+      <div style="color: #8F8775">in ~/code/billing</div>
+    </div>
+
+    <div style="margin-top: 12px; color: #8F8775">from the last reply</div>
+    <div>The SDK upgrade adds a column to the payments table. I want to run the migration on staging before the test suite.</div>
+
+    <div style="margin-top: 14px; display: flex; flex-direction: column">
+      <div style="display: grid; grid-template-columns: 4ch minmax(0, 1fr); padding: 1px 8px; background: #2E2820">
+        <span style="color: #F2B544; font-weight: 700">y</span><span>allow once</span>
+      </div>
+      <div style="display: grid; grid-template-columns: 4ch minmax(0, 1fr); padding: 1px 8px">
+        <span style="color: #F2B544; font-weight: 700">a</span><span>always allow <span style="color: #6CC6D9">Bash(npm run migrate:*)</span> in billing <span style="color: #8F8775">→ .claude/settings.local.json</span></span>
+      </div>
+      <div style="display: grid; grid-template-columns: 4ch minmax(0, 1fr); padding: 1px 8px">
+        <span style="color: #F2B544; font-weight: 700">n</span><span>deny, and tell Claude why…</span>
+      </div>
+      <div style="display: grid; grid-template-columns: 4ch minmax(0, 1fr); padding: 1px 8px">
+        <span style="color: #F2B544; font-weight: 700">j</span><span>jump to ghostty tab 2 instead</span>
+      </div>
+    </div>
+
+    <div style="margin-top: 14px; padding-top: 8px; border-top: 1px dashed #3A342C; color: #8F8775">Your answer goes to the session's own prompt. The ping planned for 14:39 is cancelled.</div>
+  </section>
+
+  <div style="position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-wrap: wrap; background: #1D1A16; border-top: 1px solid #2C2822; padding: 4px 10px">
+    <span style="display: flex"><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">↑↓</span><span style="padding: 0 14px 0 6px; color: #C9C1AF">choose</span></span>
+    <span style="display: flex"><span style="background: #F2B544; color: #14120F; padding: 0 6px; font-weight: 700">↵</span><span style="padding: 0 14px 0 6px; color: #C9C1AF">confirm</span></span>
+    <span style="display: flex"><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">y a n j</span><span style="padding: 0 14px 0 6px; color: #C9C1AF">answer directly</span></span>
+    <a href="01-watch.html" style="display: flex; color: inherit; text-decoration: none"><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">esc</span><span style="padding: 0 14px 0 6px; color: #C9C1AF">close, decide later</span></a>
+  </div>
+
+</div>
+</body>
+</html>
