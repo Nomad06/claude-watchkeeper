@@ -7,6 +7,7 @@ pub mod proc;
 pub mod terminal;
 #[cfg(test)]
 mod testutil;
+pub mod transcript;
 
 /// Seconds since the epoch: `WATCHKEEPER_NOW` when set (digits only), else the clock.
 pub fn now() -> i64 {
