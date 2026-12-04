@@ -144,7 +144,7 @@ message() {  # message SESSION_FILE -> prints 3 lines: title, plain body, slack 
 }
 
 check() {  # check SID STAMP KIND LEVEL
-  local sid="$1" stamp="$2" kind="$3" level="$4" f cur state title body slack next
+  local sid="$1" stamp="$2" kind="$3" level="$4" f cur state title body slack
   safe_id "$sid" || return 0
   f="$ROOT/sessions/$sid.json"; [ -f "$f" ] || return 0
   [ -e "$ROOT/disabled" ] && return 0

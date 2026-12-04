@@ -208,7 +208,7 @@ reset_out; printf 'notify=desktop\nquiet_hours=%d-%d\n' "$h" $(( (h + 1) % 24 ))
 WATCHKEEPER_NOW=$((S0 + 600)) run "$D" check d-1 "$S0" notify 1
 check "quiet hours" "$(desk | wc -l | tr -d ' ')" "0"
 
-reset_out; printf 'notify=desktop\n' >"$W/config"; session d-2 done; run "$D" schedule d-2 Stop
+reset_out; printf 'notify=desktop\n' >"$W/config"; session d-2 "done"; run "$D" schedule d-2 Stop
 check "finished sessions are quiet by default" "$(grep -c notify "$WATCHKEEPER_SYNC")" "0"
 reset_out; printf 'notify=desktop\nnotify_done=1\n' >"$W/config"; run "$D" schedule d-2 Stop
 check "notify_done=1" "$(grep -c notify "$WATCHKEEPER_SYNC")" "1"
@@ -259,7 +259,7 @@ reset_out; ev Notification '{"message":"Claude is waiting for your input","notif
 check "repeated idle notification sets none" "$(cat "$WATCHKEEPER_SYNC" 2>/dev/null | wc -l | tr -d ' ')" "0"
 
 # ---------------------------------------------------------------- logbook
-reset_out; session l-1 done '{"cwd": "/home/u/it'"'"'s; rm -rf ~"}'
+reset_out; session l-1 "done" '{"cwd": "/home/u/it'"'"'s; rm -rf ~"}'
 WATCHKEEPER_NOW=$((S0 + 100)) "$L" write l-1 idle
 WATCHKEEPER_NOW=$((S0 + 200)) "$L" write l-1 ended
 md=$(cat "$(WATCHKEEPER_NOW=$((S0 + 200)) "$L" path)")
@@ -277,7 +277,7 @@ printf 'Goal: fix the test\nDone: found the race\nNext: add a lock\nBlocked: not
 EOF
 chmod +x "$T/fake/claude-ai"
 printf '%s\n' '{"type":"user","message":{"content":"please fix the flaky test"}}' '{"type":"assistant","message":{"content":[{"type":"text","text":"Found a race."}]}}' >"$T/transcript.jsonl"
-session l-2 done "{\"transcript_path\": \"$T/transcript.jsonl\"}"
+session l-2 "done" "{\"transcript_path\": \"$T/transcript.jsonl\"}"
 printf 'logbook_summary=ai\n' >"$W/config"
 WATCHKEEPER_CLAUDE="$T/fake/claude-ai" WATCHKEEPER_NOW=$((S0 + 300)) "$L" write l-2 ended
 md=$(cat "$(WATCHKEEPER_NOW=$((S0 + 300)) "$L" path)")
