@@ -1,0 +1,16 @@
+# Changelog
+
+## 0.2.0
+
+- **Notifications.** A session that waits for you (question, permission prompt, blocked) sends a Mac notification after 10 minutes, with reminders after 30 and 90. Replying cancels them. Optional Slack messages through an incoming webhook; the link is kept in the macOS Keychain.
+- **Setup during install** asks how you want to be notified. Change it later from the menu bar or with `install.sh --notifications`.
+- **Logbook.** One entry per session in `~/.claude/watchkeeper/logbook/YYYY-MM-DD.md`, with the command that resumes it. Optional 4-line AI summary (`logbook_summary=ai`, off by default).
+- **Menu bar:** 🔔 Notifications (status, test, pause for 1 hour, settings) and 📓 Logbook (open today or yesterday, copy the resume command of a recently closed session).
+- Limits so you are never flooded: a daily cap, quiet hours, and at most one message per waiting session after the Mac wakes up.
+- Uninstall stops pending reminders and deletes the Slack link.
+
+## 0.1.0
+
+- Status line at the end of every reply: mission, state, next step.
+- Menu-bar overview of all Claude Code sessions (SwiftBar).
+- One-line installer and uninstaller.

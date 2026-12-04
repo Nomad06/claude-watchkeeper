@@ -10,13 +10,14 @@
 #   `claude agents --json`                     Claude Code's list of live sessions
 #   ~/.claude/sessions/<pid>.json              Claude Code internal file, idle time only
 #   the session transcript                     first prompt, until the hooks know the mission
+#   ~/.claude/watchkeeper/logbook/             recent entries, for the Logbook submenu
 
 export PATH="$HOME/.claude/watchkeeper/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:${PATH:-}"
 export LC_ALL="${LC_ALL:-en_US.UTF-8}"        # SwiftBar starts plugins without a locale
 CLAUDE="${WATCHKEEPER_CLAUDE:-claude}"
 ROOT="${WATCHKEEPER_DIR:-$HOME/.claude/watchkeeper}"
 DATA="$ROOT/sessions"
-conf() { sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$ROOT/config" 2>/dev/null | tail -1 | tr -d "\"' \r"; }
+conf() { sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$ROOT/config" 2>/dev/null | tail -1 | sed 's/[[:space:]]*#.*$//' | tr -d "\"' \r"; }
 STALE_MIN="${WATCHKEEPER_STALE_MIN:-$(conf stale_minutes)}"   # idle this long = "forgotten?"
 case "$STALE_MIN" in ''|*[!0-9]*) STALE_MIN=15 ;; esac
 US=$'\x1f'                                    # field separator (tabs collapse in `read`)
@@ -25,8 +26,22 @@ US=$'\x1f'                                    # field separator (tabs collapse i
 # starts a new menu line. So: control characters -> space, "|" -> look-alike "∣".
 CLEAN='def clean: tostring | gsub("[[:cntrl:]]"; " ") | gsub("[|]"; "∣");'
 SELF="${WATCHKEEPER_SELF:-$0}"                # file SwiftBar runs (the installed stub)
+SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")/../scripts" 2>/dev/null && pwd)"
+safe_id() { case "$1" in ''|*[!A-Za-z0-9._-]*|.*) return 1 ;; esac; }
 
-case "${1:-}" in copy) printf %s "${2:-}" | pbcopy; exit 0 ;; esac
+# Click actions (SwiftBar runs "$SELF" ACTION [ARG])
+case "${1:-}" in
+  copy)          printf %s "${2:-}" | pbcopy; exit 0 ;;
+  test-notify)   /bin/bash "$SCRIPTS/dispatch.sh" test-notify >/dev/null 2>&1; exit 0 ;;
+  pause)         /bin/bash "$SCRIPTS/dispatch.sh" pause 60; exit 0 ;;
+  unpause)       /bin/bash "$SCRIPTS/dispatch.sh" resume; exit 0 ;;
+  setup)         exec /bin/bash "$SCRIPTS/setup.sh" ;;
+  log)           case "${2:-0}" in *[!0-9]*) exit 0 ;; esac
+                 f=$(/bin/bash "$SCRIPTS/logbook.sh" path "${2:-0}")
+                 if [ -f "$f" ]; then open -t "$f"; else open "$ROOT/logbook" 2>/dev/null || true; fi; exit 0 ;;
+  copy-resume)   safe_id "${2:-}" || exit 0
+                 /bin/bash "$SCRIPTS/logbook.sh" resume "$2" | tr -d '\n' | pbcopy; exit 0 ;;
+esac
 
 problem() {  # menu-bar title, then a hint line
   echo "⚓ !"; echo "---"; echo "$1"; [ -n "${2:-}" ] && echo "$2"; echo "---"; echo "Refresh | refresh=true"; exit 0
@@ -123,6 +138,46 @@ echo "${title:-⚓}"
 echo "---"
 [ -n "$b0$b1$b2$b3" ] || echo "No Claude Code sessions running"
 printf '%s' "$b0" "$b1" "$b2" "$b3"
+echo "---"
+
+# Notifications submenu
+chans=$(conf notify)
+case ",${chans:-desktop}," in
+  *,none,*) ntext="off" ;;
+  *)        ntext=""
+            case ",${chans:-desktop}," in *,desktop,*|*,macos,*) ntext="Mac" ;; esac
+            case ",$chans," in *,slack,*) ntext="${ntext:+$ntext + }Slack" ;; esac
+            ntext="${ntext:-off}" ;;
+esac
+paused=$(cat "$ROOT/state/pause_until" 2>/dev/null)
+case "$paused" in ''|*[!0-9]*) paused="" ;; esac
+[ -n "$paused" ] && (( paused <= now )) && paused=""
+if [ -n "$paused" ]; then echo "🔕 Notifications paused until $(date -r "$paused" +%H:%M)"
+else echo "🔔 Notifications: $ntext"; fi
+if [ -d "$SCRIPTS" ]; then
+  [ "$ntext" != off ] && echo "--Send a test notification | bash=\"$SELF\" param1=test-notify terminal=false"
+  if [ -n "$paused" ]; then echo "--Resume notifications | bash=\"$SELF\" param1=unpause terminal=false refresh=true"
+  elif [ "$ntext" != off ]; then echo "--Pause for 1 hour | bash=\"$SELF\" param1=pause terminal=false refresh=true"; fi
+  echo "--Change notification settings… | bash=\"$SELF\" param1=setup terminal=true"
+fi
+
+# Logbook submenu: one entry per finished session, with the command to pick it up again
+echo "📓 Logbook"
+if [ -d "$SCRIPTS" ]; then
+  echo "--Open today's logbook | bash=\"$SELF\" param1=log param2=0 terminal=false"
+  echo "--Open yesterday's logbook | bash=\"$SELF\" param1=log param2=1 terminal=false"
+  recent=$(/bin/bash "$SCRIPTS/logbook.sh" recent 30 2>/dev/null | jq -r --arg us "$US" "$CLEAN"'
+    select(.reason == "ended") | [(.session_id // ""), (.folder // "?"), (.mission // .mission_guess // "untitled session")]
+    | map(clean | if length > 50 then .[0:49] + "…" else . end) | join($us)' 2>/dev/null | head -n 6)
+  if [ -n "$recent" ]; then
+    echo "-----"
+    echo "--Closed recently: click to copy the resume command | size=11 color=#888"
+    while IFS="$US" read -r lsid lfolder lmission; do
+      safe_id "$lsid" || continue
+      echo "--$lfolder · ${lmission//|/∣} | bash=\"$SELF\" param1=copy-resume param2=$lsid terminal=false font=Menlo size=12"
+    done <<<"$recent"
+  fi
+fi
 echo "---"
 echo "✋ needs you  ✅ done  💤 idle  ⚙️ working  orange: idle ≥ ${STALE_MIN}m | size=11"
 [ -n "$b0$b1$b2$b3" ] && (( known == 0 )) && echo "Sessions started before installing show up fully after a restart | size=11 color=#888"

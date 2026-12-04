@@ -25,6 +25,21 @@ Watchkeeper keeps watch for you:
 
   ✋ needs you · ⛔ blocked · ✅ done · ⚙️ working · 💤 idle · orange = nobody looked for 15+ minutes
 
+- **It taps you on the shoulder.** When a session has waited for you for 10 minutes, you get a Mac notification, and if you like a Slack message too:
+
+  ```
+  ✋ api · fix flaky test — needs you, waiting 10m
+  Next: choose A or B
+  ```
+
+- **A logbook remembers what you did.** Every session gets a short entry in a daily file, with the command that picks it up again:
+
+  ```
+  ## 14:02 → 15:40 · api — fix flaky test
+  - State: done · Next: open the PR
+  - Resume: cd '/Users/you/code/api' && claude -r 6f1c…
+  ```
+
 ## Install (about a minute)
 
 Open the **Terminal** app, paste this line, and press Enter:
@@ -38,7 +53,8 @@ The installer:
 1. checks that Claude Code is installed,
 2. adds the watchkeeper plugin to Claude Code,
 3. installs [SwiftBar](https://swiftbar.app), a free open-source menu-bar app, if you don't have it (it asks first),
-4. adds the watchkeeper item to your menu bar.
+4. adds the watchkeeper item to your menu bar,
+5. asks how you want to be notified: Mac notifications (the default), Mac + Slack, Slack only, or none.
 
 New Claude Code sessions report right away. Sessions that were already open join after you restart them (or resume them with `claude -r`).
 
@@ -62,23 +78,70 @@ Type these two commands in Claude Code. This adds the status lines only, without
 curl -fsSL https://raw.githubusercontent.com/Nomad06/claude-watchkeeper/main/install.sh | bash -s -- --uninstall
 ```
 
-Add `--purge` at the end to also delete the saved session data. SwiftBar stays installed; drag it from Applications to the Trash if you don't use it for anything else.
+This also stops pending reminders and deletes your Slack link from the Keychain. Add `--purge` at the end to also delete the saved session data and the logbook. SwiftBar stays installed; drag it from Applications to the Trash if you don't use it for anything else.
 To switch watchkeeper off without uninstalling, use `/plugin` inside Claude Code.
+
+## Notifications
+
+A session that waits for you (a question, a permission prompt, or it says it is blocked) sends a notification after 10 minutes, and reminders after 30 and 90 minutes. Replying to the session cancels them. Finished sessions stay quiet unless you ask for them (`notify_done=1`).
+
+**Change the setup** any time: click the menu bar → 🔔 Notifications → *Change notification settings…*, or run:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Nomad06/claude-watchkeeper/main/install.sh | bash -s -- --notifications
+```
+
+The same menu has *Send a test notification* and *Pause for 1 hour*.
+
+**Slack** needs a Slack "incoming webhook" link, which can only post into the one channel you pick. The setup walks you through it: create an app at [api.slack.com/apps](https://api.slack.com/apps) → *Incoming Webhooks* → *Add New Webhook to Workspace* → pick a channel (a private channel or your own DM) → paste the link. Some workspaces only let admins add apps; then ask your Slack admin, or stay with Mac notifications.
+
+## Logbook
+
+When a session ends, or sits idle for an hour, it gets an entry in `~/.claude/watchkeeper/logbook/YYYY-MM-DD.md`: when it ran, its folder, mission, state, next step, and the exact command to resume it. Open it from the menu bar (📓 Logbook), where recently closed sessions also offer *copy resume command*. Entries are kept for 30 days.
+
+Want a short summary of each session too? Add `logbook_summary=ai` to the settings. A small, fast Claude model (Haiku) then writes four lines (goal, done, next, blocked) from the end of the transcript. This is off by default because it uses your Claude plan.
 
 ## Privacy
 
-- **Everything stays on your computer.** No account, no server, no analytics. After installing, watchkeeper makes no network requests at all.
-- It keeps one small file per session in `~/.claude/watchkeeper/sessions/`: the mission, state and next step from the status line, the session's folder and transcript paths, timestamps, and the first 60 characters of your first prompt. Files older than 7 days are deleted automatically.
-- The menu shows what your sessions are about. Keep that in mind when sharing your screen.
+- **Your data stays on your computer.** No account, no server, no analytics. Watchkeeper makes no network requests, except the Slack messages if you turn them on, and the AI summary if you turn it on.
+- **What Slack receives:** the folder name, how long the session has waited, and the mission and next step from Claude's status line, as in the example above. Nothing else is sent: not your prompts, not the transcript, not your code. The status line is written by Claude, so it can mention what you are working on. Add `notify_detail=minimal` to send only the folder name and the waiting time.
+- **Your Slack link** is a secret. It is stored in the macOS Keychain (on Linux, in a file only you can read), never in a settings file, never on a command line, and the uninstaller deletes it.
+- **The AI summary** (off unless you turn it on) sends the last part of the session transcript to Claude, the same service the session itself already uses, with session saving turned off.
+- It keeps one small file per session in `~/.claude/watchkeeper/sessions/`: the mission, state and next step from the status line, the session's folder and transcript paths, timestamps, and the first 60 characters of your first prompt. Files older than 7 days are deleted automatically. The logbook keeps entries for 30 days.
+- The menu and notifications show what your sessions are about. Keep that in mind when sharing your screen.
 - The installer downloads only from official sources: this repository, SwiftBar (via Homebrew, or its official GitHub release, checked against GitHub's SHA-256 checksum when one is published) and, only if your Mac has no `jq`, the official jq release, checked against its published SHA-256 checksum.
 
 ## Settings
 
-Optional. Create the file `~/.claude/watchkeeper/config` with any of these lines:
+Optional. Edit the file `~/.claude/watchkeeper/config` (one `key=value` per line). Defaults in brackets:
 
 ```
-stale_minutes=30     # mark a session orange after this many idle minutes (default 15)
-enforce_footer=1     # if Claude forgets the status line, ask it once to add it
+# Mark a session orange after this many idle minutes
+stale_minutes=15
+# 1 = if Claude forgets the status line, ask it once to add it
+enforce_footer=0
+
+# desktop, slack, desktop,slack or none (the setup writes this for you)
+notify=desktop
+# Minutes a session waits before the first notification
+notify_after=10
+# Reminders, in minutes since it started waiting
+notify_repeat=30,90
+# 1 = also notify when a session finishes
+notify_done=0
+# mission = folder, mission and next step; minimal = folder only
+notify_detail=mission
+# At most this many notifications a day
+notify_daily_max=20
+# For example 22-8: no notifications from 22:00 to 08:00 (empty = none)
+quiet_hours=
+
+# Idle minutes before an open session gets a logbook entry
+logbook_after=60
+# Days to keep the logbook
+logbook_days=30
+# ai = add a 4-line summary written by Claude Haiku
+logbook_summary=basic
 ```
 
 ## FAQ
@@ -93,7 +156,13 @@ Click the SwiftBar icon → Preferences → turn on *Launch at Login*.
 No. Non-interactive runs (`claude -p` and the SDK) don't get the status line.
 
 **Does it cost tokens?**
-About 25 output tokens per reply for the status line. Watchkeeper makes no extra model calls.
+About 25 output tokens per reply for the status line. Watchkeeper makes no other model calls, unless you turn on `logbook_summary=ai` (one small Haiku call per session).
+
+**I don't get Mac notifications.**
+Click the menu bar → 🔔 Notifications → *Send a test notification*. If nothing appears, open System Settings → Notifications, find *Script Editor* and allow notifications. Also check that Focus / Do Not Disturb is off.
+
+**My Mac was asleep. Do I get a flood of messages?**
+No. After waking up you get at most one message per waiting session, and never more than `notify_daily_max` a day.
 
 **A session shows ✋ but I don't see a question.**
 It may be waiting on a permission prompt; the menu says `permission?` in that case.
@@ -104,19 +173,22 @@ It may be waiting on a permission prompt; the menu says `permission?` in that ca
 Claude Code hooks ─────────┐
 (session start, prompt,    │
  permission prompt, stop)  ├──► ~/.claude/watchkeeper/sessions/<id>.json ──┐
-Claude's status line ──────┘                                              ├──► menu bar (SwiftBar)
-claude agents --json  (Claude Code's own list of live sessions) ──────────┘
+Claude's status line ──────┘                     │                        ├──► menu bar (SwiftBar)
+claude agents --json  (Claude Code's own list) ──┼────────────────────────┘
+                                                  └──► timers ──► Mac / Slack notification, logbook entry
 ```
 
 - `scripts/watchkeeper.sh`: one hook script for all events. At session start it asks Claude to write the status line; at the end of each reply it reads it.
 - `menubar/watchkeeper.30s.sh`: the SwiftBar plugin. It refreshes every 30 seconds. A session waiting on you (permission prompt, question or `blocked`) is always shown first.
+- `scripts/dispatch.sh`: after a state change it starts a small sleeping timer. When the timer is due and nothing happened in between, it sends the notification or writes the logbook entry; any reply cancels it.
+- `scripts/logbook.sh`: writes the daily logbook. `scripts/setup.sh`: the notification setup. `scripts/lib.sh`: shared helpers (settings, Keychain, channels).
 - `install.sh`: the installer.
 
 ## Roadmap
 
-- **Call forwarding:** a Slack message when a session has waited for you too long.
-- **Logbook:** a short handoff note per session, so you can pick work up the next day.
 - **Jump to session:** click a menu item to bring its terminal tab to the front.
+- **More places for the logbook:** for example a Notion page or a Slack digest.
+- **Reply from Slack:** answer a waiting session without going back to the terminal.
 
 Ideas and pull requests are welcome.
 

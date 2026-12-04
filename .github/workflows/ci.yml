@@ -19,7 +19,7 @@ jobs:
 
       - name: ShellCheck
         if: runner.os == 'Linux'
-        run: shellcheck -S warning install.sh scripts/watchkeeper.sh menubar/watchkeeper.30s.sh tests/run.sh
+        run: shellcheck -S warning -x install.sh scripts/*.sh menubar/watchkeeper.30s.sh tests/run.sh
 
       - name: Manifests are valid JSON
         run: for f in .claude-plugin/*.json hooks/hooks.json; do jq empty "$f"; done

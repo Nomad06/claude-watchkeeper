@@ -7,13 +7,15 @@
 #   --yes          don't ask anything
 #   --no-menubar   only the Claude Code plugin, no menu-bar item
 #   --uninstall    remove watchkeeper (keeps SwiftBar and saved session data)
-#   --purge        with --uninstall: also delete saved session data
+#   --purge        with --uninstall: also delete saved session data and the logbook
+#   --notifications  only change how you get notified (Mac, Slack, off)
 #
 # What it changes:
 #   - Claude Code: adds the "claude-watchkeeper" plugin source and the "watchkeeper" plugin
-#   - ~/.claude/watchkeeper/: session status files, plus a private copy of jq if you have none
+#   - ~/.claude/watchkeeper/: session status files, the logbook, settings, plus a private copy of jq if you have none
 #   - macOS menu bar: installs SwiftBar (free, open-source) if missing and adds one plugin file
-# Nothing is sent anywhere: no account, no telemetry, no network use after installing.
+#   - macOS Keychain: your Slack webhook link, only if you turn on Slack messages
+# No account, no telemetry. After installing, the only network use is the Slack messages you turn on.
 
 set -euo pipefail
 
@@ -45,7 +47,9 @@ Claude Watchkeeper installer
   Install:    curl -fsSL $INSTALL_URL | bash
   Uninstall:  curl -fsSL $INSTALL_URL | bash -s -- --uninstall
 
-Options: --yes  --no-menubar  --uninstall  --purge (with --uninstall: also delete saved data)
+  Notifications: curl -fsSL $INSTALL_URL | bash -s -- --notifications
+
+Options: --yes  --no-menubar  --notifications  --uninstall  --purge (with --uninstall: also delete saved data)
 EOF
 }
 
@@ -129,10 +133,46 @@ swiftbar_plugin_dir() {  # current folder, or "" if none is set yet
   if [ -n "$d" ] && [ -d "$d" ]; then echo "$d"; fi
 }
 
+plugin_dir() {  # where Claude Code keeps the plugin source (has scripts/ and menubar/)
+  local loc j
+  j=$(find_jq || true)
+  if [ -n "$j" ]; then
+    loc=$("$j" -r --arg m "$MARKET" '.[$m].installLocation // empty' "$HOME/.claude/plugins/known_marketplaces.json" 2>/dev/null || true)
+    if [ -n "$loc" ] && [ -f "$loc/scripts/setup.sh" ]; then echo "$loc"; return 0; fi
+  fi
+  if [ -n "${SOURCE_DIR:-}" ] && [ -f "$SOURCE_DIR/scripts/setup.sh" ]; then echo "$SOURCE_DIR"; return 0; fi
+  return 1
+}
+
+run_setup() {  # run_setup [--default]
+  local d
+  d=$(plugin_dir) || { warn "Could not find the watchkeeper files; run the installer again."; return 0; }
+  WATCHKEEPER_DIR="$WK_HOME" /bin/bash "$d/scripts/setup.sh" "$@" </dev/null || warn "Notification setup did not finish; run it again with --notifications."
+}
+
+do_notifications() {
+  step "Notification settings"
+  if [ "$YES" = 1 ]; then run_setup --default; else run_setup; fi
+  printf '
+'
+}
+
 # ------------------------------------------------------------------ uninstall
 do_uninstall() {
   step "Removing Claude Watchkeeper"
   local c pd
+  # Pending reminders: stop them now, and make any that survive stay quiet.
+  pkill -f "dispatch.sh watchkeeper-timer" >/dev/null 2>&1 || true
+  if [ -d "$WK_HOME" ]; then : >"$WK_HOME/disabled"; fi
+  # Slack webhook link: always removed, so it never outlives the app.
+  if [ "$(uname -s)" = Darwin ]; then
+    if security delete-generic-password -s claude-watchkeeper -a slack-webhook >/dev/null 2>&1; then ok "Slack link removed from the Keychain"; fi
+  fi
+  rm -f "$WK_HOME/secrets/slack-webhook"
+  if [ -f "$WK_HOME/config" ]; then
+    grep -v '^[[:space:]]*notify[[:space:]]*=' "$WK_HOME/config" >"$WK_HOME/config.tmp" || true
+    mv -f "$WK_HOME/config.tmp" "$WK_HOME/config"
+  fi
   if c=$(find_claude); then
     if "$c" plugin uninstall "$PLUGIN" </dev/null >/dev/null 2>&1; then ok "Plugin removed"; else ok "Plugin was not installed"; fi
     "$c" plugin marketplace remove "$MARKET" </dev/null >/dev/null 2>&1 || true
@@ -147,9 +187,9 @@ do_uninstall() {
   fi
   if [ "$PURGE" = 1 ]; then
     rm -rf "${WK_HOME:?}"
-    ok "Saved session data deleted"
+    ok "Saved session data and logbook deleted"
   elif [ -d "$WK_HOME" ]; then
-    ok "Saved session data kept in $WK_HOME (add --purge to delete it)"
+    ok "Saved session data and logbook kept in $WK_HOME (add --purge to delete them)"
   fi
   printf '\n  Done. SwiftBar was left installed: if you do not use it, drag it from Applications to the Trash.\n'
   printf '  Sessions that are open right now stop reporting after a restart.\n\n'
@@ -172,6 +212,8 @@ do_install() {
     if [ -f "$here/.claude-plugin/marketplace.json" ]; then source="$here"; fi
   fi
   source="${source:-$REPO}"
+  SOURCE_DIR=""; [ -d "$source" ] && SOURCE_DIR="$source"
+  mkdir -p "$WK_HOME"; rm -f "$WK_HOME/disabled"
 
   step "Checking your setup"
   CLAUDE_BIN=$(find_claude) || die "Claude Code is not installed. Install it first (https://claude.com/claude-code), then run this again."
@@ -266,6 +308,10 @@ EOF
     ok "SwiftBar is running: look for the ⚓ (or ✋ ✅ ⚙️ 💤 counts) at the top right of your screen"
   fi
 
+  if [ -z "$(sed -n 's/^[[:space:]]*notify[[:space:]]*=//p' "$WK_HOME/config" 2>/dev/null)" ]; then
+    do_notifications
+  fi
+
   cat <<EOF
 
 ${G}${B}All set!${N}
@@ -274,6 +320,8 @@ ${G}${B}All set!${N}
   • Each NEW Claude Code session ends its replies with a status line, for example:
       ⟦mission: fix login redirect⟧ ⟦state: needs-you⟧ ⟦next: confirm the fix⟧
   • Sessions that are open right now: restart them (or resume with  claude -r ) to join in.
+  • A session that waits for you 10+ minutes sends a notification (see "Change notifications" below).
+  • A daily logbook lists every session with the command to resume it: $WK_HOME/logbook/
 EOF
   if [ "$MENUBAR" = 1 ]; then
     cat <<EOF
@@ -284,6 +332,7 @@ EOF
   fi
   cat <<EOF
 
+  Change notifications:  curl -fsSL $INSTALL_URL | bash -s -- --notifications
   Turn it off any time:  /plugin  inside Claude Code
   Remove everything:     curl -fsSL $INSTALL_URL | bash -s -- --uninstall
 
@@ -298,13 +347,20 @@ main() {
       -y|--yes)     YES=1 ;;
       --no-menubar) MENUBAR=0 ;;
       --uninstall)  MODE=uninstall ;;
+      --notifications|--setup-notify) MODE=notifications ;;
       --purge)      PURGE=1 ;;
       -h|--help)    usage; exit 0 ;;
       *)            usage >&2; die "Unknown option: $a" ;;
     esac
   done
   trap 'die "Something went wrong (line $LINENO)."' ERR
-  if [ "$MODE" = uninstall ]; then do_uninstall; else do_install; fi
+  case "$MODE" in
+    uninstall)     do_uninstall ;;
+    notifications) SOURCE_DIR=""
+                   if [ -f "${BASH_SOURCE[0]:-}" ]; then SOURCE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; fi
+                   do_notifications ;;
+    *)             do_install ;;
+  esac
 }
 
 # Everything above only defines functions, so a half-downloaded script does nothing.

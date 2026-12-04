@@ -7,6 +7,8 @@ cd "$(dirname "$0")/.." || exit 1
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 export WATCHKEEPER_DIR="$T/wk"
+export WATCHKEEPER_SYNC="$T/sync.log"      # timers are recorded here instead of started
+export WATCHKEEPER_SECRET_BACKEND=file     # never touch the real Keychain
 HOOK=scripts/watchkeeper.sh
 MENU=menubar/watchkeeper.30s.sh
 pass=0; fail=0
@@ -133,6 +135,225 @@ check "no raw escape characters" "$(printf '%s' "$out" | LC_ALL=C tr -d '\n\t' |
 printf '[]' >"$T/empty.json"
 check "no sessions" "$(HOME="$H" FAKE_AGENTS="$T/empty.json" WATCHKEEPER_CLAUDE="$T/bin/claude" "$MENU" | head -1)" "⚓"
 check "old Claude Code" "$(HOME="$H" WATCHKEEPER_CLAUDE=/usr/bin/false "$MENU" | head -1)" "⚓ !"
+
+# ---------------------------------------------------------------- notifications
+D=scripts/dispatch.sh; L=scripts/logbook.sh; W="$WATCHKEEPER_DIR"
+mkdir -p "$T/fake"
+cat >"$T/fake/curl" <<'EOF'
+#!/bin/bash
+# records argv and the --config text from stdin; answers like Slack
+printf '%s\n' "$@" >"$FAKE_OUT/curl.args"; cat >"$FAKE_OUT/curl.config"
+prev=""; for a in "$@"; do [ "$prev" = "--data-binary" ] && printf '%s' "$a" >"$FAKE_OUT/slack.json"; prev="$a"; done
+printf '%s' "${FAKE_CODE:-200}"
+EOF
+cat >"$T/fake/osascript" <<'EOF'
+#!/bin/bash
+printf '%s\n' "$@" >"$FAKE_OUT/osascript.args"
+EOF
+cp "$T/fake/osascript" "$T/fake/notify-send"
+chmod +x "$T/fake/"*
+export FAKE_OUT="$T/out"; mkdir -p "$FAKE_OUT"
+run() { PATH="$T/fake:$PATH" "$@"; }
+reset_out() { rm -f "$FAKE_OUT"/* "$WATCHKEEPER_SYNC"; }
+desk() { if [ "$(uname -s)" = Darwin ]; then cat "$FAKE_OUT/osascript.args" 2>/dev/null; else cat "$FAKE_OUT/notify-send.args" 2>/dev/null; fi; }
+[ "$(uname -s)" = Darwin ] || cp "$T/fake/osascript" "$T/fake/notify-send" && sed -i.bak 's/osascript.args/notify-send.args/' "$T/fake/notify-send"
+
+S0=1000000
+session() {  # session ID STATE [extra json]
+  local x="${3:-}"; [ -n "$x" ] || x='{}'
+  jq -nc --arg id "$1" --arg st "$2" --argjson t "$S0" --argjson x "$x" \
+    '{session_id: $id, cwd: "/home/u/api", state: $st, updated_at: $t, turn_ended_at: $t, started_at: ($t - 600),
+      mission: "fix flaky test", next: "choose A or B", transcript_path: "/nonexistent"} + $x' >"$W/sessions/$1.json"
+}
+printf 'https://hooks.slack.com/services/T000/B000/secretTOKEN\n' | bash -c '. scripts/lib.sh; secret_set slack-webhook'
+printf 'notify=desktop,slack\n' >"$W/config"
+
+reset_out; session d-1 needs-you; run "$D" schedule d-1 Stop
+contains "Stop schedules the first notification" "$(cat "$WATCHKEEPER_SYNC")" "timer d-1 $S0 notify 1 $((S0 + 600))"
+contains "Stop schedules the logbook" "$(cat "$WATCHKEEPER_SYNC")" "timer d-1 $S0 logbook 0 $((S0 + 3600))"
+
+reset_out; WATCHKEEPER_NOW=$((S0 + 600)) run "$D" check d-1 "$S0" notify 1
+contains "desktop notification title" "$(desk)" "✋ Claude needs you · api"
+contains "desktop notification body" "$(desk)" "fix flaky test — waiting 10m — next: choose A or B"
+check "slack text" "$(jq -r .text "$FAKE_OUT/slack.json")" $'✋ *api* · fix flaky test — needs you, waiting 10m\nNext: choose A or B'
+check "webhook URL not on curl's command line" "$(grep -c 'hooks.slack.com' "$FAKE_OUT/curl.args")" "0"
+contains "webhook URL passed on stdin" "$(cat "$FAKE_OUT/curl.config")" 'url = "https://hooks.slack.com/services/T000/B000/secretTOKEN"'
+contains "next reminder scheduled" "$(cat "$WATCHKEEPER_SYNC")" "timer d-1 $S0 notify 2 $((S0 + 1800))"
+check "osascript gets text as arguments" "$( [ "$(uname -s)" = Darwin ] && sed -n 7p "$FAKE_OUT/osascript.args" || echo '✋ Claude needs you · api')" "✋ Claude needs you · api"
+
+reset_out; session d-1 needs-you '{"updated_at": 1000500}'
+WATCHKEEPER_NOW=$((S0 + 600)) run "$D" check d-1 "$S0" notify 1
+check "a reply in between cancels the timer" "$(ls "$FAKE_OUT" | wc -l | tr -d ' ')" "0"
+
+reset_out; session d-1 needs-you '{"mission": "<!channel> & co", "next": null}'
+WATCHKEEPER_NOW=$((S0 + 600)) run "$D" check d-1 "$S0" notify 1
+check "slack escaping, no @channel" "$(jq -r .text "$FAKE_OUT/slack.json")" "✋ *api* · &lt;!channel&gt; &amp; co — needs you, waiting 10m"
+
+reset_out; session d-1 needs-you; printf 'notify=desktop,slack\nnotify_detail=minimal\n' >"$W/config"
+WATCHKEEPER_NOW=$((S0 + 4000)) run "$D" check d-1 "$S0" notify 3
+check "minimal detail hides mission and next" "$(jq -r .text "$FAKE_OUT/slack.json")" "✋ *api* — needs you, waiting 1h6m"
+check "no reminder after the last level" "$(cat "$WATCHKEEPER_SYNC" 2>/dev/null | wc -l | tr -d ' ')" "0"
+
+reset_out; printf 'notify=desktop\nnotify_daily_max=0\n' >"$W/config"
+WATCHKEEPER_NOW=$((S0 + 600)) run "$D" check d-1 "$S0" notify 1
+check "daily cap" "$(desk | wc -l | tr -d ' ')" "0"
+
+reset_out; printf 'notify=desktop\n' >"$W/config"; WATCHKEEPER_NOW=$S0 run "$D" pause 60
+WATCHKEEPER_NOW=$((S0 + 600)) run "$D" check d-1 "$S0" notify 1
+check "paused" "$(desk | wc -l | tr -d ' ')" "0"
+run "$D" resume
+
+h=$(date -r "$((S0 + 600))" +%H 2>/dev/null || date -d "@$((S0 + 600))" +%H); h=$((10#$h))
+reset_out; printf 'notify=desktop\nquiet_hours=%d-%d\n' "$h" $(( (h + 1) % 24 )) >"$W/config"
+WATCHKEEPER_NOW=$((S0 + 600)) run "$D" check d-1 "$S0" notify 1
+check "quiet hours" "$(desk | wc -l | tr -d ' ')" "0"
+
+reset_out; printf 'notify=desktop\n' >"$W/config"; session d-2 done; run "$D" schedule d-2 Stop
+check "finished sessions are quiet by default" "$(grep -c notify "$WATCHKEEPER_SYNC")" "0"
+reset_out; printf 'notify=desktop\nnotify_done=1\n' >"$W/config"; run "$D" schedule d-2 Stop
+check "notify_done=1" "$(grep -c notify "$WATCHKEEPER_SYNC")" "1"
+reset_out; printf 'notify=none\n' >"$W/config"; run "$D" schedule d-1 Stop
+check "notify=none" "$(grep -c notify "$WATCHKEEPER_SYNC")" "0"
+
+reset_out; printf 'notify=slack\n' >"$W/config"
+printf 'https://evil.example.com/hook\n' | bash -c '. scripts/lib.sh; secret_set slack-webhook'
+WATCHKEEPER_NOW=$((S0 + 600)) run "$D" check d-1 "$S0" notify 1
+check "only Slack webhook URLs are used" "$([ -e "$FAKE_OUT/curl.args" ] && echo called || echo skipped)" "skipped"
+
+# Settings with comments after the value
+mkdir -p "$W/secrets"; echo https://hooks.slack.com/services/T000/B000/secretTOKEN >"$W/secrets/slack-webhook"
+reset_out; session c-1 needs-you; printf 'notify=desktop,slack   # desktop, slack\nnotify_detail=minimal   # folder only\n' >"$W/config"
+WATCHKEEPER_NOW=$((S0 + 600)) run "$D" check c-1 "$S0" notify 1
+check "inline comments ignored: minimal detail" "$(jq -r .text "$FAKE_OUT/slack.json")" "✋ *api* — needs you, waiting 10m"
+printf 'enforce_footer=0  # 1: ask once\n' >"$W/config"
+check "inline comments ignored: enforce_footer=0" "$(ev Stop '{"stop_hook_active":false,"last_assistant_message":"no footer"}' c-2 | wc -c | tr -d ' ')" "0"
+
+# Slack never gets the first-prompt guess, the local notification may
+reset_out; session g-1 needs-you '{"mission": null, "mission_guess": "my secret prompt text"}'; printf 'notify=desktop,slack\n' >"$W/config"
+WATCHKEEPER_NOW=$((S0 + 600)) run "$D" check g-1 "$S0" notify 1
+check "Slack: no prompt text" "$(jq -r .text "$FAKE_OUT/slack.json")" $'✋ *api* — needs you, waiting 10m\nNext: choose A or B'
+contains "desktop: guess shown locally" "$(desk)" "my secret prompt text"
+
+# Timers stop early once the session changed (perl alarm: fail instead of hanging)
+check "timer exits on a changed session" "$(WATCHKEEPER_NOW=$S0 perl -e 'alarm 5; exec @ARGV' "$D" watchkeeper-timer g-1 123 notify 1 $((S0 + 99999)); echo rc=$?)" "rc=0"
+
+# Scripted claude -p runs: no reminders, no logbook
+reset_out; printf 'notify=desktop\n' >"$W/config"
+CLAUDE_CODE_ENTRYPOINT=sdk-cli ev Stop '{"stop_hook_active":false,"last_assistant_message":"⟦mission: x⟧ ⟦state: needs-you⟧ ⟦next: y⟧"}' p-1 >/dev/null
+CLAUDE_CODE_ENTRYPOINT=sdk-cli ev SessionEnd '{}' p-1 >/dev/null
+check "claude -p: no timers or logbook" "$(cat "$WATCHKEEPER_SYNC" 2>/dev/null | wc -l | tr -d ' ')" "0"
+
+# Mac slept 2 hours: one message on wake, missed reminders skipped
+reset_out; session w-1 needs-you; printf 'notify=desktop\n' >"$W/config"
+WATCHKEEPER_NOW=$((S0 + 7200)) run "$D" check w-1 "$S0" notify 1
+check "after a long sleep: one message" "$(desk | grep -c 'Claude needs you')" "1"
+check "after a long sleep: no overdue reminders" "$(cat "$WATCHKEEPER_SYNC" 2>/dev/null | wc -l | tr -d ' ')" "0"
+reset_out; WATCHKEEPER_NOW=$((S0 + 1000)) run "$D" check w-1 "$S0" notify 1 >/dev/null
+check "after a short sleep: next reminder kept" "$(cat "$WATCHKEEPER_SYNC")" "timer w-1 $S0 notify 2 $((S0 + 1800))"
+
+# hook -> dispatcher: an unchanged repeat notification sets no new timer
+reset_out; printf 'notify=desktop\n' >"$W/config"
+CLAUDE_CODE_ENTRYPOINT=cli ev Stop '{"stop_hook_active":false,"last_assistant_message":"⟦mission: x⟧ ⟦state: needs-you⟧ ⟦next: y⟧"}' h-1 >/dev/null
+check "hook Stop sets timers" "$(grep -c 'timer h-1' "$WATCHKEEPER_SYNC")" "2"
+reset_out; ev Notification '{"message":"Claude is waiting for your input","notification_type":"idle_prompt"}' h-1 >/dev/null
+check "repeated idle notification sets none" "$(cat "$WATCHKEEPER_SYNC" 2>/dev/null | wc -l | tr -d ' ')" "0"
+
+# ---------------------------------------------------------------- logbook
+reset_out; session l-1 done '{"cwd": "/home/u/it'"'"'s; rm -rf ~"}'
+WATCHKEEPER_NOW=$((S0 + 100)) "$L" write l-1 idle
+WATCHKEEPER_NOW=$((S0 + 200)) "$L" write l-1 ended
+md=$(cat "$(WATCHKEEPER_NOW=$((S0 + 200)) "$L" path)")
+check "one entry per session" "$(grep -c '^## ' <<<"$md")" "1"
+contains "entry heading" "$md" "· it's; rm -rf ~ — fix flaky test"
+contains "entry state and next" "$md" "- **State:** done · **Next:** choose A or B"
+check "resume command is safely quoted" "$("$L" resume l-1)" "cd '/home/u/it'\''s; rm -rf ~' && claude -r l-1"
+check "resume command survives the shell" "$(bash -c "$("$L" resume l-1 | sed 's/ && claude -r l-1$//; s/^cd /printf %s /')")" "/home/u/it's; rm -rf ~"
+check "recent entries" "$("$L" recent 5 | jq -r .session_id)" "l-1"
+
+cat >"$T/fake/claude-ai" <<'EOF'
+#!/bin/bash
+printf '%s\n' "$@" >"$FAKE_OUT/claude.args"; echo "child=${WATCHKEEPER_CHILD:-}" >"$FAKE_OUT/claude.env"; cat >/dev/null
+printf 'Goal: fix the test\nDone: found the race\nNext: add a lock\nBlocked: nothing\n'
+EOF
+chmod +x "$T/fake/claude-ai"
+printf '%s\n' '{"type":"user","message":{"content":"please fix the flaky test"}}' '{"type":"assistant","message":{"content":[{"type":"text","text":"Found a race."}]}}' >"$T/transcript.jsonl"
+session l-2 done "{\"transcript_path\": \"$T/transcript.jsonl\"}"
+printf 'logbook_summary=ai\n' >"$W/config"
+WATCHKEEPER_CLAUDE="$T/fake/claude-ai" WATCHKEEPER_NOW=$((S0 + 300)) "$L" write l-2 ended
+md=$(cat "$(WATCHKEEPER_NOW=$((S0 + 300)) "$L" path)")
+contains "AI summary in the entry" "$md" "> Done: found the race"
+contains "AI summary uses a small model" "$(cat "$FAKE_OUT/claude.args")" "haiku"
+contains "AI summary saves no session" "$(cat "$FAKE_OUT/claude.args")" "--no-session-persistence"
+check "AI summary does not trigger watchkeeper again" "$(cat "$FAKE_OUT/claude.env")" "child=1"
+rm -f "$W/config"
+
+# ---------------------------------------------------------------- notification setup
+SETUP=scripts/setup.sh
+cnf() { sed -n "s/^$1=//p" "$W/config" 2>/dev/null; }
+answer() { printf '%s\n' "$@" >"$T/answers"; }
+URL=https://hooks.slack.com/services/T1/B1/abcDEF123
+reset_out; rm -f "$W/config"; answer 1
+WATCHKEEPER_TTY="$T/answers" run "$SETUP" >/dev/null
+check "setup 1: desktop" "$(cnf notify)" "desktop"
+contains "setup 1: sends a test notification" "$(desk)" "Notifications are on"
+
+reset_out; answer 2 "$URL"
+WATCHKEEPER_TTY="$T/answers" run "$SETUP" >/dev/null
+check "setup 2: desktop and slack" "$(cnf notify)" "desktop,slack"
+check "setup 2: link saved privately" "$(ls -l "$W/secrets/slack-webhook" | cut -c1-10)" "-rw-------"
+check "setup 2: link not in config" "$(grep -c hooks.slack "$W/config")" "0"
+contains "setup 2: Slack test message" "$(jq -r .text "$FAKE_OUT/slack.json")" "Watchkeeper* is connected"
+
+reset_out; answer 3 "http://hooks.slack.com/services/x" "https://hooks.slack.com.evil.example/services/x" "https://hooks.slack.com/services/x\"y"
+WATCHKEEPER_TTY="$T/answers" run "$SETUP" >/dev/null
+check "setup 3 with bad links: falls back to desktop" "$(cnf notify)" "desktop"
+check "setup 3 with bad links: nothing sent" "$([ -e "$FAKE_OUT/curl.args" ] && echo sent || echo none)" "none"
+check "setup 3 with bad links: old link forgotten" "$([ -e "$W/secrets/slack-webhook" ] && echo kept || echo gone)" "gone"
+
+reset_out; answer 3 "$URL" "$URL" "$URL"
+FAKE_CODE=404 WATCHKEEPER_TTY="$T/answers" run "$SETUP" >/dev/null
+check "setup 3, Slack refuses: falls back" "$(cnf notify)" "desktop"
+check "setup 3, Slack refuses: link not kept" "$([ -e "$W/secrets/slack-webhook" ] && echo kept || echo gone)" "gone"
+
+reset_out; answer 3 "$URL"
+WATCHKEEPER_TTY="$T/answers" run "$SETUP" >/dev/null
+check "setup 3: slack only" "$(cnf notify)" "slack"
+answer 4
+WATCHKEEPER_TTY="$T/answers" run "$SETUP" >/dev/null
+check "setup 4: off" "$(cnf notify)" "none"
+check "setup 4: Slack link deleted" "$([ -e "$W/secrets/slack-webhook" ] && echo kept || echo gone)" "gone"
+WATCHKEEPER_TTY=/nonexistent run "$SETUP" >/dev/null
+check "no terminal: keeps the choice" "$(cnf notify)" "none"
+printf 'stale_minutes=20\n' >"$W/config"
+run "$SETUP" --default >/dev/null
+check "--default: desktop, other settings kept" "$(cnf notify),$(cnf stale_minutes)" "desktop,20"
+rm -f "$W/config"
+
+# ---------------------------------------------------------------- menu: notifications and logbook
+mkdir -p "$H/.local/bin"
+for b in pbcopy open; do printf '#!/bin/bash\n{ [ $# -gt 0 ] && printf "%%s " "$@"; cat 2>/dev/null; } >"$FAKE_OUT/%s.out" </dev/stdin\n' "$b" >"$H/.local/bin/$b"; done
+chmod +x "$H/.local/bin/"*
+reset_out; out=$(menu)
+contains "menu: notifications default" "$out" "🔔 Notifications: Mac"
+contains "menu: test notification item" "$out" "param1=test-notify"
+contains "menu: settings open in a terminal" "$out" "param1=setup terminal=true"
+contains "menu: closed session in logbook" "$out" "--it's; rm -rf ~ · fix flaky test | bash="
+contains "menu: logbook resume action" "$out" "param1=copy-resume param2=l-1 "
+printf 'notify=desktop,slack\n' >"$W/config"; contains "menu: Mac + Slack" "$(menu)" "🔔 Notifications: Mac + Slack"
+printf 'notify=none\n' >"$W/config"; out=$(menu)
+contains "menu: notifications off" "$out" "🔔 Notifications: off"
+check "menu: no test item when off" "$(grep -c 'param1=test-notify' <<<"$out")" "0"
+rm -f "$W/config"
+HOME="$H" "$MENU" pause; out=$(menu)
+contains "menu: paused" "$out" "🔕 Notifications paused until"
+contains "menu: resume item" "$out" "param1=unpause"
+HOME="$H" "$MENU" unpause; contains "menu: resumed" "$(menu)" "🔔 Notifications: Mac"
+HOME="$H" "$MENU" copy-resume l-1
+check "menu: copies the resume command" "$(cat "$FAKE_OUT/pbcopy.out")" "cd '/home/u/it'\''s; rm -rf ~' && claude -r l-1"
+reset_out; HOME="$H" "$MENU" copy-resume '../x'
+check "menu: unsafe id copies nothing" "$([ -e "$FAKE_OUT/pbcopy.out" ] && echo copied || echo none)" "none"
+HOME="$H" "$MENU" log 'x; rm'
+check "menu: bad day opens nothing" "$([ -e "$FAKE_OUT/open.out" ] && echo opened || echo none)" "none"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" = 0 ]

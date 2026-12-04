@@ -9,6 +9,8 @@
 #   PostToolUse        clear the permission state once the tool ran (fast no-op otherwise)
 #   Stop               read the footer ⟦mission⟧ ⟦state⟧ ⟦next⟧ from Claude's last reply
 #   SessionEnd         state = ended
+# After Stop, Notification and SessionEnd it asks dispatch.sh to set timers for
+# notifications ("call forwarding") and the logbook.
 #
 # Settings: ~/.claude/watchkeeper/config, one "key=value" per line:
 #   enforce_footer=1      if a reply lacks the footer, ask Claude once to add it
@@ -31,7 +33,7 @@ export PATH="$ROOT/bin:$PATH:/usr/bin:/opt/homebrew/bin:/usr/local/bin"   # jq f
 event="${1:-}"
 
 conf() {  # conf KEY: value from the config file, "" if unset
-  sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$ROOT/config" 2>/dev/null | tail -1 | tr -d "\"' \r"
+  sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$ROOT/config" 2>/dev/null | tail -1 | sed 's/[[:space:]]*#.*$//' | tr -d "\"' \r"
 }
 
 # PostToolUse fires on every tool call: leave before parsing anything unless
@@ -92,8 +94,20 @@ new=$(jq -c -n --argjson old "$old" --argjson in "$input" --arg ev "$event" --ar
 tmp="$f.$$"
 printf '%s\n' "$new" >"$tmp" && mv -f "$tmp" "$f"
 
+# Notifications and logbook: let the dispatcher set its timers, but only when this
+# event really changed the session (Claude Code repeats some notifications).
+case "$event" in
+  Stop|Notification|SessionEnd)
+    entry="${CLAUDE_CODE_ENTRYPOINT:-cli}"            # scripted `claude -p` runs: no reminders, no logbook
+    if [ "$new" != "$(jq -c . <<<"$old" 2>/dev/null)" ] && { [ "${entry#sdk}" = "$entry" ] || [ -n "${WATCHKEEPER_FORCE:-}" ]; }; then
+      /bin/bash "$(cd "$(dirname "$0")" && pwd)/dispatch.sh" schedule "$sid" "$event" >/dev/null 2>&1 </dev/null
+    fi
+    ;;
+esac
+
 case "$event" in
   SessionStart)
+    rm -f "$ROOT/disabled"                            # left by the uninstaller; we are installed again
     find "$DIR" -name '*.json' -mtime +7 -delete 2>/dev/null
     # `claude -p` and SDK runs report CLAUDE_CODE_ENTRYPOINT=sdk-*; their output is
     # often read by scripts, so they do not get the footer rule.
