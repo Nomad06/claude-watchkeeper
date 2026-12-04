@@ -24,6 +24,11 @@ jobs:
       - name: Manifests are valid JSON
         run: for f in .claude-plugin/*.json hooks/hooks.json; do jq empty "$f"; done
 
+      - name: Release workflow is a dry run
+        run: |
+          grep -q 'contents: read' .github/workflows/release.yml
+          ! grep -nE 'contents: *write|action-gh-release|gh release|upload-release|tags:' .github/workflows/release.yml
+
       - name: Tests
         run: tests/run.sh
 
