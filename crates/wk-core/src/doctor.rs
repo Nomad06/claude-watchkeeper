@@ -62,6 +62,8 @@ pub struct Probe<'a> {
     pub env: &'a dyn Fn(&str) -> Option<String>,
     pub run: RunFn<'a>,
     pub exists: &'a dyn Fn(&Path) -> bool,
+    /// An executable regular file.
+    pub executable: &'a dyn Fn(&Path) -> bool,
     pub mac: bool,
     pub root: &'a Path,
     pub home: &'a Path,
@@ -138,7 +140,12 @@ fn jq_check(p: &Probe) -> Check {
         p.root.join("bin/jq"),
     ];
     match candidates(p, "jq", &extra).iter().find(|c| (p.exists)(c)) {
-        Some(found) => check("jq", Level::Ok, "jq", &found.display().to_string()),
+        Some(found) => check(
+            "jq",
+            Level::Ok,
+            copy::DOCTOR_JQ_TITLE,
+            &found.display().to_string(),
+        ),
         None => check(
             "jq",
             Level::Error,
@@ -155,6 +162,9 @@ struct Plugin {
 
 /// The plugin folder from `known_marketplaces.json`, its version and hook count.
 fn read_plugin(home: &Path) -> Option<Plugin> {
+    if home.as_os_str().is_empty() {
+        return None;
+    }
     let text = std::fs::read(home.join(".claude/plugins/known_marketplaces.json")).ok()?;
     let v: Value = serde_json::from_slice(&text).ok()?;
     let loc = v
@@ -198,7 +208,7 @@ fn plugin_check(plugin: &Option<Plugin>) -> Check {
                 "plugin watchkeeper {}",
                 pl.version.as_deref().unwrap_or("?")
             ),
-            &format!("{} hooks", pl.hooks),
+            &copy::doctor_plugin_hooks(pl.hooks),
         ),
         None => check(
             "plugin",
@@ -210,19 +220,18 @@ fn plugin_check(plugin: &Option<Plugin>) -> Check {
 }
 
 fn binary_check(p: &Probe, plugin: &Option<Plugin>) -> Check {
-    let title = format!("watchkeeper {}", p.version);
+    let title = copy::doctor_binary_title(p.version);
     if let Some(pv) = plugin.as_ref().and_then(|pl| pl.version.as_deref()) {
         if pv != p.version {
             return check(
                 "binary",
                 Level::Warn,
-                &format!("watchkeeper {} doesn't match the plugin {pv}", p.version),
+                &copy::doctor_binary_mismatch(p.version, pv),
                 copy::DOCTOR_RUN_INSTALLER,
             );
         }
     }
-    let installed = std::fs::metadata(p.root.join("bin/watchkeeper"))
-        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
+    let installed = (p.executable)(&p.root.join("bin/watchkeeper"));
     let detail = if installed {
         copy::DOCTOR_BINARY_HOOKS
     } else {
@@ -236,7 +245,7 @@ fn menu_bar_check(p: &Probe) -> Option<Check> {
         PathBuf::from("/Applications/SwiftBar.app"),
         p.home.join("Applications/SwiftBar.app"),
     ];
-    if !p.mac || !apps.iter().any(|a| (p.exists)(a)) {
+    if !p.mac || p.home.as_os_str().is_empty() || !apps.iter().any(|a| (p.exists)(a)) {
         return None;
     }
     let running = (p.run)("/usr/bin/pgrep", &["-x", "SwiftBar"]).is_ok();
@@ -325,7 +334,7 @@ fn slack_check(p: &Probe) -> Check {
     }
     if meta.permissions().mode() & 0o077 != 0 {
         return Check {
-            fix_command: Some(format!("chmod 600 {}", path.display())),
+            fix_command: Some(copy::doctor_chmod_fix(&path.display().to_string())),
             ..check(
                 "slack",
                 Level::Warn,
@@ -385,6 +394,8 @@ mod tests {
         mac: bool,
         env: Vec<(&'static str, String)>,
         existing: Vec<PathBuf>,
+        executables: Vec<PathBuf>,
+        home_unset: bool,
         run_ok: bool,
         version: &'static str,
     }
@@ -401,6 +412,8 @@ mod tests {
                     PathBuf::from("/usr/bin/jq"),
                     PathBuf::from("/Applications/SwiftBar.app"),
                 ],
+                executables: Vec::new(),
+                home_unset: false,
                 run_ok: true,
                 version: "1.2.3",
             };
@@ -461,12 +474,18 @@ mod tests {
                 }
             };
             let exists = |p: &Path| self.existing.iter().any(|e| e == p);
+            let executable = |p: &Path| self.executables.iter().any(|e| e == p);
             let root = self.root();
-            let home = self.dir.path().join("home");
+            let home = if self.home_unset {
+                PathBuf::new()
+            } else {
+                self.dir.path().join("home")
+            };
             let probe = Probe {
                 env: &env,
                 run: &run,
                 exists: &exists,
+                executable: &executable,
                 mac: self.mac,
                 root: &root,
                 home: &home,
@@ -662,6 +681,27 @@ mod tests {
         assert_eq!(p.title, "watchkeeper plugin not found");
         assert_eq!(p.detail, "Run the watchkeeper installer again.");
         assert_eq!(find(&c, "binary").level, Level::Ok);
+    }
+
+    #[test]
+    fn binary_hooks_words() {
+        let mut w = World::new();
+        w.executables.push(w.root().join("bin/watchkeeper"));
+        let c = w.go(Ok(Vec::new()), &no_list(), "");
+        let x = find(&c, "binary");
+        assert_eq!(x.level, Level::Ok);
+        assert_eq!(x.title, "watchkeeper 1.2.3");
+        assert_eq!(x.detail, "hooks run in the binary");
+    }
+
+    #[test]
+    fn unset_home_fails_cleanly() {
+        let mut w = World::new();
+        w.home_unset = true;
+        w.existing.push(PathBuf::from("Applications/SwiftBar.app"));
+        let c = w.go(Ok(Vec::new()), &no_list(), "");
+        assert_eq!(find(&c, "plugin").level, Level::Error);
+        assert!(!ids(&c).contains(&"menu_bar"));
     }
 
     #[test]

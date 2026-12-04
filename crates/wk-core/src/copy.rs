@@ -41,3 +41,24 @@ pub const DOCTOR_SLACK_MISSING_TITLE: &str = "Slack link is missing";
 pub const DOCTOR_SLACK_MISSING_DETAIL: &str =
     "Run the installer with --notifications to connect it again.";
 pub const DOCTOR_SLACK_FILE_OPEN: &str = "the secret file can be read by others";
+pub const DOCTOR_JQ_TITLE: &str = "jq";
+
+pub fn doctor_plugin_title(version: &str) -> String {
+    format!("plugin watchkeeper {version}")
+}
+
+pub fn doctor_plugin_hooks(n: usize) -> String {
+    format!("{n} hooks")
+}
+
+pub fn doctor_binary_title(version: &str) -> String {
+    format!("watchkeeper {version}")
+}
+
+pub fn doctor_binary_mismatch(version: &str, plugin_version: &str) -> String {
+    format!("watchkeeper {version} doesn't match the plugin {plugin_version}")
+}
+
+pub fn doctor_chmod_fix(path: &str) -> String {
+    format!("chmod 600 {path}")
+}

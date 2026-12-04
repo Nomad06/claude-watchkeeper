@@ -3,6 +3,7 @@
 use crate::render::{self, Paint};
 use crate::status_cmd::{load_list, paint_now};
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::Duration;
 use wk_core::doctor::{self, Check, Level, Probe};
@@ -28,7 +29,7 @@ fn lines(c: &Check, p: Paint) -> Vec<String> {
     };
     let mut out = vec![
         render::color(p, tone, &format!("!  {}", c.title)),
-        format!("   {}", c.detail),
+        format!("   {}", render::color(p, TEXT_DIM, &c.detail)),
     ];
     if let Some(f) = &c.fix_command {
         out.push(format!("   run: {f}"));
@@ -49,11 +50,16 @@ pub fn run(args: &[String]) -> i32 {
     let env = |k: &str| std::env::var(k).ok();
     let run = |prog: &str, args: &[&str]| proc::run(prog, args, TIMEOUT);
     let exists = |p: &Path| p.exists();
+    // An unset or empty HOME stays empty; the checks never read relative paths.
     let home = std::path::PathBuf::from(env("HOME").unwrap_or_default());
+    let executable = |p: &Path| {
+        std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    };
     let probe = Probe {
         env: &env,
         run: &run,
         exists: &exists,
+        executable: &executable,
         mac: cfg!(target_os = "macos"),
         root: &loaded.root,
         home: &home,

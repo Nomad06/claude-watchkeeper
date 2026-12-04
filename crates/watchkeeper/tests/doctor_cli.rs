@@ -1,6 +1,7 @@
 mod common;
 use common::fixture;
 use serde_json::Value;
+use std::os::unix::fs::PermissionsExt;
 
 const IDS: [&str; 7] = [
     "claude",
@@ -90,7 +91,6 @@ fn doctor_text_lines() {
         text.contains("   They show up fully after a restart, or resume them with claude -r.\n")
     );
     // A warning with a fix prints its command.
-    use std::os::unix::fs::PermissionsExt;
     let secret = f.data().join("secrets/slack-webhook");
     std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o644)).unwrap();
     let o = f.cmd(&["doctor"]).env("NO_COLOR", "1").output().unwrap();

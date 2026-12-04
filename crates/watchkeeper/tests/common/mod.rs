@@ -135,7 +135,7 @@ impl Fixture {
 
 impl Fixture {
     /// What `doctor` needs to find: the plugin (the repo root, through
-    /// `known_marketplaces.json`), the Slack secret as a 0600 file and a `jq`.
+    /// `known_marketplaces.json`), the Slack secret as a 0600 file and a `jq` and `notify-send`.
     pub fn doctor_setup(&self) {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
@@ -156,8 +156,10 @@ impl Fixture {
         let hook = secrets.join("slack-webhook");
         std::fs::write(&hook, "x\n").unwrap();
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o600)).unwrap();
-        let jq = self.dir.join("bin/jq");
-        std::fs::write(&jq, "#!/bin/sh\n").unwrap();
-        std::fs::set_permissions(&jq, std::fs::Permissions::from_mode(0o755)).unwrap();
+        for tool in ["jq", "notify-send"] {
+            let f = self.dir.join("bin").join(tool);
+            std::fs::write(&f, "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
     }
 }
