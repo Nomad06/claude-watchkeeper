@@ -1,15 +1,15 @@
 //! `watchkeeper sessions`, and `load_list`, the one loader the other
 //! session commands share.
 
-use crate::render::{self, Paint};
+use crate::render::{self, Cache, Paint, PromptFlavor};
 use serde_json::Value;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use wk_core::agents::{self, Agent};
 use wk_core::config::Config;
 use wk_core::paths;
-use wk_core::problems::Problem;
-use wk_core::sessions::{self, Inputs, List};
+use wk_core::problems::{Problem, Severity};
+use wk_core::sessions::{self, Counts, Inputs, List};
 
 /// What the session commands share. `root`, `cfg` and `agents` are read by
 /// `doctor` (a later task); `status` and `next` use `now` and `list`.
@@ -51,6 +51,12 @@ pub fn load_list(read_tail: bool) -> Loaded {
         read_tail,
     };
     let list = sessions::build(&inputs, agents.clone());
+    let cache = Cache {
+        at: now,
+        counts: list.counts(),
+        error: list.problems.iter().any(|p| p.severity == Severity::Error),
+    };
+    let _ = write_cache(&root, &cache);
     Loaded {
         now,
         root,
@@ -58,6 +64,157 @@ pub fn load_list(read_tail: bool) -> Loaded {
         agents,
         list,
     }
+}
+
+/// A cache younger than this is printed as it is.
+const CACHE_FRESH_SECS: i64 = 10;
+/// A refresh lock older than this (by the wall clock) is a crashed refresh.
+const LOCK_EXPIRES: std::time::Duration = std::time::Duration::from_secs(30);
+
+fn cache_path(root: &Path) -> PathBuf {
+    root.join("state/status.cache")
+}
+
+fn lock_path(root: &Path) -> PathBuf {
+    root.join("state/status.lock")
+}
+
+/// `state/status.cache`: counts only, one line, never session text.
+pub fn read_cache(root: &Path) -> Option<Cache> {
+    let text = std::fs::read_to_string(cache_path(root)).ok()?;
+    let line = text.strip_suffix('\n')?;
+    let f: Vec<&str> = line.split(' ').collect();
+    if f.len() != 9 || f[0] != "1" {
+        return None;
+    }
+    let n = |i: usize| f[i].parse::<usize>().ok();
+    Some(Cache {
+        at: f[1].parse().ok()?,
+        counts: Counts {
+            needs_you: n(2)?,
+            blocked: n(3)?,
+            done: n(4)?,
+            idle: n(5)?,
+            working: n(6)?,
+            stale: n(7)?,
+        },
+        error: match f[8] {
+            "0" => false,
+            "1" => true,
+            _ => return None,
+        },
+    })
+}
+
+/// Writes the cache to a temp file and renames it. Does nothing outside an
+/// existing data folder.
+pub fn write_cache(root: &Path, c: &Cache) -> std::io::Result<()> {
+    if !root.is_dir() {
+        return Err(std::io::ErrorKind::NotFound.into());
+    }
+    let n = &c.counts;
+    let line = format!(
+        "1 {} {} {} {} {} {} {} {}\n",
+        c.at,
+        n.needs_you,
+        n.blocked,
+        n.done,
+        n.idle,
+        n.working,
+        n.stale,
+        u8::from(c.error)
+    );
+    std::fs::create_dir_all(root.join("state"))?;
+    let tmp = root.join(format!("state/status.cache.{}", std::process::id()));
+    let res = std::fs::write(&tmp, line).and_then(|()| std::fs::rename(&tmp, cache_path(root)));
+    if res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    res
+}
+
+fn is_fresh(c: &Cache, now: i64) -> bool {
+    (0..CACHE_FRESH_SECS).contains(&(now - c.at))
+}
+
+/// True when the lock is missing or older than `LOCK_EXPIRES` by the wall
+/// clock (never `WATCHKEEPER_NOW`).
+fn lock_is_free(root: &Path) -> bool {
+    match std::fs::metadata(lock_path(root)).and_then(|m| m.modified()) {
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        Ok(t) => std::time::SystemTime::now()
+            .duration_since(t)
+            .is_ok_and(|age| age > LOCK_EXPIRES),
+    }
+}
+
+/// Starts `watchkeeper status --refresh-cache` with no stdio, in its own
+/// session, and never waits for it.
+fn spawn_refresh() {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let mut c = Command::new(exe);
+    c.args(["status", "--refresh-cache"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // SAFETY: setsid is async-signal-safe and touches no memory of ours.
+    unsafe {
+        c.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    let _ = c.spawn();
+}
+
+/// The hidden `status --refresh-cache`: one `claude agents` run for any
+/// number of readers that saw a stale cache at the same time.
+fn refresh_cache() -> i32 {
+    let root = paths::root();
+    if !root.is_dir() {
+        return 0;
+    }
+    let lock = lock_path(&root);
+    if lock_is_free(&root) {
+        let _ = std::fs::remove_file(&lock);
+    }
+    let _ = std::fs::create_dir_all(root.join("state"));
+    if std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&lock)
+        .is_err()
+    {
+        return 0;
+    }
+    let fresh = read_cache(&root).is_some_and(|c| is_fresh(&c, wk_core::now()));
+    if !fresh {
+        let _ = load_list(false);
+    }
+    let _ = std::fs::remove_file(&lock);
+    0
+}
+
+/// `status --tmux` and `status --prompt`: print the cache, refresh behind
+/// it. Never runs `claude` here and never fails.
+fn print_cached(render: &dyn Fn(&Cache) -> String) -> i32 {
+    let root = paths::root();
+    let cache = read_cache(&root);
+    let now = wk_core::now();
+    if root.is_dir() && !cache.is_some_and(|c| is_fresh(&c, now)) && lock_is_free(&root) {
+        spawn_refresh();
+    }
+    if let Some(c) = cache {
+        let line = render(&c);
+        if !line.is_empty() {
+            let _ = writeln!(std::io::stdout(), "{line}");
+        }
+    }
+    0
 }
 
 /// Finds a bare program name the way the menu script does (line 15): in the
@@ -120,16 +277,30 @@ fn say(lines: &[String]) {
     }
 }
 
-/// `watchkeeper status [--all | --json]`.
+/// `watchkeeper status [--all | --json | --tmux | --prompt[=zsh|bash|plain]]`.
 pub fn status(args: &[String]) -> i32 {
     let (all, json) = match args {
         [] => (false, false),
         [a] if a == "--all" => (true, false),
         [a] if a == "--json" => (false, true),
-        _ => {
-            eprintln!("usage: watchkeeper status [--all | --json]");
-            return 1;
+        [a] if a == "--refresh-cache" => return refresh_cache(),
+        [a] if a == "--tmux" => return print_cached(&render::tmux_line),
+        [a] if a == "--prompt" || a.starts_with("--prompt=") => {
+            let flavor = match a.strip_prefix("--prompt=") {
+                None | Some("zsh") => Some(PromptFlavor::Zsh),
+                Some("bash") => Some(PromptFlavor::Bash),
+                Some("plain") => Some(PromptFlavor::Plain),
+                Some(_) => None,
+            };
+            if let Some(mut f) = flavor {
+                if std::env::var("NO_COLOR").is_ok_and(|v| !v.is_empty()) {
+                    f = PromptFlavor::Plain;
+                }
+                return print_cached(&|c| render::prompt_line(c, f));
+            }
+            return usage_status();
         }
+        _ => return usage_status(),
     };
     let loaded = load_list(json);
     if json {
@@ -148,6 +319,11 @@ pub fn status(args: &[String]) -> i32 {
         paint_now(),
     ));
     0
+}
+
+fn usage_status() -> i32 {
+    eprintln!("usage: watchkeeper status [--all | --json | --tmux | --prompt[=zsh|bash|plain]]");
+    1
 }
 
 /// `watchkeeper next`: the session that has waited longest. It never jumps.

@@ -12,6 +12,8 @@ fn bad_invocations_exit_1() {
         &["bogus"][..],
         &["sessions", "--bogus"][..],
         &["status", "--bogus"][..],
+        &["status", "--prompt=fish"][..],
+        &["status", "--tmux", "--bogus"][..],
         &["next", "extra"][..],
     ] {
         let o = bin().args(args).output().unwrap();

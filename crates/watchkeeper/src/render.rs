@@ -2,7 +2,7 @@
 
 use wk_core::copy;
 use wk_core::fmt;
-use wk_core::sessions::{List, Session};
+use wk_core::sessions::{Counts, List, Session};
 use wk_core::style::{self, Color};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -175,6 +175,64 @@ pub fn next_line(s: Option<&Session>, now: i64, p: Paint) -> String {
     line
 }
 
+/// What `status --tmux` and `status --prompt` print: counts only, from the
+/// 10 s cache.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Cache {
+    pub at: i64,
+    pub counts: Counts,
+    pub error: bool,
+}
+
+/// `▲2 ■1 ✓2 ~4` in tmux styles. Empty when every part is zero. Only
+/// numbers and our own glyphs reach the line, never session text.
+pub fn tmux_line(c: &Cache) -> String {
+    let tm = |col: Color, part: String| format!("#[fg={}]{part}#[default]", col.hex);
+    let mut parts: Vec<String> = Vec::new();
+    if c.error {
+        parts.push(tm(style::BLOCKED, "!".to_string()));
+    }
+    let n = &c.counts;
+    for (col, glyph, count) in [
+        (style::NEEDS_YOU, "▲", n.needs_you),
+        (style::BLOCKED, "■", n.blocked),
+        (style::DONE, "✓", n.done),
+        (style::STALE, style::STALE_GLYPH, n.stale),
+    ] {
+        if count > 0 {
+            parts.push(tm(col, format!("{glyph}{count}")));
+        }
+    }
+    parts.join(" ")
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptFlavor {
+    Zsh,
+    Bash,
+    Plain,
+}
+
+/// `▲2 ■1` (and `!` on error) for a shell prompt, escaped for the shell.
+pub fn prompt_line(c: &Cache, f: PromptFlavor) -> String {
+    let paint = |col: Color, part: String| match f {
+        PromptFlavor::Plain => part,
+        PromptFlavor::Zsh => format!("%F{{{}}}{part}%f", col.ansi256),
+        PromptFlavor::Bash => format!("\x01\x1b[38;5;{}m\x02{part}\x01\x1b[39m\x02", col.ansi256),
+    };
+    let mut parts: Vec<String> = Vec::new();
+    if c.error {
+        parts.push(paint(style::BLOCKED, "!".to_string()));
+    }
+    if c.counts.needs_you > 0 {
+        parts.push(paint(style::NEEDS_YOU, format!("▲{}", c.counts.needs_you)));
+    }
+    if c.counts.blocked > 0 {
+        parts.push(paint(style::BLOCKED, format!("■{}", c.counts.blocked)));
+    }
+    parts.join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,5 +284,45 @@ mod tests {
             " \x1b[38;5;102m6m\x1b[39m "
         );
         assert_eq!(cell(Paint::Ansi256, Some(style::STALE), "", 4), "    ");
+    }
+
+    fn cache(error: bool) -> Cache {
+        Cache {
+            at: 0,
+            counts: Counts {
+                needs_you: 2,
+                blocked: 1,
+                done: 2,
+                idle: 3,
+                working: 1,
+                stale: 4,
+            },
+            error,
+        }
+    }
+
+    #[test]
+    fn tmux_and_prompt_lines() {
+        assert_eq!(
+            tmux_line(&cache(false)),
+            "#[fg=#F2B544]▲2#[default] #[fg=#F27A6D]■1#[default] #[fg=#95D08E]✓2#[default] #[fg=#E0884A]~4#[default]"
+        );
+        assert!(tmux_line(&cache(true)).starts_with("#[fg=#F27A6D]!#[default] #[fg=#F2B544]▲2"));
+        let zero = Cache {
+            counts: Counts::default(),
+            ..cache(false)
+        };
+        assert_eq!(tmux_line(&zero), "");
+        assert_eq!(prompt_line(&zero, PromptFlavor::Zsh), "");
+        assert_eq!(
+            prompt_line(&cache(false), PromptFlavor::Zsh),
+            "%F{215}▲2%f %F{209}■1%f"
+        );
+        assert_eq!(prompt_line(&cache(false), PromptFlavor::Plain), "▲2 ■1");
+        assert_eq!(prompt_line(&cache(true), PromptFlavor::Plain), "! ▲2 ■1");
+        assert_eq!(
+            prompt_line(&cache(false), PromptFlavor::Bash),
+            "\x01\x1b[38;5;215m\x02▲2\x01\x1b[39m\x02 \x01\x1b[38;5;209m\x02■1\x01\x1b[39m\x02"
+        );
     }
 }

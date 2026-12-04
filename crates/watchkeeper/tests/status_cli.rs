@@ -219,3 +219,184 @@ fn the_fixture_pins_its_fake_claude() {
         .iter()
         .all(|p| p["id"] != "claude_cannot_list"));
 }
+
+fn write_cache(fx: &Fixture, text: &str) {
+    let state = fx.data().join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(state.join("status.cache"), text).unwrap();
+}
+
+fn warm(fx: &Fixture) {
+    assert_eq!(run(fx, &["status"], PLAIN).0, 0);
+}
+
+#[test]
+fn tmux_and_prompt_golden() {
+    let fx = fixture();
+    warm(&fx);
+    assert_eq!(
+        run(&fx, &["status", "--tmux"], &[]),
+        (0, expected(&fx, "tmux.txt"))
+    );
+    assert_eq!(
+        run(&fx, &["status", "--prompt"], &[]),
+        (0, expected(&fx, "prompt-zsh.txt"))
+    );
+    assert_eq!(
+        run(&fx, &["status", "--prompt=plain"], &[]),
+        (0, "▲2 ■1\n".to_string())
+    );
+    assert_eq!(
+        run(&fx, &["status", "--prompt"], PLAIN),
+        (0, "▲2 ■1\n".to_string())
+    );
+    let (_, bash) = run(&fx, &["status", "--prompt=bash"], &[]);
+    assert!(bash.starts_with("\x01\x1b[38;5;215m\x02▲2\x01\x1b[39m\x02 "));
+}
+
+#[test]
+fn tmux_prints_counts_only() {
+    let fx = fixture();
+    fx.add_session(
+        "aaaa0000-0000-4000-8000-000000000009",
+        r##"{"state": "needs-you", "mission": "#[fg=red]x", "turn_ended_at": 1764847000}"##,
+    );
+    fx.add_session(
+        "aaaa0000-0000-4000-8000-00000000000a",
+        r##"{"state": "blocked", "mission": "#(touch pwned)", "turn_ended_at": 1764847000}"##,
+    );
+    warm(&fx);
+    let (code, out) = run(&fx, &["status", "--tmux"], &[]);
+    assert_eq!(code, 0);
+    assert!(!out.is_empty());
+    assert!(!out.contains("#("), "{out}");
+    for part in out.split("#[").skip(1) {
+        assert!(
+            part.starts_with("fg=#") || part.starts_with("default]"),
+            "{out}"
+        );
+    }
+    assert!(!fx.dir.join("pwned").exists());
+}
+
+#[test]
+fn warm_cache_never_calls_claude() {
+    let fx = fixture();
+    warm(&fx);
+    assert_eq!(fx.calls(), 1);
+    for _ in 0..20 {
+        run(&fx, &["status", "--tmux"], &[]);
+        run(&fx, &["status", "--prompt"], &[]);
+    }
+    assert_eq!(fx.calls(), 1);
+}
+
+fn stale_text(fx: &Fixture) -> String {
+    let now: i64 = fx.now.parse().unwrap();
+    format!("1 {} 2 1 2 3 1 4 0\n", now - 60)
+}
+
+#[test]
+fn stale_cache_refreshes_once() {
+    let fx = fixture();
+    write_cache(&fx, &stale_text(&fx));
+    let start = std::time::Instant::now();
+    let kids: Vec<_> = (0..5)
+        .map(|_| {
+            let mut c = fx.cmd(&["status", "--tmux"]);
+            c.env("FAKE_SLEEP", "1");
+            std::thread::spawn(move || c.output().unwrap())
+        })
+        .collect();
+    for k in kids {
+        let o = k.join().unwrap();
+        assert_eq!(o.status.code(), Some(0));
+        assert!(String::from_utf8(o.stdout).unwrap().contains("▲2"));
+    }
+    assert!(start.elapsed() < std::time::Duration::from_secs(1));
+    assert!(fx.wait_cache_at(&fx.now, 5));
+    assert_eq!(fx.calls(), 1);
+}
+
+#[test]
+fn cold_cache_prints_nothing() {
+    let fx = fixture();
+    assert_eq!(run(&fx, &["status", "--tmux"], &[]), (0, String::new()));
+    assert!(fx.wait_cache_at(&fx.now, 5));
+}
+
+#[test]
+fn old_lock_expires_by_wall_clock() {
+    let fx = fixture();
+    write_cache(&fx, &stale_text(&fx));
+    let lock = fx.data().join("state/status.lock");
+    let f = std::fs::File::create(&lock).unwrap();
+    f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60))
+        .unwrap();
+    run(&fx, &["status", "--tmux"], &[]);
+    assert!(fx.wait_cache_at(&fx.now, 5));
+}
+
+#[test]
+fn a_young_lock_blocks_the_refresh() {
+    let fx = fixture();
+    let old = stale_text(&fx);
+    write_cache(&fx, &old);
+    std::fs::File::create(fx.data().join("state/status.lock")).unwrap();
+    let (code, out) = run(&fx, &["status", "--tmux"], &[]);
+    assert_eq!(code, 0);
+    assert!(out.contains("▲2"));
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(fx.calls(), 0);
+    assert_eq!(
+        std::fs::read_to_string(fx.data().join("state/status.cache")).unwrap(),
+        old
+    );
+}
+
+#[test]
+fn runtime_problems_exit_0() {
+    let fx = fixture();
+    write_cache(&fx, "1 garbage\n");
+    for flag in ["--tmux", "--prompt"] {
+        assert_eq!(run(&fx, &["status", flag], &[]), (0, String::new()));
+    }
+    // The malformed cache is replaced by the refresh it started.
+    assert!(fx.wait_cache_at(&fx.now, 5));
+    let gone = fx.dir.join("no-such-folder");
+    for flag in ["--tmux", "--prompt"] {
+        let (code, out) = run(
+            &fx,
+            &["status", flag],
+            &[("WATCHKEEPER_DIR", gone.to_str().unwrap())],
+        );
+        assert_eq!((code, out.as_str()), (0, ""));
+    }
+    assert!(!gone.exists());
+}
+
+#[test]
+fn cache_holds_counts_only() {
+    let fx = fixture();
+    warm(&fx);
+    run(&fx, &["status", "--json"], &[]);
+    run(&fx, &["status", "--tmux"], &[]);
+    let text = std::fs::read_to_string(fx.data().join("state/status.cache")).unwrap();
+    assert!(text.ends_with('\n') && text.matches('\n').count() == 1);
+    let f: Vec<&str> = text.trim_end().split(' ').collect();
+    assert_eq!(f.len(), 9, "{text}");
+    assert_eq!(f[0], "1");
+    assert!(f[1..]
+        .iter()
+        .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())));
+    let state = fx.data().join("state");
+    for e in std::fs::read_dir(&state).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_file() {
+            let t = std::fs::read_to_string(&p).unwrap_or_default();
+            for bad in ["deprecated", "npm run migrate", "nightly backup job"] {
+                assert!(!t.contains(bad), "{p:?} has {bad}");
+            }
+        }
+    }
+}

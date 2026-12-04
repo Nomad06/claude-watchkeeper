@@ -84,6 +84,16 @@ watchkeeper next            # the session that has waited longest: → infra · 
 watchkeeper sessions --json # every session, with the last reply and question
 ```
 
+Counts for a status bar or a prompt come from a cache that is at most 10 s old, so they never wait for Claude Code:
+
+```bash
+set -g status-right '#(watchkeeper status --tmux)'          # tmux.conf: ▲ needs you, ■ blocked, ✓ done, ~ not looked at
+PROMPT+='$(watchkeeper status --prompt)'                     # zsh: ▲ and ■ counts
+PS1='$(watchkeeper status --prompt=bash) '"$PS1"             # bash
+```
+
+Both print nothing when there is nothing to show, and `--prompt=plain` (or `NO_COLOR`) leaves out the colors.
+
 Each row is a glyph, how long the session has been in its state, the folder and the mission:
 
 | Glyph | State | Meaning |

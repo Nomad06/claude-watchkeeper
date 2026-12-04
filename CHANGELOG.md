@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `watchkeeper status --tmux` and `--prompt` print "needs you", blocked, done and stale counts for tmux and shell prompts from a 10 s cache, refreshed in the background.
 - `watchkeeper status` (add `--all` for every session, `--json` for scripts) and `watchkeeper next` show your sessions and the one that has waited longest, in the terminal.
 - `watchkeeper sessions --json` prints every session in the spec §4 shape.
 - `watchkeeper --version` prints the version. Usage errors exit 1 (not 2).

@@ -46,7 +46,7 @@ pub fn fixture() -> Fixture {
     let claude = dir.join("bin/claude");
     std::fs::write(
         &claude,
-        "#!/bin/bash\n[ \"$1 $2\" = \"agents --json\" ] || exit 1\ncat \"$FAKE_AGENTS\"\n",
+        "#!/bin/bash\n[ \"$1 $2\" = \"agents --json\" ] || exit 1\necho run >>\"$(dirname \"$0\")/../calls.log\"\nif [ -n \"$FAKE_SLEEP\" ]; then sleep \"$FAKE_SLEEP\"; fi\ncat \"$FAKE_AGENTS\"\n",
     )
     .unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -103,6 +103,27 @@ impl Fixture {
             json,
         )
         .unwrap();
+    }
+
+    /// How many times the fake `claude agents --json` has run.
+    pub fn calls(&self) -> usize {
+        std::fs::read_to_string(self.dir.join("calls.log")).map_or(0, |t| t.lines().count())
+    }
+
+    /// Waits up to `secs` for the status cache to hold `at`.
+    pub fn wait_cache_at(&self, at: &str, secs: u64) -> bool {
+        let want = format!("1 {at} ");
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+        loop {
+            let got = std::fs::read_to_string(self.data().join("state/status.cache"));
+            if got.is_ok_and(|t| t.starts_with(&want)) {
+                return true;
+            }
+            if std::time::Instant::now() > end {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
 
     /// Makes the fake `claude` exit 1.
