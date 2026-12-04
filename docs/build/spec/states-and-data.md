@@ -125,7 +125,7 @@ Check by hand in M0 that each variable really reaches the hook in that terminal.
 | `folder` | string | yes | last non-empty component of `cwd` | M1 |
 | `cwd` | string | yes | `claude agents` `cwd`, else the session file | M1 |
 | `group` | number 1–4 | yes | §1 | M1 |
-| `state` | string | yes | §1 | M1 |
+| `state` | `needs-you` \| `blocked` \| `done` \| `idle` \| `working` | yes | §1 and the merge rule below | M1 |
 | `reason` | string | yes | session file | M1 |
 | `mission` | string | yes | session file, transcript, `name` | M1 |
 | `next` | string or null | yes | session file `next` | M1 |
@@ -152,6 +152,15 @@ Rules:
   - `permission`: M1 fills `tool` and `input` from the transcript, only when `reason` is `permission`; `always_rule` and `rule_file` come in M9.
   - `last_reply`, `last_reply_at`, `question` (M1): from the transcript tail; filled by `sessions --json` and `status --json` only.
 - `group`: 1–4, the §1 numbering (1 needs you + blocked, 2 done, 3 idle, 4 working).
+- `state`: JSON values use hyphens (`needs-you`); `tokens.json` keys use underscores (`needs_you`, `blocked`, `done`, `idle`, `working`). Map by replacing `-` with `_`. The §1 order rule reads `tokens.json` → `states.order` through that mapping.
+- `state` and `group` when a session file and a `claude agents` entry are merged: port the branches of `menubar/watchkeeper.30s.sh` lines 101-109, first match wins. `wstate` is the session file's `state`, `st` the agent's `status` (else `state`, else `unknown`):
+  1. `wstate` is `needs-you`: needs you, group 1
+  2. `st` is `waiting`: needs you, group 1
+  3. `wstate` or `st` is `blocked`: blocked, group 1
+  4. `st` is `busy`: working, group 4
+  5. `wstate` is `done`: done, group 2
+  6. `wstate` is `working`: working, group 4, but idle, group 3, when `stale` (it says working but nothing happens)
+  7. otherwise: idle, group 3
 - `reason`: `permission` when the session file says so; `question` for any other needs you; `""` otherwise.
 - `name`, `cwd` and `folder` follow the menu script (lines 70-71) for a session `claude agents` lists:
   - `name`: the agent's `name`, else `"?"`
@@ -225,7 +234,9 @@ Today this lives in `scripts/dispatch.sh` (sleeping background timers). From M2 
 | `claude_cannot_list` | error | Claude Code can't list sessions | Update Claude Code, then open this menu again. | `claude update` | copy |
 | `sessions_before_install` | info | {n} sessions started before install (`1 session …` for one) | They show up fully after a restart, or resume them with claude -r. | — | doctor |
 
-`doctor` returns `{checked_at, checks: [{id, ok, level: ok|info|warn|error, title, detail, fix_command?}]}`. `ok` is `level == "ok"`.
+`doctor` returns `{checked_at` (number, epoch seconds, like `since` and `started_at`), checks: [{id, ok, level: ok|info|warn|error, title, detail, fix_command?}]}`. `ok` is `level == "ok"`.
+
+In the table: `{root}` is the data folder (`WATCHKEEPER_DIR`, else `~/.claude/watchkeeper`); `{home}` is the user's home folder (`HOME`). The plugin folder is where `.claude-plugin/plugin.json` lives. `{plugin version}` is `version` in that file. `{version}` of `watchkeeper` is the version compiled into the binary (the crate version). `{n} hooks` counts the hook commands in the plugin's `hooks/hooks.json` (every object in a `hooks` array under an event).
 
 The checks, in order, with their exact words (the `doctor` command implements them; `copy.rs` holds the words):
 
@@ -244,7 +255,8 @@ The `before_install` check and the `sessions_before_install` problem use the sam
 
 ## 8. Logbook entry
 
-`{sid, folder, cwd, mission, state, reason, started_at, ended_at, resume_cmd, summary?: {goal, done, next, blocked}, summary_model?}`
+The target shape, written by the M2 agent: `{sid, folder, cwd, mission, state, reason, started_at, ended_at, resume_cmd, summary?: {goal, done, next, blocked}, summary_model?}`.
 
-- `summary_model` is "Haiku" today, hard-coded in `logbook.sh`.
-- Written by `logbook.sh` today, and by the agent from M2.
+New in this shape: `sid` (today `session_id`), `resume_cmd`, `summary` as an object, and `summary_model`. `summary_model` names the model that wrote the summary; `logbook.sh` stores no such label (it runs `claude -p --model haiku`, `scripts/logbook.sh` line 32).
+
+Today (`logbook.sh`, lines 77-82) writes `logbook/data/YYYY-MM-DD/<sid>.json` with: `session_id`, `cwd`, `mission`, `mission_guess`, `next`, `state`, `started_at`, `folder`, `ended_at`, `reason`, and `summary` as a plain string (only when `logbook_summary=ai`). It has no `resume_cmd` and no `summary_model`. Readers must accept both shapes until the agent takes over.
