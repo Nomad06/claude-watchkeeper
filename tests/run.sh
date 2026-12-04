@@ -198,6 +198,16 @@ reset_out; printf 'notify=desktop\nnotify_daily_max=0\n' >"$W/config"
 WATCHKEEPER_NOW=$((S0 + 600)) run "$D" check d-1 "$S0" notify 1
 check "daily cap" "$(desk | wc -l | tr -d ' ')" "0"
 
+# Muted session: the same ping that is sent otherwise is not sent, and no reminder is scheduled
+reset_out; printf 'notify=desktop\n' >"$W/config"; session s-9 needs-you
+WATCHKEEPER_NOW=$((S0 + 600)) run "$D" check s-9 "$S0" notify 1
+check "unmuted session: ping sent" "$(desk | grep -c 'Claude needs you')" "1"
+reset_out; mkdir -p "$W/state/muted"; touch "$W/state/muted/s-9"
+WATCHKEEPER_NOW=$((S0 + 600)) run "$D" check s-9 "$S0" notify 1
+check "muted session: no ping" "$(desk | wc -l | tr -d ' ')" "0"
+check "muted session: no reminder" "$(cat "$WATCHKEEPER_SYNC" 2>/dev/null | wc -l | tr -d ' ')" "0"
+rm -f "$W/state/muted/s-9"
+
 reset_out; printf 'notify=desktop\n' >"$W/config"; WATCHKEEPER_NOW=$S0 run "$D" pause 60
 WATCHKEEPER_NOW=$((S0 + 600)) run "$D" check d-1 "$S0" notify 1
 check "paused" "$(desk | wc -l | tr -d ' ')" "0"
