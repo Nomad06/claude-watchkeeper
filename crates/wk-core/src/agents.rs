@@ -1,5 +1,6 @@
 //! `claude agents --json`: Claude Code's list of live sessions.
 
+use crate::jq::{alt, text};
 use crate::problems::{self, Problem};
 use crate::proc::{run, RunError};
 use serde_json::Value;
@@ -70,25 +71,6 @@ fn is_short_id(s: &str) -> bool {
     !s.is_empty()
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-}
-
-/// jq truthiness: everything except null and false.
-fn truthy(v: &Value) -> bool {
-    !matches!(v, Value::Null | Value::Bool(false))
-}
-
-/// jq `a // b` for two lookups.
-pub(crate) fn alt<'a>(a: Option<&'a Value>, b: Option<&'a Value>) -> Option<&'a Value> {
-    a.filter(|v| truthy(v)).or(b.filter(|v| truthy(v)))
-}
-
-/// jq `tostring` of a value `//` keeps: `None` when missing, null or false.
-pub(crate) fn text(v: Option<&Value>) -> Option<String> {
-    match v? {
-        Value::Null | Value::Bool(false) => None,
-        Value::String(s) => Some(s.clone()),
-        other => Some(other.to_string()),
-    }
 }
 
 #[cfg(test)]

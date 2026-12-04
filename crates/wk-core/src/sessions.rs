@@ -2,9 +2,10 @@
 //! state rules, groups, order and stale flag of `menubar/watchkeeper.30s.sh`
 //! (lines 54-128). Spec: `states-and-data.md` §1 and §4.
 
-use crate::agents::{alt, text, Agent};
+use crate::agents::Agent;
 use crate::config::Config;
 use crate::hook::safe_sid;
+use crate::jq::{alt, text};
 use crate::paths::mute_path;
 use crate::problems::{self, Problem};
 use crate::transcript::{first_prompt, locate, read_tail, Tail};
@@ -523,6 +524,9 @@ mod tests {
             // 2. agent waiting
             ("", "waiting", false, NeedsYou),
             ("done", "waiting", true, NeedsYou),
+            // needs you beats blocked, from either side
+            ("needs-you", "blocked", false, NeedsYou),
+            ("blocked", "waiting", false, NeedsYou),
             // 3. file or agent blocked
             ("blocked", "idle", false, Blocked),
             ("", "blocked", false, Blocked),
@@ -647,6 +651,41 @@ mod tests {
             (c.needs_you + c.blocked, c.done, c.working, c.stale),
             (2, 1, 2, 0)
         );
+    }
+
+    /// `raw_stale` reaches `classify`, and `stale` is never set in group 4
+    /// (menu L108 and L115).
+    #[test]
+    fn stale_wiring() {
+        let fx = Fx::new();
+        fx.file(
+            "w1",
+            json!({"state": "working", "turn_ended_at": NOW - 1200}),
+        );
+        fx.status_updated(302, (NOW - 1200) * 1000);
+        fx.file(
+            "n3",
+            json!({"state": "needs-you", "turn_ended_at": NOW - 1200}),
+        );
+        let list = build(
+            &fx.inputs(),
+            Ok(agents(json!([
+                {"sessionId": "w1", "status": "idle"},
+                {"sessionId": "b2", "status": "busy", "pid": 302},
+                {"sessionId": "n3", "status": "busy"}
+            ]))),
+        );
+        let got = |sid| {
+            let s = by_sid(&list, sid);
+            (s.state, s.since, s.stale)
+        };
+        // Says working, nothing happened for 20m: idle and stale.
+        assert_eq!(got("w1"), (Idle, Some(NOW - 1200), true));
+        // Busy is working, never stale.
+        assert_eq!(got("b2"), (Working, Some(NOW - 1200), false));
+        // Needs you beats busy, and is stale.
+        assert_eq!(got("n3"), (NeedsYou, Some(NOW - 1200), true));
+        assert_eq!(list.counts().stale, 2);
     }
 
     #[test]

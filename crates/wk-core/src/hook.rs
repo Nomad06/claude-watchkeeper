@@ -1,24 +1,12 @@
 //! Hook state transitions: a port of the jq program in `scripts/watchkeeper.sh`.
 
 use crate::footer::{clip, field, state_of};
+use crate::jq::alt_value;
 use serde_json::{Map, Value};
 
 /// A session id is safe as a file name: not empty, no `/`, no leading `.`.
 pub fn safe_sid(s: &str) -> bool {
     !s.is_empty() && !s.contains('/') && !s.starts_with('.')
-}
-
-/// jq truthiness: everything except null and false.
-fn truthy(v: &Value) -> bool {
-    !matches!(v, Value::Null | Value::Bool(false))
-}
-
-/// jq `a // b` for optional lookups: right side when the left is missing, null or false.
-fn alt(a: Option<&Value>, b: Option<&Value>) -> Value {
-    match a {
-        Some(v) if truthy(v) => v.clone(),
-        _ => b.cloned().unwrap_or(Value::Null),
-    }
 }
 
 fn clip_value(v: Value, n: usize) -> Value {
@@ -41,19 +29,22 @@ pub fn apply(old: &Map<String, Value>, input: &Value, event: &str, now: i64) -> 
         "session_id".into(),
         get("session_id").cloned().unwrap_or(Value::Null),
     );
-    b.insert("cwd".into(), alt(get("cwd"), old.get("cwd")));
+    b.insert("cwd".into(), alt_value(get("cwd"), old.get("cwd")));
     b.insert(
         "transcript_path".into(),
-        alt(get("transcript_path"), old.get("transcript_path")),
+        alt_value(get("transcript_path"), old.get("transcript_path")),
     );
     b.insert("updated_at".into(), now.into());
 
     match event {
         "SessionStart" => {
-            b.insert("state".into(), alt(old.get("state"), Some(&s("idle"))));
+            b.insert(
+                "state".into(),
+                alt_value(old.get("state"), Some(&s("idle"))),
+            );
             b.insert(
                 "started_at".into(),
-                alt(old.get("started_at"), Some(&now.into())),
+                alt_value(old.get("started_at"), Some(&now.into())),
             );
             b.insert(
                 "source".into(),

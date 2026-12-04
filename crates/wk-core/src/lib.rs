@@ -4,6 +4,7 @@ pub mod copy;
 pub mod events;
 pub mod footer;
 pub mod hook;
+mod jq;
 pub mod paths;
 pub mod problems;
 pub mod proc;

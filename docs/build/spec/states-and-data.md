@@ -119,11 +119,11 @@ Check by hand in M0 that each variable really reaches the hook in that terminal.
 
 | Field | Type | Always present | Source | Milestone |
 |-------|------|----------------|--------|-----------|
-| `sid` | string | yes | session file `session_id` | M1 |
+| `sid` | string | yes | `claude agents` `sessionId`; when `claude agents` fails, the session file's name (`sessions/<sid>.json`) | M1 |
 | `short` | string or null | yes | `claude agents` `id` | M1 |
-| `name` | string | yes | `claude agents` `name` | M1 |
+| `name` | string | yes | `claude agents` `name`; when `claude agents` fails, `folder` | M1 |
 | `folder` | string | yes | last non-empty component of `cwd` | M1 |
-| `cwd` | string | yes | `claude agents` `cwd`, else the session file | M1 |
+| `cwd` | string | yes | `claude agents` `cwd`, else `""`; the session file's `cwd` only when `claude agents` fails | M1 |
 | `group` | number 1–4 | yes | §1 | M1 |
 | `state` | `needs-you` \| `blocked` \| `done` \| `idle` \| `working` | yes | §1 and the merge rule below | M1 |
 | `reason` | string | yes | session file | M1 |
