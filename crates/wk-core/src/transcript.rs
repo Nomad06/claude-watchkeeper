@@ -1,0 +1,557 @@
+//! Bounded transcript reader: the last reply, a pending question, a pending
+//! tool call and the first prompt. Transcript text is returned to the caller
+//! and never stored.
+
+use crate::footer::clip;
+use crate::hook::safe_sid;
+use serde_json::Value;
+use std::fs::File;
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+
+/// The most bytes read from the end of a transcript (and from its start for the first prompt).
+pub const TAIL_BYTES: u64 = 262_144;
+/// The most lines read from the start of a transcript for the first prompt.
+pub const HEAD_LINES: usize = 400;
+
+const REPLY_MAX: usize = 2000;
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Tail {
+    pub last_reply: Option<String>,
+    pub last_reply_at: Option<i64>,
+    pub question: Option<String>,
+    pub pending_tool: Option<PendingTool>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingTool {
+    pub tool: String,
+    pub input: String,
+}
+
+/// Read the tail of the transcript at `path`. Any error gives `Tail::default()`.
+pub fn read_tail(path: &Path) -> Tail {
+    match File::open(path) {
+        Ok(f) => read_tail_from(f),
+        Err(_) => Tail::default(),
+    }
+}
+
+pub fn read_tail_from<R: Read + Seek>(mut r: R) -> Tail {
+    let mut buf = Vec::new();
+    let Ok(len) = r.seek(SeekFrom::End(0)) else {
+        return Tail::default();
+    };
+    let start = len.saturating_sub(TAIL_BYTES);
+    if r.seek(SeekFrom::Start(start)).is_err() || r.take(TAIL_BYTES).read_to_end(&mut buf).is_err()
+    {
+        return Tail::default();
+    }
+    let mut data: &[u8] = &buf;
+    if start > 0 {
+        match data.iter().position(|&b| b == b'\n') {
+            Some(i) => data = &data[i + 1..],
+            None => return Tail::default(),
+        }
+    }
+
+    let mut tail = Tail::default();
+    let mut pending: Vec<(String, PendingTool)> = Vec::new();
+    for line in data.split(|&b| b == b'\n') {
+        let Ok(entry) = serde_json::from_slice::<Value>(line) else {
+            continue;
+        };
+        let is_assistant = entry.get("type").and_then(Value::as_str) == Some("assistant");
+        let content = entry.pointer("/message/content");
+        if let Some(Value::Array(blocks)) = content {
+            for b in blocks {
+                match b.get("type").and_then(Value::as_str) {
+                    Some("tool_use") if is_assistant => {
+                        if let Some(id) = b.get("id").and_then(Value::as_str) {
+                            pending.retain(|(i, _)| i != id);
+                            pending.push((id.to_string(), pending_tool(b)));
+                        }
+                    }
+                    Some("tool_result") => {
+                        if let Some(id) = b.get("tool_use_id").and_then(Value::as_str) {
+                            pending.retain(|(i, _)| i != id);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if is_assistant {
+            let reply = content
+                .and_then(text_of)
+                .map(|t| strip_footer(&t))
+                .filter(|c| !c.trim().is_empty());
+            if let Some(clean) = reply {
+                tail.last_reply_at = entry
+                    .get("timestamp")
+                    .and_then(Value::as_str)
+                    .and_then(parse_rfc3339);
+                tail.question = question_of(&clean);
+                tail.last_reply = Some(limit_reply(clean));
+            }
+        }
+    }
+    tail.pending_tool = pending.pop().map(|(_, t)| t);
+    tail
+}
+
+fn pending_tool(block: &Value) -> PendingTool {
+    let tool = block
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let input = ["command", "file_path", "url", "pattern"]
+        .iter()
+        .find_map(|k| {
+            block
+                .pointer(&format!("/input/{k}"))
+                .and_then(Value::as_str)
+        })
+        .map(|s| clip(s, 80))
+        .unwrap_or_default();
+    PendingTool { tool, input }
+}
+
+/// `message.content` as a string, or its text blocks joined with newlines.
+fn text_of(content: &Value) -> Option<String> {
+    match content {
+        Value::String(s) => Some(s.clone()),
+        Value::Array(blocks) => {
+            let parts: Vec<&str> = blocks
+                .iter()
+                .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
+                .filter_map(|b| b.get("text").and_then(Value::as_str))
+                .collect();
+            if parts.is_empty() {
+                None
+            } else {
+                Some(parts.join("\n"))
+            }
+        }
+        _ => None,
+    }
+}
+
+/// A line that, trimmed, is only `⟦…⟧` groups and spaces.
+fn is_footer_line(line: &str) -> bool {
+    let mut rest = line.trim();
+    if rest.is_empty() {
+        return false;
+    }
+    while !rest.is_empty() {
+        let Some(after) = rest.strip_prefix('⟦') else {
+            return false;
+        };
+        let Some(end) = after.find('⟧') else {
+            return false;
+        };
+        rest = after[end + '⟧'.len_utf8()..].trim_start();
+    }
+    true
+}
+
+fn strip_footer(text: &str) -> String {
+    let kept: Vec<&str> = text.lines().filter(|l| !is_footer_line(l)).collect();
+    kept.join("\n").trim().to_string()
+}
+
+fn limit_reply(s: String) -> String {
+    let n = s.chars().count();
+    if n <= REPLY_MAX {
+        return s;
+    }
+    let tail: String = s.chars().skip(n - (REPLY_MAX - 1)).collect();
+    format!("…{tail}")
+}
+
+/// The first human prompt, from a bounded read of the start of the file.
+pub fn first_prompt(path: &Path) -> Option<String> {
+    let f = File::open(path).ok()?;
+    let mut r = BufReader::new(f.take(TAIL_BYTES));
+    let mut line = Vec::new();
+    for _ in 0..HEAD_LINES {
+        line.clear();
+        match r.read_until(b'\n', &mut line) {
+            Ok(0) | Err(_) => return None,
+            Ok(_) => {}
+        }
+        let Ok(entry) = serde_json::from_slice::<Value>(&line) else {
+            continue;
+        };
+        if entry.get("type").and_then(Value::as_str) != Some("user")
+            || entry.get("isMeta").and_then(Value::as_bool) == Some(true)
+        {
+            continue;
+        }
+        let Some(text) = entry.pointer("/message/content").and_then(first_text) else {
+            continue;
+        };
+        let t = text.trim_start();
+        if t.starts_with('<') || t.starts_with('[') || t.starts_with("Caveat:") {
+            continue;
+        }
+        let collapsed = clip(&text, usize::MAX);
+        if collapsed.chars().count() > 1 {
+            return Some(clip(&collapsed, 60));
+        }
+    }
+    None
+}
+
+/// `message.content` as a string, or its first text block.
+fn first_text(content: &Value) -> Option<String> {
+    match content {
+        Value::String(s) => Some(s.clone()),
+        Value::Array(blocks) => blocks
+            .iter()
+            .find(|b| b.get("type").and_then(Value::as_str) == Some("text"))
+            .and_then(|b| b.get("text").and_then(Value::as_str))
+            .map(String::from),
+        _ => None,
+    }
+}
+
+/// The transcript file for a session: the recorded path when it is a regular
+/// file, else the first sorted `projects/*/<sid>.jsonl`.
+pub fn locate(claude_home: &Path, sid: &str, recorded: Option<&str>) -> Option<PathBuf> {
+    if !safe_sid(sid) {
+        return None;
+    }
+    if let Some(r) = recorded.filter(|r| !r.is_empty()) {
+        let p = PathBuf::from(r);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(claude_home.join("projects"))
+        .ok()?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .collect();
+    dirs.sort();
+    let name = format!("{sid}.jsonl");
+    dirs.into_iter()
+        .map(|d| d.join(&name))
+        .find(|p| p.is_file())
+}
+
+/// The sentence of `text` that ends in its last `?`, at most its last 2 lines, clipped to 200.
+pub fn question_of(text: &str) -> Option<String> {
+    let mut kept: Vec<&str> = Vec::new();
+    let mut fenced = false;
+    for line in text.lines() {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+            continue;
+        }
+        if !fenced && !is_footer_line(line) {
+            kept.push(line);
+        }
+    }
+    let body = kept.join("\n");
+    let q = body.rfind('?')?;
+    let head = &body[..q];
+    let chars: Vec<(usize, char)> = head.char_indices().collect();
+    let mut start = 0;
+    for (k, &(i, c)) in chars.iter().enumerate() {
+        let next = chars.get(k + 1).map(|&(_, n)| n);
+        if matches!(c, '.' | '!' | '?') && next.is_some_and(char::is_whitespace) {
+            start = i + c.len_utf8();
+        } else if c == '\n' {
+            let after = &head[i + 1..];
+            let blank = after.trim_start_matches([' ', '\t', '\r']);
+            if blank.starts_with('\n') {
+                start = i + 1 + (after.len() - blank.len()) + 1;
+            }
+        }
+    }
+    let sentence = &body[start..=q];
+    let lines: Vec<&str> = sentence.lines().filter(|l| !l.trim().is_empty()).collect();
+    let keep = &lines[lines.len().saturating_sub(2)..];
+    let out = clip(&keep.join(" "), 200);
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+/// `YYYY-MM-DDTHH:MM:SS[.fraction](Z|±HH:MM)` to epoch seconds.
+pub fn parse_rfc3339(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    if b.len() < 20 || !s.is_ascii() {
+        return None;
+    }
+    let num = |from: usize, to: usize| -> Option<i64> {
+        let part = s.get(from..to)?;
+        if part.bytes().all(|c| c.is_ascii_digit()) {
+            part.parse().ok()
+        } else {
+            None
+        }
+    };
+    if b[4] != b'-' || b[7] != b'-' || b[10] != b'T' || b[13] != b':' || b[16] != b':' {
+        return None;
+    }
+    let (y, mo, d) = (num(0, 4)?, num(5, 7)?, num(8, 10)?);
+    let (h, mi, sec) = (num(11, 13)?, num(14, 16)?, num(17, 19)?);
+    let mut i = 19;
+    if b[i] == b'.' {
+        i += 1;
+        let from = i;
+        while i < b.len() && b[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i == from {
+            return None;
+        }
+    }
+    let offset = match b.get(i)? {
+        b'Z' if i + 1 == b.len() => 0,
+        sign @ (b'+' | b'-') if i + 6 == b.len() && b[i + 3] == b':' => {
+            let (oh, om) = (num(i + 1, i + 3)?, num(i + 4, i + 6)?);
+            if oh > 23 || om > 59 {
+                return None;
+            }
+            let secs = oh * 3600 + om * 60;
+            if *sign == b'+' {
+                secs
+            } else {
+                -secs
+            }
+        }
+        _ => return None,
+    };
+    let dim = match mo {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 => 29,
+        2 => 28,
+        _ => return None,
+    };
+    if d < 1 || d > dim || h > 23 || mi > 59 || sec > 60 {
+        return None;
+    }
+    // Days from civil (Howard Hinnant).
+    let y2 = if mo <= 2 { y - 1 } else { y };
+    let era = y2.div_euclid(400);
+    let yoe = y2 - era * 400;
+    let mp = (mo + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400 + h * 3600 + mi * 60 + sec - offset)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::tempdir;
+    use serde_json::json;
+    use std::io::Cursor;
+
+    fn write(dir: &Path, name: &str, lines: &[Value]) -> PathBuf {
+        let p = dir.join(name);
+        let mut s = String::new();
+        for l in lines {
+            s.push_str(&l.to_string());
+            s.push('\n');
+        }
+        std::fs::write(&p, s).unwrap();
+        p
+    }
+
+    fn assistant(text: &str) -> Value {
+        json!({"type":"assistant","timestamp":"2026-12-04T14:20:00.000Z",
+               "message":{"content":[{"type":"text","text":text}]}})
+    }
+
+    #[test]
+    fn tail_reads_last_reply_and_question() {
+        let d = tempdir();
+        let text = "I've regenerated the endpoint table.\n\nShould I mark the old ones deprecated, or remove them from the reference?\n⟦mission: update API reference⟧ ⟦state: needs-you⟧ ⟦next: approve the new endpoint table⟧";
+        let p = write(d.path(), "s.jsonl", &[assistant(text)]);
+        let t = read_tail(&p);
+        let r = t.last_reply.unwrap();
+        assert!(r.ends_with("reference?"));
+        assert!(!r.contains('⟦'));
+        assert_eq!(t.last_reply_at, Some(1796394000));
+        assert_eq!(
+            t.question.as_deref(),
+            Some("Should I mark the old ones deprecated, or remove them from the reference?")
+        );
+    }
+
+    #[test]
+    fn footer_only_reply_is_skipped() {
+        let d = tempdir();
+        let real = "Should I remove the old endpoints?\n⟦state: needs-you⟧";
+        let footer = "⟦mission: m⟧ ⟦state: needs-you⟧ ⟦next: n⟧";
+        let mut later = assistant(footer);
+        later["timestamp"] = json!("2026-12-04T14:25:00.000Z");
+        let p = write(d.path(), "s.jsonl", &[assistant(real), later]);
+        let t = read_tail(&p);
+        assert_eq!(
+            t.last_reply.as_deref(),
+            Some("Should I remove the old endpoints?")
+        );
+        assert_eq!(
+            t.question.as_deref(),
+            Some("Should I remove the old endpoints?")
+        );
+        // The time is the used reply's, not the footer-only entry's.
+        assert_eq!(t.last_reply_at, Some(1796394000));
+    }
+
+    #[test]
+    fn pending_tool_without_result() {
+        let d = tempdir();
+        let use_ = json!({"type":"assistant","message":{"content":[
+            {"type":"tool_use","id":"t1","name":"Bash","input":{"command":"npm run migrate"}}]}});
+        let p = write(d.path(), "s.jsonl", std::slice::from_ref(&use_));
+        assert_eq!(
+            read_tail(&p).pending_tool,
+            Some(PendingTool {
+                tool: "Bash".into(),
+                input: "npm run migrate".into()
+            })
+        );
+        let res = json!({"type":"user","message":{"content":[
+            {"type":"tool_result","tool_use_id":"t1","content":"ok"}]}});
+        let p = write(d.path(), "s2.jsonl", &[use_, res]);
+        assert_eq!(read_tail(&p).pending_tool, None);
+    }
+
+    struct Guard {
+        inner: Cursor<Vec<u8>>,
+        read: u64,
+    }
+    impl Read for Guard {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.inner.read(out)?;
+            self.read += n as u64;
+            assert!(self.read <= TAIL_BYTES + 1, "read past the tail bound");
+            Ok(n)
+        }
+    }
+    impl Seek for Guard {
+        fn seek(&mut self, p: SeekFrom) -> std::io::Result<u64> {
+            self.inner.seek(p)
+        }
+    }
+
+    #[test]
+    fn tail_reads_at_most_256k() {
+        let filler =
+            "{\"type\":\"user\",\"message\":{\"content\":\"filler line for the size test\"}}\n";
+        let mut data = filler.repeat(50 * 1024 * 1024 / filler.len());
+        data.push_str(&assistant("the final words").to_string());
+        data.push('\n');
+        let t = read_tail_from(Guard {
+            inner: Cursor::new(data.into_bytes()),
+            read: 0,
+        });
+        assert_eq!(t.last_reply.as_deref(), Some("the final words"));
+    }
+
+    #[test]
+    fn odd_input_does_not_panic() {
+        // A multibyte char split at the seek point, non-UTF-8, a cut last line.
+        let mut data = Vec::new();
+        data.extend("é".repeat(TAIL_BYTES as usize).as_bytes());
+        data.push(b'\n');
+        data.extend([0xff, 0xfe, b'\n']);
+        data.extend(assistant("kept").to_string().as_bytes());
+        data.extend(b"\n{\"type\":\"assistant\",\"mess");
+        let t = read_tail_from(Cursor::new(data));
+        assert_eq!(t.last_reply.as_deref(), Some("kept"));
+        let d = tempdir();
+        assert_eq!(read_tail(d.path()), Tail::default());
+        assert_eq!(read_tail(&d.path().join("missing")), Tail::default());
+        assert_eq!(first_prompt(d.path()), None);
+        assert_eq!(first_prompt(&d.path().join("missing")), None);
+        // One huge line is skipped, not fatal.
+        let p = d.path().join("huge.jsonl");
+        let mut big = "x".repeat(1_000_000);
+        big.push('\n');
+        big.push_str(&assistant("after").to_string());
+        std::fs::write(&p, big).unwrap();
+        assert_eq!(read_tail(&p).last_reply.as_deref(), Some("after"));
+    }
+
+    #[test]
+    fn long_reply_keeps_the_end() {
+        let d = tempdir();
+        let text = format!("{}END", "a".repeat(3000));
+        let p = write(d.path(), "s.jsonl", &[assistant(&text)]);
+        let r = read_tail(&p).last_reply.unwrap();
+        assert_eq!(r.chars().count(), 2000);
+        assert!(r.starts_with('…') && r.ends_with("END"));
+    }
+
+    #[test]
+    fn first_prompt_like_menu() {
+        let d = tempdir();
+        let p = write(
+            d.path(),
+            "s.jsonl",
+            &[
+                json!({"type":"user","isMeta":true,"message":{"content":"<command-name>/clear</command-name>"}}),
+                json!({"type":"user","message":{"content":[{"type":"text","text":"Διόρθωσε το τεστ επανασύνδεσης στο api, αποτυγχάνει κάθε δεύτερη φορά που τρέχει"}]}}),
+            ],
+        );
+        assert_eq!(
+            first_prompt(&p).as_deref(),
+            Some("Διόρθωσε το τεστ επανασύνδεσης στο api, αποτυγχάνει κάθε δε…")
+        );
+    }
+
+    #[test]
+    fn question_rules() {
+        assert_eq!(question_of("All done."), None);
+        assert_eq!(question_of("Look:\n```\nx = a ? b : c\n```\nok"), None);
+        assert_eq!(question_of("Done. Want A? Or B?").as_deref(), Some("Or B?"));
+        assert_eq!(
+            question_of("Intro.\n\nline one\nline two\nline three?").as_deref(),
+            Some("line two line three?")
+        );
+    }
+
+    #[test]
+    fn rfc3339() {
+        assert_eq!(parse_rfc3339("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(
+            parse_rfc3339("2026-12-04T14:20:00.123+01:00"),
+            Some(1796390400)
+        );
+        assert_eq!(parse_rfc3339("yesterday"), None);
+        assert_eq!(parse_rfc3339("2026-13-04T14:20:00Z"), None);
+        assert_eq!(parse_rfc3339("2026-12-04T14:20:00"), None);
+    }
+
+    #[test]
+    fn locate_rules() {
+        let d = tempdir();
+        let proj = d.path().join("projects");
+        std::fs::create_dir_all(proj.join("b")).unwrap();
+        std::fs::create_dir_all(proj.join("a")).unwrap();
+        std::fs::write(proj.join("b/s1.jsonl"), "").unwrap();
+        std::fs::write(proj.join("a/s1.jsonl"), "").unwrap();
+        assert_eq!(locate(d.path(), "s1", None), Some(proj.join("a/s1.jsonl")));
+        let rec = proj.join("b/s1.jsonl");
+        assert_eq!(locate(d.path(), "s1", rec.to_str()), Some(rec));
+        assert_eq!(
+            locate(d.path(), "s1", Some("/nope")),
+            Some(proj.join("a/s1.jsonl"))
+        );
+        assert_eq!(locate(d.path(), "../s1", None), None);
+        assert_eq!(locate(d.path(), "s2", None), None);
+    }
+}

@@ -25,7 +25,10 @@ impl Config {
                 continue;
             }
             let value = line[eq + 1..].trim_start_matches(is_space);
-            let value = value.split('#').next().unwrap_or("");
+            let value = match value.find('#') {
+                Some(i) => value[..i].trim_end_matches(is_space),
+                None => value,
+            };
             let value: String = value
                 .chars()
                 .filter(|c| !matches!(c, '"' | '\'' | ' ' | '\r'))
@@ -77,5 +80,26 @@ mod tests {
             Config::parse("stale_minutes=1x").num("stale_minutes", 15),
             15
         );
+    }
+
+    #[test]
+    fn missing_file_is_empty() {
+        let d = crate::testutil::tempdir();
+        let c = Config::load(d.path());
+        assert_eq!(c.get("notify"), None);
+        assert_eq!(c.num("stale_minutes", 15), 15);
+        std::fs::write(d.path().join("config"), "notify=slack\nstale_minutes=3\n").unwrap();
+        let c = Config::load(d.path());
+        assert_eq!(c.get("notify"), Some("slack"));
+        assert_eq!(c.num("stale_minutes", 15), 3);
+    }
+
+    #[test]
+    fn tabs_like_bash() {
+        let c = Config::parse("a=x\t# c\nb=x\ty\n\tc\t=\tz\nf=1\t\n");
+        assert_eq!(c.get("a"), Some("x"));
+        assert_eq!(c.get("b"), Some("x\ty"));
+        assert_eq!(c.get("c"), Some("z"));
+        assert_eq!(c.get("f"), Some("1\t"));
     }
 }

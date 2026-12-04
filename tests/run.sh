@@ -160,6 +160,62 @@ printf '[]' >"$T/empty.json"
 check "no sessions" "$(HOME="$H" FAKE_AGENTS="$T/empty.json" WATCHKEEPER_CLAUDE="$T/bin/claude" "$MENU" | head -1)" "⚓"
 check "old Claude Code" "$(HOME="$H" WATCHKEEPER_CLAUDE=/usr/bin/false "$MENU" | head -1)" "⚓ !"
 
+# ---------------------------------------------------------------- sessions parity with the menu
+# `watchkeeper sessions --json` must tell the same story as the menu: the title
+# counts and one row per session (group, minutes, folder, mission). Deliberate
+# differences it does not compare:
+#   - the order inside a group (Decision 1: the menu keeps `claude agents` order);
+#   - the age of a ⏳ row (the menu shows one for a file that says working while
+#     the agent isn't busy, never for ⚙️; the JSON can't tell them apart), so the
+#     minutes of group 4 rows are blanked on both sides;
+#   - the file fallback when `claude` fails (Decision 3: the menu shows a problem);
+#   - WATCHKEEPER_NOW in the hook (the hook always uses the clock).
+if [ -z "${WATCHKEEPER_BIN:-}" ]; then
+  echo "skip: sessions parity needs WATCHKEEPER_BIN"
+else
+  # The menu title rebuilt from the JSON: ✋ group 1, ✅ 2, ⚙️ 4, 💤 3, 🕸 stale.
+  json_title() {
+    jq -r '. as $all | def n($g): $all | map(select(.group == $g)) | length;
+           [[n(1), "\u270b"], [n(2), "\u2705"], [n(4), "\u2699\ufe0f"], [n(3), "\ud83d\udca4"]]
+           | map(select(.[0] > 0) | "\(.[1])\(.[0])") as $parts
+           | ($all | map(select(.stale)) | length) as $stale
+           | ($parts + (if $stale > 0 then ["\ud83d\udd78\($stale)"] else [] end)) | join(" ") | if . == "" then "\u2693" else . end'
+  }
+  # The JSON as group|minutes|folder|mission, the mission as the menu prints it.
+  json_rows() {  # json_rows NOW
+    jq -r --argjson now "$1" 'def clean: gsub("[[:cntrl:]]"; " ") | gsub("[|]"; "∣");
+      .[] | [.group, (if .group == 4 or .since == null then "" else (($now - .since) / 60 | floor) end), (.folder | clean),
+             ((if .reason == "permission" then "permission? · " else "" end) + (.mission | clean))]
+      | map(tostring) | join("|")'
+  }
+  # The menu session lines (between the first two "---") as group|minutes|folder|mission.
+  menu_rows() {
+    awk 'NR <= 2 { next } /^---$/ { exit } { print }' | grep -v '^--' | jq -Rr '
+      . as $line | sub(" \\| font=Menlo size=12.*$"; "") as $body | $body[0:1] as $icon | ($body | sub("^[^ ]+ "; "")) as $rest
+      | (if ($rest | test("^[0-9]+h[0-9]{2}m  ")) then ($rest | capture("^(?<h>[0-9]+)h(?<m>[0-9]{2})m  (?<r>.*)$") | [((.h | tonumber) * 60 + (.m | tonumber)), .r])
+         elif ($rest | test("^[0-9]+m  ")) then ($rest | capture("^(?<m>[0-9]+)m  (?<r>.*)$") | [(.m | tonumber), .r])
+         else [null, $rest] end) as [$min, $r]
+      | (if $icon == "✋" or $icon == "⛔" then 1 elif $icon == "✅" then 2 elif $icon == "💤" then 3
+         elif $icon == "⚙" then 4 elif $icon == "⏳" then (if ($line | test("color=#c80")) then 3 else 4 end) else 4 end) as $group
+      | ($r | split(" · ")) as $parts
+      | [$group, (if $group == 4 or $min == null then "" else $min end), $parts[0], ($parts[1:] | join(" · "))] | map(tostring) | join("|")'
+  }
+  parity() {  # parity NAME HOME DATA CLAUDE AGENTS NOW EXPECTED_TITLE
+    local menu_out json_out
+    menu_out=$(HOME="$2" WATCHKEEPER_DIR="$3" WATCHKEEPER_CLAUDE="$4" FAKE_AGENTS="$5" WATCHKEEPER_NOW="$6" "$MENU")
+    json_out=$(HOME="$2" WATCHKEEPER_DIR="$3" WATCHKEEPER_CLAUDE="$4" FAKE_AGENTS="$5" WATCHKEEPER_NOW="$6" "$WATCHKEEPER_BIN" sessions --json)
+    check "$1: menu title" "$(head -1 <<<"$menu_out")" "$7"
+    check "$1: title from the JSON" "$(json_title <<<"$json_out")" "$(head -1 <<<"$menu_out")"
+    check "$1: same rows" "$(json_rows "$6" <<<"$json_out" | LC_ALL=C sort)" "$(menu_rows <<<"$menu_out" | LC_ALL=C sort)"
+    check "$1: rows are not empty" "$([ -n "$(menu_rows <<<"$menu_out")" ] && echo rows || echo none)" "rows"
+  }
+  rm -f "$WATCHKEEPER_DIR/config"
+  parity "parity (menu fixture)" "$H" "$WATCHKEEPER_DIR" "$T/bin/claude" "$T/agents.json" "$now" "✋2 ✅1 ⚙️2 🕸1"
+  cp -R tests/fixtures/design "$T/design"
+  NOW_D=$(sed -n 's/^WATCHKEEPER_NOW=//p' "$T/design/fixture.env")
+  parity "parity (design fixture)" "$T/design/home" "$T/design/wk" "$T/bin/claude" "$T/design/agents.json" "$NOW_D" "✋3 ✅2 ⚙️2 💤1 🕸4"
+fi
+
 # ---------------------------------------------------------------- notifications
 D=scripts/dispatch.sh; L=scripts/logbook.sh; W="$WATCHKEEPER_DIR"
 mkdir -p "$T/fake"
@@ -389,6 +445,45 @@ reset_out; HOME="$H" "$MENU" copy-resume '../x'
 check "menu: unsafe id copies nothing" "$([ -e "$FAKE_OUT/pbcopy.out" ] && echo copied || echo none)" "none"
 HOME="$H" "$MENU" log 'x; rm'
 check "menu: bad day opens nothing" "$([ -e "$FAKE_OUT/open.out" ] && echo opened || echo none)" "none"
+
+# ---------------------------------------------------------------- config get/set parity (native binary only)
+if [ -n "${WATCHKEEPER_BIN:-}" ]; then
+  CW="$T/cfgwk"; rm -rf "$CW"; mkdir -p "$CW"
+  printf '\tnotify = "desktop,slack"\t# both\r\nstale_minutes=20 # x\nquiet_hours=22-8\nodd=a\tb\n' >"$CW/config"
+  cfgbash() {  # cfgbash KEY DEFAULT: what the bash scripts read
+    ( WATCHKEEPER_DIR="$CW"; . scripts/lib.sh; conf "$@" )
+  }
+  cfgbin() { WATCHKEEPER_DIR="$CW" "$WATCHKEEPER_BIN" config "$@"; }
+  while IFS='|' read -r k d; do
+    check "config get $k matches conf" "$(cfgbin get "$k")" "$(cfgbash "$k" "$d")"
+  done <<'KEYS'
+stale_minutes|15
+enforce_footer|0
+notify|desktop
+notify_after|10
+notify_repeat|30,90
+notify_done|0
+notify_detail|mission
+notify_daily_max|20
+quiet_hours|
+logbook_after|60
+logbook_days|30
+logbook_summary|basic
+KEYS
+  cfgbin set notify slack; cfgbin set quiet_hours 22:00-07:00
+  check "config set notify read by conf" "$(cfgbash notify desktop)" "slack"
+  check "config set quiet_hours read by conf" "$(cfgbash quiet_hours '')" "22-7"
+  check "config set keeps the comment" "$(grep -c '# both' "$CW/config")" "1"
+  check "config set keeps unknown lines" "$(grep -c '^odd=' "$CW/config")" "1"
+  cp "$CW/config" "$T/cfg.before"
+  cfgbin set stale_minutes "5 6" 2>/dev/null
+  check "refused config set exits 1" "$?" "1"
+  check "refused config set leaves the file" "$(cmp "$T/cfg.before" "$CW/config" && echo same)" "same"
+  cfgbin set notify macos; check "config set notify macos exits 0" "$?" "0"
+  check "channels reads macos as desktop" "$( WATCHKEEPER_DIR="$CW"; . scripts/lib.sh; channels )" "desktop"
+else
+  echo "skip: config parity (needs WATCHKEEPER_BIN)"
+fi
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" = 0 ]

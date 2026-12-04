@@ -51,7 +51,7 @@ command -v "$CLAUDE" >/dev/null || problem "Claude Code not found" "Install it, 
 json=$("$CLAUDE" agents --json 2>/dev/null) && jq -e 'type == "array"' <<<"$json" >/dev/null 2>&1 \
   || problem "This Claude Code version can't list sessions" "Update it: run  claude update  in a terminal."
 
-now=$(date +%s)
+now=${WATCHKEEPER_NOW:-$(date +%s)}
 
 age() {  # seconds epoch -> "7m" / "2h05m"
   local m=$(( (now - $1) / 60 ))

@@ -1,0 +1,2 @@
+{"type":"user","timestamp":"2025-12-04T11:10:00Z","message":{"content":"update the API reference"}}
+{"type":"assistant","timestamp":"2025-12-04T11:19:55Z","message":{"content":[{"type":"text","text":"I've regenerated the endpoint table from the new routes.\n\nShould I mark the old ones deprecated, or remove them from the reference?"}]}}

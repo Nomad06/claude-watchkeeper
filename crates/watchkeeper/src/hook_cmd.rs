@@ -4,8 +4,10 @@ use serde_json::{Map, Value};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use wk_core::proc::{self, RunError};
 use wk_core::{config::Config, events, hook, paths, terminal};
 
+const PROBE: std::time::Duration = std::time::Duration::from_millis(250);
 const MAX_STDIN: u64 = 16 << 20;
 const FOOTER_RULE: &str = include_str!("footer_rule.txt");
 const BLOCK: &str = "{\"decision\":\"block\",\"reason\":\"Add the session status footer line (⟦mission: …⟧ ⟦state: …⟧ ⟦next: …⟧) and nothing else.\"}\n";
@@ -71,26 +73,19 @@ fn read_input() -> Option<Vec<u8>> {
     Some(buf)
 }
 
-fn run_capture(cmd: &str, args: &[&str]) -> Option<String> {
-    let out = Command::new(cmd)
-        .args(args)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    Some(String::from_utf8_lossy(&out.stdout).into_owned())
-}
-
 fn find_tty() -> Option<String> {
     let mut pid = unsafe { libc::getppid() } as i64;
     for _ in 0..3 {
         if pid <= 1 {
             break;
         }
-        let out = run_capture("ps", &["-o", "tty=,ppid=", "-p", &pid.to_string()])?;
+        let args = ["-o", "tty=,ppid=", "-p", &pid.to_string()];
+        let out = match proc::run("/bin/ps", &args, PROBE) {
+            Err(RunError::NotFound) => proc::run("/usr/bin/ps", &args, PROBE),
+            r => r,
+        }
+        .ok()?;
+        let out = String::from_utf8_lossy(&out);
         let mut it = out.split_whitespace();
         let tty = it.next().unwrap_or("");
         if !tty.is_empty() && tty != "??" && tty != "?" {
@@ -105,8 +100,9 @@ fn terminal_value() -> Map<String, Value> {
     let mut m = terminal::terminal_info(&|k| std::env::var(k).ok(), find_tty());
     if env_nonempty("TMUX").is_some() {
         if let Some(pane) = env_nonempty("TMUX_PANE") {
-            if let Some(out) = run_capture("tmux", &["display-message", "-p", "-t", &pane, "#S:#I"])
-            {
+            let args = ["display-message", "-p", "-t", &pane, "#S:#I"];
+            if let Ok(out) = proc::run("tmux", &args, PROBE) {
+                let out = String::from_utf8_lossy(&out);
                 let l = out.trim();
                 if !l.is_empty() {
                     m.insert("label".into(), Value::String(format!("tmux {l}")));
@@ -240,6 +236,7 @@ fn run_inner(event: &str) -> Option<()> {
         "SessionStart" => {
             let _ = std::fs::remove_file(root.join("disabled"));
             prune_old(&dir);
+            events::prune(&root, now, Config::load(&root).num("logbook_days", 30));
             if !sdk || forced {
                 out.push_str(FOOTER_RULE);
             }

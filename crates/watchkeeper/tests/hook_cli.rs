@@ -474,3 +474,71 @@ fn no_home_and_no_dir_writes_nothing() {
         assert_eq!(std::fs::read_dir(&cwd).unwrap().count(), 0);
     }
 }
+
+fn fake_bin(dir: &Path, name: &str, body: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = dir.join("fakebin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let p = bin.join(name);
+    std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    )
+}
+
+#[test]
+fn session_start_prunes_events() {
+    let d = tmp();
+    std::fs::write(d.0.join("config"), "logbook_days=30\n").unwrap();
+    let ev = d.0.join("events");
+    std::fs::create_dir_all(&ev).unwrap();
+    std::fs::write(ev.join("2000-01-01.jsonl"), "{}\n").unwrap();
+    std::fs::write(ev.join("9999-12-31.jsonl"), "{}\n").unwrap();
+    std::fs::write(ev.join("notes.txt"), "x").unwrap();
+    run(
+        &d.0,
+        "SessionStart",
+        &input("s-1", serde_json::json!({})),
+        &[],
+    );
+    assert!(!ev.join("2000-01-01.jsonl").exists());
+    assert!(ev.join("9999-12-31.jsonl").exists());
+    assert!(ev.join("notes.txt").exists());
+}
+
+#[test]
+fn tmux_label_times_out() {
+    let d = tmp();
+    let path = fake_bin(&d.0, "tmux", "sleep 5");
+    let t = std::time::Instant::now();
+    let (code, _) = run(
+        &d.0,
+        "SessionStart",
+        &input("s-1", serde_json::json!({})),
+        &[("PATH", &path), ("TMUX", "/x,1,0"), ("TMUX_PANE", "%1")],
+    );
+    assert_eq!(code, 0);
+    assert!(t.elapsed() < std::time::Duration::from_millis(1500));
+    let label = session(&d.0, "s-1")["terminal"]["label"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    assert!(!label.starts_with("tmux"), "{label}");
+}
+
+#[test]
+fn ps_is_not_taken_from_path() {
+    let d = tmp();
+    let marker = d.0.join("ps-ran");
+    let path = fake_bin(&d.0, "ps", &format!("touch '{}'", marker.display()));
+    run(
+        &d.0,
+        "SessionStart",
+        &input("s-1", serde_json::json!({})),
+        &[("PATH", &path)],
+    );
+    assert!(!marker.exists());
+}

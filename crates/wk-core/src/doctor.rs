@@ -1,0 +1,853 @@
+//! The `watchkeeper doctor` checks (spec `states-and-data.md` §7). Every
+//! machine-specific lookup goes through `Probe`, so tests don't need the machine.
+
+use crate::agents::Agent;
+use crate::config::Config;
+use crate::copy;
+use crate::problems::Problem;
+use crate::proc::RunError;
+use crate::sessions::List;
+use serde_json::{Map, Value};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Level {
+    Ok,
+    Info,
+    Warn,
+    Error,
+}
+
+impl Level {
+    pub fn word(self) -> &'static str {
+        match self {
+            Level::Ok => "ok",
+            Level::Info => "info",
+            Level::Warn => "warn",
+            Level::Error => "error",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Check {
+    pub id: &'static str,
+    pub level: Level,
+    pub title: String,
+    pub detail: String,
+    pub fix_command: Option<String>,
+}
+
+impl Check {
+    /// `{id, ok, level, title, detail, fix_command?}`.
+    pub fn to_json(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("id".into(), self.id.into());
+        m.insert("ok".into(), (self.level == Level::Ok).into());
+        m.insert("level".into(), self.level.word().into());
+        m.insert("title".into(), self.title.as_str().into());
+        m.insert("detail".into(), self.detail.as_str().into());
+        if let Some(f) = &self.fix_command {
+            m.insert("fix_command".into(), f.as_str().into());
+        }
+        Value::Object(m)
+    }
+}
+
+/// Runs a program with arguments and gives its stdout.
+pub type RunFn<'a> = &'a dyn Fn(&str, &[&str]) -> Result<Vec<u8>, RunError>;
+
+pub struct Probe<'a> {
+    pub env: &'a dyn Fn(&str) -> Option<String>,
+    pub run: RunFn<'a>,
+    pub exists: &'a dyn Fn(&Path) -> bool,
+    /// An executable regular file.
+    pub executable: &'a dyn Fn(&Path) -> bool,
+    pub mac: bool,
+    pub root: &'a Path,
+    pub home: &'a Path,
+    pub version: &'a str,
+}
+
+fn check(id: &'static str, level: Level, title: &str, detail: &str) -> Check {
+    Check {
+        id,
+        level,
+        title: title.into(),
+        detail: detail.into(),
+        fix_command: None,
+    }
+}
+
+/// `notify` read like `channels()` in `scripts/lib.sh`: `(desktop, slack)`.
+fn channels(cfg: &Config) -> (bool, bool) {
+    let notify = cfg.get("notify").unwrap_or("desktop");
+    let (mut desktop, mut slack) = (false, false);
+    for c in notify.split(',') {
+        match c {
+            "desktop" | "macos" => desktop = true,
+            "slack" => slack = true,
+            _ => {}
+        }
+    }
+    (desktop, slack)
+}
+
+/// `$PATH` entries followed by `extra`, each joined with `name`.
+fn candidates(p: &Probe, name: &str, extra: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = (p.env)("PATH")
+        .unwrap_or_default()
+        .split(':')
+        .filter(|d| !d.is_empty())
+        .map(|d| Path::new(d).join(name))
+        .collect();
+    out.extend(extra.iter().cloned());
+    out
+}
+
+fn claude_check(agents: &Result<Vec<Agent>, Problem>) -> Check {
+    match agents {
+        Ok(_) => check(
+            "claude",
+            Level::Ok,
+            copy::DOCTOR_CLAUDE_OK_TITLE,
+            copy::DOCTOR_CLAUDE_OK_DETAIL,
+        ),
+        Err(p) if p.id == "claude_missing" => check(
+            "claude",
+            Level::Error,
+            copy::CLAUDE_MISSING_TITLE,
+            copy::CLAUDE_MISSING_DETAIL,
+        ),
+        Err(_) => Check {
+            fix_command: Some(copy::CLAUDE_UPDATE.into()),
+            ..check(
+                "claude",
+                Level::Error,
+                copy::CLAUDE_CANNOT_LIST_TITLE,
+                copy::DOCTOR_CLAUDE_CANNOT_LIST_DETAIL,
+            )
+        },
+    }
+}
+
+fn jq_check(p: &Probe) -> Check {
+    let extra = [
+        PathBuf::from("/usr/bin/jq"),
+        PathBuf::from("/opt/homebrew/bin/jq"),
+        PathBuf::from("/usr/local/bin/jq"),
+        p.root.join("bin/jq"),
+    ];
+    match candidates(p, "jq", &extra).iter().find(|c| (p.exists)(c)) {
+        Some(found) => check(
+            "jq",
+            Level::Ok,
+            copy::DOCTOR_JQ_TITLE,
+            &found.display().to_string(),
+        ),
+        None => check(
+            "jq",
+            Level::Error,
+            copy::DOCTOR_JQ_MISSING,
+            copy::DOCTOR_RUN_INSTALLER,
+        ),
+    }
+}
+
+struct Plugin {
+    version: Option<String>,
+    hooks: usize,
+    enabled: bool,
+}
+
+/// The plugin as Claude Code installed it: `installed_plugins.json` gives the
+/// folder, `settings.json` says whether it is switched off.
+fn read_plugin(home: &Path) -> Option<Plugin> {
+    if home.as_os_str().is_empty() {
+        return None;
+    }
+    let claude = home.join(".claude");
+    let text = std::fs::read(claude.join("plugins/installed_plugins.json")).ok()?;
+    let v: Value = serde_json::from_slice(&text).ok()?;
+    let loc = v
+        .get("plugins")?
+        .get(copy::PLUGIN_ID)?
+        .get(0)?
+        .get("installPath")?
+        .as_str()?;
+    let dir = Path::new(loc);
+    let manifest = std::fs::read(dir.join(".claude-plugin/plugin.json")).ok()?;
+    let manifest: Value = serde_json::from_slice(&manifest).ok()?;
+    let version = manifest
+        .get("version")
+        .and_then(Value::as_str)
+        .map(String::from);
+    let hooks = std::fs::read(dir.join("hooks/hooks.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .map_or(0, |h| count_hooks(&h));
+    let off = std::fs::read(claude.join("settings.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|s| s.pointer("/enabledPlugins")?.get(copy::PLUGIN_ID).cloned())
+        == Some(Value::Bool(false));
+    Some(Plugin {
+        version,
+        hooks,
+        enabled: !off,
+    })
+}
+
+/// Every object in a `hooks` array under an event.
+fn count_hooks(v: &Value) -> usize {
+    let Some(events) = v.get("hooks").and_then(Value::as_object) else {
+        return 0;
+    };
+    events
+        .values()
+        .filter_map(Value::as_array)
+        .flatten()
+        .filter_map(|group| group.get("hooks").and_then(Value::as_array))
+        .map(Vec::len)
+        .sum()
+}
+
+fn plugin_check(plugin: &Option<Plugin>) -> Check {
+    match plugin {
+        Some(pl) if !pl.enabled => Check {
+            fix_command: Some(copy::doctor_plugin_enable_fix()),
+            ..check(
+                "plugin",
+                Level::Error,
+                copy::DOCTOR_PLUGIN_OFF_TITLE,
+                copy::DOCTOR_PLUGIN_OFF_DETAIL,
+            )
+        },
+        Some(pl) => check(
+            "plugin",
+            Level::Ok,
+            &copy::doctor_plugin_title(pl.version.as_deref().unwrap_or("?")),
+            &copy::doctor_plugin_hooks(pl.hooks),
+        ),
+        None => check(
+            "plugin",
+            Level::Error,
+            copy::DOCTOR_PLUGIN_MISSING,
+            copy::DOCTOR_RUN_INSTALLER,
+        ),
+    }
+}
+
+fn binary_check(p: &Probe, plugin: &Option<Plugin>) -> Check {
+    let title = copy::doctor_binary_title(p.version);
+    if let Some(pv) = plugin.as_ref().and_then(|pl| pl.version.as_deref()) {
+        if pv != p.version {
+            return check(
+                "binary",
+                Level::Warn,
+                &copy::doctor_binary_mismatch(p.version, pv),
+                copy::DOCTOR_RUN_INSTALLER,
+            );
+        }
+    }
+    let installed = (p.executable)(&p.root.join("bin/watchkeeper"));
+    let detail = if installed {
+        copy::DOCTOR_BINARY_HOOKS
+    } else {
+        copy::DOCTOR_BASH_HOOKS
+    };
+    check("binary", Level::Ok, &title, detail)
+}
+
+fn menu_bar_check(p: &Probe) -> Option<Check> {
+    let apps = [
+        PathBuf::from("/Applications/SwiftBar.app"),
+        p.home.join("Applications/SwiftBar.app"),
+    ];
+    if !p.mac || p.home.as_os_str().is_empty() || !apps.iter().any(|a| (p.exists)(a)) {
+        return None;
+    }
+    let running = (p.run)("/usr/bin/pgrep", &["-x", "SwiftBar"]).is_ok();
+    Some(if running {
+        check(
+            "menu_bar",
+            Level::Ok,
+            copy::DOCTOR_MENU_BAR,
+            copy::DOCTOR_SWIFTBAR_RUNNING,
+        )
+    } else {
+        check(
+            "menu_bar",
+            Level::Warn,
+            copy::DOCTOR_MENU_BAR,
+            copy::DOCTOR_SWIFTBAR_NOT_RUNNING,
+        )
+    })
+}
+
+fn desktop_check(p: &Probe, on: bool) -> Check {
+    let title = if p.mac {
+        copy::DOCTOR_MAC_NOTIFICATIONS
+    } else {
+        copy::DOCTOR_DESKTOP_NOTIFICATIONS
+    };
+    if !on {
+        return check("desktop", Level::Info, title, copy::DOCTOR_OFF);
+    }
+    if !p.mac {
+        let extra = [
+            PathBuf::from("/usr/bin/notify-send"),
+            PathBuf::from("/usr/local/bin/notify-send"),
+        ];
+        if !candidates(p, "notify-send", &extra)
+            .iter()
+            .any(|c| (p.exists)(c))
+        {
+            return check(
+                "desktop",
+                Level::Warn,
+                title,
+                copy::DOCTOR_NOTIFY_SEND_MISSING,
+            );
+        }
+    }
+    check("desktop", Level::Ok, title, copy::DOCTOR_ON)
+}
+
+fn slack_missing() -> Check {
+    check(
+        "slack",
+        Level::Error,
+        copy::DOCTOR_SLACK_MISSING_TITLE,
+        copy::DOCTOR_SLACK_MISSING_DETAIL,
+    )
+}
+
+/// Existence only: the secret's value is never read.
+fn slack_check(p: &Probe) -> Check {
+    let keychain = p.mac && (p.env)("WATCHKEEPER_SECRET_BACKEND").as_deref() != Some("file");
+    if keychain {
+        let args = [
+            "find-generic-password",
+            "-s",
+            "claude-watchkeeper",
+            "-a",
+            "slack-webhook",
+        ];
+        return match (p.run)("security", &args) {
+            Ok(_) => check(
+                "slack",
+                Level::Ok,
+                copy::DOCTOR_SLACK_OK_TITLE,
+                copy::DOCTOR_SLACK_IN_KEYCHAIN,
+            ),
+            Err(_) => slack_missing(),
+        };
+    }
+    let path = p.root.join("secrets/slack-webhook");
+    let Ok(meta) = std::fs::metadata(&path) else {
+        return slack_missing();
+    };
+    if !meta.is_file() {
+        return slack_missing();
+    }
+    if meta.permissions().mode() & 0o077 != 0 {
+        return Check {
+            fix_command: Some(copy::doctor_chmod_fix(&path.display().to_string())),
+            ..check(
+                "slack",
+                Level::Warn,
+                copy::DOCTOR_SLACK_OK_TITLE,
+                copy::DOCTOR_SLACK_FILE_OPEN,
+            )
+        };
+    }
+    check(
+        "slack",
+        Level::Ok,
+        copy::DOCTOR_SLACK_OK_TITLE,
+        copy::DOCTOR_SLACK_IN_FILE,
+    )
+}
+
+/// The checks in spec §7 order.
+pub fn checks(
+    p: &Probe,
+    agents: &Result<Vec<Agent>, Problem>,
+    list: &List,
+    cfg: &Config,
+) -> Vec<Check> {
+    let (desktop, slack) = channels(cfg);
+    let plugin = read_plugin(p.home);
+    let mut out = vec![
+        claude_check(agents),
+        jq_check(p),
+        plugin_check(&plugin),
+        binary_check(p, &plugin),
+    ];
+    out.extend(menu_bar_check(p));
+    out.push(desktop_check(p, desktop));
+    if slack {
+        out.push(slack_check(p));
+    }
+    if let Some(pr) = list
+        .problems
+        .iter()
+        .find(|pr| pr.id == "sessions_before_install")
+    {
+        out.push(check("before_install", Level::Info, &pr.title, &pr.detail));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::problems;
+    use crate::testutil::{tempdir, TempDir};
+    use std::cell::RefCell;
+
+    struct World {
+        dir: TempDir,
+        calls: RefCell<Vec<String>>,
+        mac: bool,
+        env: Vec<(&'static str, String)>,
+        existing: Vec<PathBuf>,
+        executables: Vec<PathBuf>,
+        home_unset: bool,
+        run_ok: bool,
+        version: &'static str,
+    }
+
+    impl World {
+        fn new() -> World {
+            let dir = tempdir();
+            let w = World {
+                dir,
+                calls: RefCell::new(Vec::new()),
+                mac: true,
+                env: vec![("WATCHKEEPER_SECRET_BACKEND", "file".into())],
+                existing: vec![
+                    PathBuf::from("/usr/bin/jq"),
+                    PathBuf::from("/Applications/SwiftBar.app"),
+                ],
+                executables: Vec::new(),
+                home_unset: false,
+                run_ok: true,
+                version: "1.2.3",
+            };
+            let plug = w.dir.path().join("plugin");
+            std::fs::create_dir_all(plug.join(".claude-plugin")).unwrap();
+            std::fs::create_dir_all(plug.join("hooks")).unwrap();
+            std::fs::write(
+                plug.join(".claude-plugin/plugin.json"),
+                r#"{"version":"1.2.3"}"#,
+            )
+            .unwrap();
+            let hook = r#"{"hooks":[{"type":"command","command":"x"}]}"#;
+            std::fs::write(
+                plug.join("hooks/hooks.json"),
+                format!(r#"{{"hooks":{{"A":[{hook}],"B":[{hook},{hook}]}}}}"#),
+            )
+            .unwrap();
+            let mk = w.dir.path().join("home/.claude/plugins");
+            std::fs::create_dir_all(&mk).unwrap();
+            std::fs::write(
+                mk.join("installed_plugins.json"),
+                format!(
+                    r#"{{"version":2,"plugins":{{"{}":[{{"scope":"user","installPath":"{}","version":"1.2.3"}}]}}}}"#,
+                    copy::PLUGIN_ID,
+                    plug.display()
+                ),
+            )
+            .unwrap();
+            w
+        }
+
+        fn root(&self) -> PathBuf {
+            self.dir.path().join("wk")
+        }
+
+        fn secret(&self, mode: u32) {
+            let d = self.root().join("secrets");
+            std::fs::create_dir_all(&d).unwrap();
+            let f = d.join("slack-webhook");
+            std::fs::write(&f, "x").unwrap();
+            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+
+        fn go(&self, agents: Result<Vec<Agent>, Problem>, list: &List, cfg: &str) -> Vec<Check> {
+            let env = |k: &str| {
+                self.env
+                    .iter()
+                    .find(|(n, _)| *n == k)
+                    .map(|(_, v)| v.clone())
+            };
+            let run = |prog: &str, args: &[&str]| {
+                self.calls
+                    .borrow_mut()
+                    .push(format!("{prog} {}", args.join(" ")));
+                if self.run_ok {
+                    Ok(Vec::new())
+                } else {
+                    Err(RunError::Failed)
+                }
+            };
+            let exists = |p: &Path| self.existing.iter().any(|e| e == p);
+            let executable = |p: &Path| self.executables.iter().any(|e| e == p);
+            let root = self.root();
+            let home = if self.home_unset {
+                PathBuf::new()
+            } else {
+                self.dir.path().join("home")
+            };
+            let probe = Probe {
+                env: &env,
+                run: &run,
+                exists: &exists,
+                executable: &executable,
+                mac: self.mac,
+                root: &root,
+                home: &home,
+                version: self.version,
+            };
+            checks(&probe, &agents, list, &Config::parse(cfg))
+        }
+    }
+
+    fn no_list() -> List {
+        List {
+            sessions: Vec::new(),
+            problems: Vec::new(),
+        }
+    }
+
+    fn ids(c: &[Check]) -> Vec<&'static str> {
+        c.iter().map(|c| c.id).collect()
+    }
+
+    fn find<'a>(c: &'a [Check], id: &str) -> &'a Check {
+        c.iter().find(|c| c.id == id).unwrap()
+    }
+
+    #[test]
+    fn all_ok_mac() {
+        let w = World::new();
+        w.secret(0o600);
+        let list = List {
+            sessions: Vec::new(),
+            problems: vec![problems::before_install(1)],
+        };
+        let c = w.go(Ok(Vec::new()), &list, "notify=desktop,slack");
+        assert_eq!(
+            ids(&c),
+            [
+                "claude",
+                "jq",
+                "plugin",
+                "binary",
+                "menu_bar",
+                "desktop",
+                "slack",
+                "before_install"
+            ]
+        );
+        for x in &c {
+            if x.id == "before_install" {
+                assert_eq!(x.level, Level::Info);
+                assert_eq!(x.title, "1 session started before install");
+            } else {
+                assert_eq!(x.level, Level::Ok, "{}", x.id);
+            }
+        }
+        let words: Vec<(String, String)> = c
+            .iter()
+            .take(7)
+            .map(|x| (x.title.clone(), x.detail.clone()))
+            .collect();
+        let want = [
+            ("Claude Code lists sessions", "claude agents"),
+            ("jq", "/usr/bin/jq"),
+            ("plugin watchkeeper 1.2.3", "3 hooks"),
+            ("watchkeeper 1.2.3", "hooks run in bash"),
+            ("menu bar", "SwiftBar is running"),
+            ("Mac notifications", "on"),
+            ("Slack link", "in a secret file"),
+        ];
+        for (got, w) in words.iter().zip(want) {
+            assert_eq!((got.0.as_str(), got.1.as_str()), w);
+        }
+    }
+
+    #[test]
+    fn claude_missing_and_bad_shape() {
+        let w = World::new();
+        let c = w.go(Err(problems::claude_missing()), &no_list(), "");
+        let x = find(&c, "claude");
+        assert_eq!(x.level, Level::Error);
+        assert_eq!(x.title, "Claude Code not found");
+        assert_eq!(
+            x.detail,
+            "Install it, then run the watchkeeper installer again."
+        );
+        assert!(x.fix_command.is_none());
+        let c = w.go(Err(problems::claude_cannot_list()), &no_list(), "");
+        let x = find(&c, "claude");
+        assert_eq!(x.level, Level::Error);
+        assert_eq!(x.title, "Claude Code can't list sessions");
+        assert_eq!(x.detail, "Update Claude Code, then run the checks again.");
+        assert_eq!(x.fix_command.as_deref(), Some("claude update"));
+    }
+
+    #[test]
+    fn slack_link_existence_only() {
+        let w = World::new();
+        let cfg = "notify=slack";
+        // File backend, no file.
+        let c = w.go(Ok(Vec::new()), &no_list(), cfg);
+        let x = find(&c, "slack");
+        assert_eq!(x.level, Level::Error);
+        assert_eq!(x.title, "Slack link is missing");
+        assert_eq!(
+            x.detail,
+            "Run the installer with --notifications to connect it again."
+        );
+        // Mode 0644.
+        w.secret(0o644);
+        let c = w.go(Ok(Vec::new()), &no_list(), cfg);
+        let x = find(&c, "slack");
+        assert_eq!(x.level, Level::Warn);
+        assert_eq!(x.title, "Slack link");
+        assert_eq!(x.detail, "the secret file can be read by others");
+        assert_eq!(
+            x.fix_command.as_deref(),
+            Some(format!("chmod 600 {}/secrets/slack-webhook", w.root().display()).as_str())
+        );
+        // Keychain on a Mac without the file backend.
+        let mut k = World::new();
+        k.env.clear();
+        let c = k.go(Ok(Vec::new()), &no_list(), cfg);
+        let x = find(&c, "slack");
+        assert_eq!((x.level, x.detail.as_str()), (Level::Ok, "in Keychain"));
+        k.run_ok = false;
+        let c = k.go(Ok(Vec::new()), &no_list(), cfg);
+        assert_eq!(find(&c, "slack").level, Level::Error);
+        for w in [&w, &k] {
+            for call in w.calls.borrow().iter() {
+                assert!(!call.split(' ').any(|a| a == "-w"), "{call}");
+            }
+        }
+        assert!(k.calls.borrow().contains(
+            &"security find-generic-password -s claude-watchkeeper -a slack-webhook".to_string()
+        ));
+    }
+
+    #[test]
+    fn linux_wording() {
+        let mut w = World::new();
+        w.mac = false;
+        w.existing.push(PathBuf::from("/usr/bin/notify-send"));
+        w.secret(0o600);
+        let c = w.go(Ok(Vec::new()), &no_list(), "notify=desktop,slack");
+        assert!(!ids(&c).contains(&"menu_bar"));
+        let d = find(&c, "desktop");
+        assert_eq!(
+            (d.title.as_str(), d.level),
+            ("Desktop notifications", Level::Ok)
+        );
+        assert_eq!(find(&c, "slack").detail, "in a secret file");
+        w.existing.retain(|p| !p.ends_with("notify-send"));
+        let c = w.go(Ok(Vec::new()), &no_list(), "");
+        let d = find(&c, "desktop");
+        assert_eq!(d.level, Level::Warn);
+        assert_eq!(d.detail, "notify-send is missing");
+    }
+
+    #[test]
+    fn swiftbar_check_only_when_installed() {
+        let mut w = World::new();
+        w.existing.retain(|p| !p.ends_with("SwiftBar.app"));
+        let c = w.go(Ok(Vec::new()), &no_list(), "");
+        assert!(!ids(&c).contains(&"menu_bar"));
+        // Installed in the home folder, not running.
+        w.existing
+            .push(w.dir.path().join("home/Applications/SwiftBar.app"));
+        w.run_ok = false;
+        let c = w.go(Ok(Vec::new()), &no_list(), "");
+        let x = find(&c, "menu_bar");
+        assert_eq!(x.level, Level::Warn);
+        assert_eq!(x.title, "menu bar");
+        assert_eq!(
+            x.detail,
+            "SwiftBar is not running. Open it from Applications."
+        );
+        assert_eq!(*w.calls.borrow(), ["/usr/bin/pgrep -x SwiftBar"]);
+    }
+
+    #[test]
+    fn version_mismatch_warns() {
+        let mut w = World::new();
+        w.version = "9.9.9";
+        let c = w.go(Ok(Vec::new()), &no_list(), "");
+        let x = find(&c, "binary");
+        assert_eq!(x.level, Level::Warn);
+        assert_eq!(x.title, "watchkeeper 9.9.9 doesn't match the plugin 1.2.3");
+        assert_eq!(x.detail, "Run the watchkeeper installer again.");
+        // No plugin: an error for the plugin, no compare for the binary.
+        std::fs::remove_dir_all(w.dir.path().join("home/.claude")).unwrap();
+        let c = w.go(Ok(Vec::new()), &no_list(), "");
+        let p = find(&c, "plugin");
+        assert_eq!(p.level, Level::Error);
+        assert_eq!(p.title, "watchkeeper plugin not found");
+        assert_eq!(p.detail, "Run the watchkeeper installer again.");
+        assert_eq!(find(&c, "binary").level, Level::Ok);
+    }
+
+    #[test]
+    fn plugin_installed_enabled_is_ok() {
+        let w = World::new();
+        let settings = w.dir.path().join("home/.claude/settings.json");
+        // No settings file, then an explicit true: both are on.
+        let c = w.go(Ok(Vec::new()), &no_list(), "");
+        assert_eq!(find(&c, "plugin").level, Level::Ok);
+        std::fs::write(
+            &settings,
+            format!(r#"{{"enabledPlugins":{{"{}":true}}}}"#, copy::PLUGIN_ID),
+        )
+        .unwrap();
+        let c = w.go(Ok(Vec::new()), &no_list(), "");
+        assert_eq!(find(&c, "plugin").level, Level::Ok);
+        // A missing key is on too.
+        std::fs::write(&settings, r#"{"enabledPlugins":{"other@x":false}}"#).unwrap();
+        let c = w.go(Ok(Vec::new()), &no_list(), "");
+        assert_eq!(find(&c, "plugin").level, Level::Ok);
+    }
+
+    #[test]
+    fn plugin_explicit_false_is_off() {
+        let w = World::new();
+        std::fs::write(
+            w.dir.path().join("home/.claude/settings.json"),
+            format!(r#"{{"enabledPlugins":{{"{}":false}}}}"#, copy::PLUGIN_ID),
+        )
+        .unwrap();
+        let c = w.go(Ok(Vec::new()), &no_list(), "");
+        let x = find(&c, "plugin");
+        assert_eq!(x.level, Level::Error);
+        assert_eq!(x.title, "plugin watchkeeper is off");
+        assert_eq!(x.detail, "Switch it on again.");
+        assert_eq!(
+            x.fix_command.as_deref(),
+            Some("claude plugin enable watchkeeper@claude-watchkeeper")
+        );
+    }
+
+    #[test]
+    fn plugin_marketplace_only_is_missing() {
+        let w = World::new();
+        let plugins = w.dir.path().join("home/.claude/plugins");
+        std::fs::remove_file(plugins.join("installed_plugins.json")).unwrap();
+        std::fs::write(
+            plugins.join("known_marketplaces.json"),
+            r#"{"claude-watchkeeper":{"installLocation":"/nowhere"}}"#,
+        )
+        .unwrap();
+        let c = w.go(Ok(Vec::new()), &no_list(), "");
+        let x = find(&c, "plugin");
+        assert_eq!(x.level, Level::Error);
+        assert_eq!(x.title, "watchkeeper plugin not found");
+        // Bad JSON and a missing key give the same answer.
+        std::fs::write(plugins.join("installed_plugins.json"), "{").unwrap();
+        let c = w.go(Ok(Vec::new()), &no_list(), "");
+        assert_eq!(find(&c, "plugin").title, "watchkeeper plugin not found");
+        std::fs::write(plugins.join("installed_plugins.json"), r#"{"plugins":{}}"#).unwrap();
+        let c = w.go(Ok(Vec::new()), &no_list(), "");
+        assert_eq!(find(&c, "plugin").title, "watchkeeper plugin not found");
+    }
+
+    #[test]
+    fn binary_hooks_words() {
+        let mut w = World::new();
+        w.executables.push(w.root().join("bin/watchkeeper"));
+        let c = w.go(Ok(Vec::new()), &no_list(), "");
+        let x = find(&c, "binary");
+        assert_eq!(x.level, Level::Ok);
+        assert_eq!(x.title, "watchkeeper 1.2.3");
+        assert_eq!(x.detail, "hooks run in the binary");
+    }
+
+    #[test]
+    fn unset_home_fails_cleanly() {
+        let mut w = World::new();
+        w.home_unset = true;
+        w.existing.push(PathBuf::from("Applications/SwiftBar.app"));
+        let c = w.go(Ok(Vec::new()), &no_list(), "");
+        assert_eq!(find(&c, "plugin").level, Level::Error);
+        assert!(!ids(&c).contains(&"menu_bar"));
+    }
+
+    #[test]
+    fn jq_found_or_missing() {
+        let mut w = World::new();
+        w.existing.clear();
+        let c = w.go(Ok(Vec::new()), &no_list(), "");
+        let x = find(&c, "jq");
+        assert_eq!(x.level, Level::Error);
+        assert_eq!(x.title, "jq is missing");
+        assert_eq!(x.detail, "Run the watchkeeper installer again.");
+        w.existing.push(w.root().join("bin/jq"));
+        let c = w.go(Ok(Vec::new()), &no_list(), "");
+        assert_eq!(
+            find(&c, "jq").detail,
+            format!("{}/bin/jq", w.root().display())
+        );
+    }
+
+    #[test]
+    fn desktop_reads_notify_like_bash() {
+        let w = World::new();
+        let c = w.go(Ok(Vec::new()), &no_list(), "notify=macos");
+        let d = find(&c, "desktop");
+        assert_eq!((d.level, d.detail.as_str()), (Level::Ok, "on"));
+        assert!(!ids(&c).contains(&"slack"));
+        let c = w.go(Ok(Vec::new()), &no_list(), "notify=none");
+        let d = find(&c, "desktop");
+        assert_eq!((d.level, d.detail.as_str()), (Level::Info, "off"));
+        assert_eq!(d.title, "Mac notifications");
+    }
+
+    #[test]
+    fn before_install_shares_words() {
+        let w = World::new();
+        let pr = problems::before_install(3);
+        let list = List {
+            sessions: Vec::new(),
+            problems: vec![pr.clone()],
+        };
+        let c = w.go(Ok(Vec::new()), &list, "");
+        let x = find(&c, "before_install");
+        assert_eq!(x.detail, pr.detail);
+        assert_eq!(x.title, "3 sessions started before install");
+        assert_eq!(x.level, Level::Info);
+    }
+
+    #[test]
+    fn check_json() {
+        let c = Check {
+            id: "slack",
+            level: Level::Warn,
+            title: "t".into(),
+            detail: "d".into(),
+            fix_command: Some("f".into()),
+        };
+        let j = c.to_json();
+        let keys: Vec<&str> = j.as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(
+            keys,
+            ["id", "ok", "level", "title", "detail", "fix_command"]
+        );
+        assert_eq!(j["ok"], false);
+        assert_eq!(j["level"], "warn");
+    }
+}

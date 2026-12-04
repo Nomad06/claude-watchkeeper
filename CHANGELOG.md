@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- The installer downloads the `watchkeeper` command from the GitHub release, checks its SHA-256 and links it into `~/.local/bin`; `--uninstall` removes it. If the download or check fails, the bash scripts keep working.
+- `watchkeeper doctor` (add `--json` for scripts) checks Claude Code, jq, the plugin, the binary, the menu bar, notifications and the Slack link, and prints the command that fixes each problem. It exits 1 when a check fails.
+- `watchkeeper config list`, `get KEY` and `set KEY VALUE` read and change the 12 settings. `set` checks the value, keeps your comments, order and other lines, and writes the file in one step.
+- `watchkeeper status --tmux` and `--prompt` print "needs you", blocked, done and stale counts for tmux and shell prompts from a 10 s cache, refreshed in the background.
+- `watchkeeper status` (add `--all` for every session, `--json` for scripts) and `watchkeeper next` show your sessions and the one that has waited longest, in the terminal.
+- `watchkeeper sessions --json` prints every session in the spec §4 shape.
+- `watchkeeper --version` prints the version. Usage errors exit 1 (not 2).
+- The events log is kept `logbook_days` days (default 30); older day files are removed at SessionStart.
+- The native hook runs `/bin/ps` (not the one on `PATH`) and gives `ps` and `tmux` 250 ms, so a stuck tmux can't stall a session start.
 - **Native hook.** The hook runs as a native binary when one is at `~/.claude/watchkeeper/bin/watchkeeper` (or `WATCHKEEPER_BIN`). Without it, the bash hook runs as before. `WATCHKEEPER_BASH_HOOK=1` forces bash.
 - A native binary that can't start now falls back to the bash hook, and the bash hook clears a session's mute at SessionEnd like the binary does.
 - **Muted sessions.** A session muted with a file at `state/muted/<id>` gets no reminders.

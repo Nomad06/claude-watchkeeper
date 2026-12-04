@@ -111,7 +111,7 @@ Notes:
 - Tests use fake tmux, osascript, wezterm and kitty on PATH that record their arguments.
 - Unsupported terminals: bring the app forward and copy the attach command, and say so.
 - Each session's capabilities.jump names the adapter that works, or null.
-- Wire the SwiftBar plugin's session items to `watchkeeper jump`.
+- `watchkeeper jump <sid|folder>` and `next`, and the agent's `jump` and `open_in_new_tab` ops. The SwiftBar plugin doesn't change: it goes away at M4.
 
 Before you say done: tests pass; give me a manual checklist per terminal to try; PR "M3: jump to session".
 ```

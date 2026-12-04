@@ -1,0 +1,72 @@
+//! User-facing words from spec `states-and-data.md` §7, in one place.
+
+pub const CLAUDE_MISSING_TITLE: &str = "Claude Code not found";
+pub const CLAUDE_MISSING_DETAIL: &str = "Install it, then run the watchkeeper installer again.";
+
+pub const CLAUDE_CANNOT_LIST_TITLE: &str = "Claude Code can't list sessions";
+pub const CLAUDE_CANNOT_LIST_DETAIL: &str = "Update Claude Code, then open this menu again.";
+pub const CLAUDE_UPDATE: &str = "claude update";
+
+/// Title for one session; for more it is `{n} ` + `BEFORE_INSTALL_MANY`.
+pub const BEFORE_INSTALL_ONE: &str = "1 session started before install";
+pub const BEFORE_INSTALL_MANY: &str = "sessions started before install";
+pub const BEFORE_INSTALL_DETAIL: &str =
+    "They show up fully after a restart, or resume them with claude -r.";
+
+pub const NO_SESSIONS: &str = "No Claude Code sessions running";
+pub const NOTHING_NEEDS_YOU: &str = "Nothing needs you right now.";
+pub const STATUS_ALL_COMMAND: &str = "watchkeeper status --all";
+
+// `watchkeeper doctor` checks (spec §7, "The checks").
+pub const DOCTOR_CLAUDE_OK_TITLE: &str = "Claude Code lists sessions";
+pub const DOCTOR_CLAUDE_OK_DETAIL: &str = "claude agents";
+pub const DOCTOR_CLAUDE_CANNOT_LIST_DETAIL: &str = "Update Claude Code, then run the checks again.";
+pub const DOCTOR_RUN_INSTALLER: &str = "Run the watchkeeper installer again.";
+pub const DOCTOR_JQ_MISSING: &str = "jq is missing";
+pub const DOCTOR_PLUGIN_MISSING: &str = "watchkeeper plugin not found";
+pub const DOCTOR_PLUGIN_OFF_TITLE: &str = "plugin watchkeeper is off";
+pub const DOCTOR_PLUGIN_OFF_DETAIL: &str = "Switch it on again.";
+/// The id `install.sh` installs: `<plugin>@<marketplace>`.
+pub const PLUGIN_ID: &str = "watchkeeper@claude-watchkeeper";
+
+pub fn doctor_plugin_enable_fix() -> String {
+    format!("claude plugin enable {PLUGIN_ID}")
+}
+pub const DOCTOR_BINARY_HOOKS: &str = "hooks run in the binary";
+pub const DOCTOR_BASH_HOOKS: &str = "hooks run in bash";
+pub const DOCTOR_MENU_BAR: &str = "menu bar";
+pub const DOCTOR_SWIFTBAR_RUNNING: &str = "SwiftBar is running";
+pub const DOCTOR_SWIFTBAR_NOT_RUNNING: &str = "SwiftBar is not running. Open it from Applications.";
+pub const DOCTOR_MAC_NOTIFICATIONS: &str = "Mac notifications";
+pub const DOCTOR_DESKTOP_NOTIFICATIONS: &str = "Desktop notifications";
+pub const DOCTOR_ON: &str = "on";
+pub const DOCTOR_OFF: &str = "off";
+pub const DOCTOR_NOTIFY_SEND_MISSING: &str = "notify-send is missing";
+pub const DOCTOR_SLACK_OK_TITLE: &str = "Slack link";
+pub const DOCTOR_SLACK_IN_KEYCHAIN: &str = "in Keychain";
+pub const DOCTOR_SLACK_IN_FILE: &str = "in a secret file";
+pub const DOCTOR_SLACK_MISSING_TITLE: &str = "Slack link is missing";
+pub const DOCTOR_SLACK_MISSING_DETAIL: &str =
+    "Run the installer with --notifications to connect it again.";
+pub const DOCTOR_SLACK_FILE_OPEN: &str = "the secret file can be read by others";
+pub const DOCTOR_JQ_TITLE: &str = "jq";
+
+pub fn doctor_plugin_title(version: &str) -> String {
+    format!("plugin watchkeeper {version}")
+}
+
+pub fn doctor_plugin_hooks(n: usize) -> String {
+    format!("{n} hooks")
+}
+
+pub fn doctor_binary_title(version: &str) -> String {
+    format!("watchkeeper {version}")
+}
+
+pub fn doctor_binary_mismatch(version: &str, plugin_version: &str) -> String {
+    format!("watchkeeper {version} doesn't match the plugin {plugin_version}")
+}
+
+pub fn doctor_chmod_fix(path: &str) -> String {
+    format!("chmod 600 {path}")
+}

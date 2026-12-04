@@ -19,10 +19,28 @@ jobs:
 
       - name: ShellCheck
         if: runner.os == 'Linux'
-        run: shellcheck -S warning -x install.sh scripts/*.sh menubar/watchkeeper.30s.sh tests/run.sh tests/perf.sh
+        run: shellcheck -S warning -x install.sh scripts/*.sh menubar/watchkeeper.30s.sh tests/run.sh tests/perf.sh tests/install.sh
+
+      - name: Versions agree
+        run: |
+          cargo_version() { sed -n 's/^version = "\(.*\)"/\1/p' "$1" | head -n 1; }
+          a=$(cargo_version crates/watchkeeper/Cargo.toml)
+          b=$(cargo_version crates/wk-core/Cargo.toml)
+          c=$(jq -r .version .claude-plugin/plugin.json)
+          d=$(sed -n 's/^WK_VERSION="\(.*\)"/\1/p' install.sh)
+          echo "watchkeeper $a, wk-core $b, plugin $c, install.sh $d"
+          test -n "$a"
+          test "$a" = "$b"
+          test "$a" = "$c"
+          test "$a" = "$d"
 
       - name: Manifests are valid JSON
         run: for f in .claude-plugin/*.json hooks/hooks.json; do jq empty "$f"; done
+
+      - name: Release workflow is a dry run
+        run: |
+          grep -q 'contents: read' .github/workflows/release.yml
+          ! grep -nE 'contents: *write|action-gh-release|gh release|upload-release|write-all|tags:' .github/workflows/release.yml
 
       - name: Tests
         run: tests/run.sh
@@ -30,6 +48,13 @@ jobs:
       - name: Tests with the system bash (macOS ships bash 3.2)
         if: runner.os == 'macOS'
         run: /bin/bash tests/run.sh
+
+      - name: Installer tests
+        run: tests/install.sh
+
+      - name: Installer tests with the system bash
+        if: runner.os == 'macOS'
+        run: /bin/bash tests/install.sh
 
       - name: jq download fallback (checksum-verified)
         run: |

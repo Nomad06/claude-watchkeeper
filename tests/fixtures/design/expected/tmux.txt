@@ -1,0 +1,1 @@
+#[fg=#F2B544]▲2#[default] #[fg=#F27A6D]■1#[default] #[fg=#95D08E]✓2#[default] #[fg=#E0884A]~4#[default]

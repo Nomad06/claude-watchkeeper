@@ -1,0 +1,216 @@
+[
+  {
+    "sid": "7c2e91f0-4b1d-4e8a-9c3f-2d61b0a7e5c4",
+    "short": "7c2e",
+    "name": "docs",
+    "folder": "docs",
+    "cwd": "/Users/you/code/docs",
+    "group": 1,
+    "state": "needs-you",
+    "reason": "question",
+    "mission": "update API reference",
+    "next": "approve the new endpoint table",
+    "since": 1764847200,
+    "stale": false,
+    "muted": false,
+    "started_at": 1764845400,
+    "stamp": 1764847200,
+    "terminal": {
+      "label": "iTerm2 · tab 3",
+      "program": "iTerm.app",
+      "tmux_pane": null
+    },
+    "capabilities": {
+      "jump": null,
+      "reply": false,
+      "answer": false
+    },
+    "last_reply": "I've regenerated the endpoint table from the new routes.\n\nShould I mark the old ones deprecated, or remove them from the reference?",
+    "last_reply_at": 1764847195,
+    "question": "Should I mark the old ones deprecated, or remove them from the reference?"
+  },
+  {
+    "sid": "b17a40d2-6e53-4c18-8f0a-3d9e5c7b2a61",
+    "short": "b17a",
+    "name": "billing",
+    "folder": "billing",
+    "cwd": "/Users/you/code/billing",
+    "group": 1,
+    "state": "needs-you",
+    "reason": "permission",
+    "mission": "upgrade Stripe SDK",
+    "next": null,
+    "since": 1764847740,
+    "stale": false,
+    "muted": false,
+    "started_at": 1764846000,
+    "stamp": 1764847740,
+    "terminal": {
+      "label": "iTerm2 · tab 1",
+      "program": "iTerm.app",
+      "tmux_pane": null
+    },
+    "capabilities": {
+      "jump": null,
+      "reply": false,
+      "answer": false
+    },
+    "permission": {
+      "tool": "Bash",
+      "input": "npm run migrate"
+    }
+  },
+  {
+    "sid": "1f9d03ac-85b7-4a2e-9d14-6c0e3b8f7a52",
+    "short": "1f9d",
+    "name": "Nightly backup",
+    "folder": "infra",
+    "cwd": "/Users/you/code/infra",
+    "group": 1,
+    "state": "blocked",
+    "reason": "",
+    "mission": "nightly backup job",
+    "next": "needs S3 write access",
+    "since": 1764845460,
+    "stale": true,
+    "muted": false,
+    "started_at": 1764836400,
+    "stamp": 1764845460,
+    "terminal": {
+      "label": "tmux ops:1",
+      "program": "tmux",
+      "tmux_pane": "%7"
+    },
+    "capabilities": {
+      "jump": null,
+      "reply": false,
+      "answer": false
+    }
+  },
+  {
+    "sid": "d02b7e69-c4a1-4853-8e0f-5b2a9c6d1e37",
+    "short": "d02b",
+    "name": "site",
+    "folder": "site",
+    "cwd": "/Users/you/code/site",
+    "group": 2,
+    "state": "done",
+    "reason": "",
+    "mission": "pricing page copy",
+    "next": null,
+    "since": 1764844020,
+    "stale": true,
+    "muted": false,
+    "started_at": 1764841000,
+    "terminal": {
+      "label": "iTerm2 · tab 5",
+      "program": "iTerm.app",
+      "tmux_pane": null
+    },
+    "capabilities": {
+      "jump": null,
+      "reply": false,
+      "answer": false
+    }
+  },
+  {
+    "sid": "a4e8c5b1-30d9-4f67-b2a8-91e5d7c03f48",
+    "short": "a4e8",
+    "name": "web-app",
+    "folder": "web-app",
+    "cwd": "/Users/you/code/web-app",
+    "group": 2,
+    "state": "done",
+    "reason": "",
+    "mission": "fix login redirect",
+    "next": null,
+    "since": 1764846720,
+    "stale": true,
+    "muted": false,
+    "started_at": 1764840000,
+    "terminal": {
+      "label": "Terminal · tab 2",
+      "program": "Apple_Terminal",
+      "tmux_pane": null
+    },
+    "capabilities": {
+      "jump": null,
+      "reply": false,
+      "answer": false
+    }
+  },
+  {
+    "sid": "5c61f8a3-7d2e-49b0-a3c5-0e8f4b19d6a2",
+    "short": "5c61",
+    "name": "data-pipeline",
+    "folder": "data-pipeline",
+    "cwd": "/Users/you/code/data-pipeline",
+    "group": 3,
+    "state": "idle",
+    "reason": "",
+    "mission": "null date parsing",
+    "next": null,
+    "since": 1764845040,
+    "stale": true,
+    "muted": false,
+    "started_at": 1764842000,
+    "terminal": {
+      "label": "VS Code · terminal",
+      "program": "vscode",
+      "tmux_pane": null
+    },
+    "capabilities": {
+      "jump": null,
+      "reply": false,
+      "answer": false
+    }
+  },
+  {
+    "sid": "e93a17d4-2b60-4c85-9f1d-7a3e5c8b0d64",
+    "short": "e93a",
+    "name": "api",
+    "folder": "api",
+    "cwd": "/Users/you/code/api",
+    "group": 4,
+    "state": "working",
+    "reason": "",
+    "mission": "flaky reconnect test",
+    "next": null,
+    "since": 1764847560,
+    "stale": false,
+    "muted": false,
+    "started_at": 1764843000,
+    "terminal": {
+      "label": "Ghostty",
+      "program": "ghostty",
+      "tmux_pane": null
+    },
+    "capabilities": {
+      "jump": null,
+      "reply": false,
+      "answer": false
+    }
+  },
+  {
+    "sid": "3b8f6c20-91ae-47d5-8c32-f06d1a7e9b45",
+    "short": "3b8f",
+    "name": "mobile",
+    "folder": "mobile",
+    "cwd": "/Users/you/code/mobile",
+    "group": 4,
+    "state": "working",
+    "reason": "",
+    "mission": "offline sync queue",
+    "next": null,
+    "since": 1764847800,
+    "stale": false,
+    "muted": false,
+    "started_at": null,
+    "terminal": null,
+    "capabilities": {
+      "jump": null,
+      "reply": false,
+      "answer": false
+    }
+  }
+]

@@ -1,0 +1,129 @@
+name: release
+
+# Dry run: builds the four binaries and SHA256SUMS as workflow artifacts.
+# It publishes nothing (no tag, no release, read-only token).
+on: [pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            asset: watchkeeper-darwin-arm64
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            asset: watchkeeper-darwin-amd64
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            asset: watchkeeper-linux-amd64
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            asset: watchkeeper-linux-arm64
+    runs-on: ${{ matrix.os }}
+    env:
+      TARGET: ${{ matrix.target }}
+      ASSET: ${{ matrix.asset }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add "$TARGET"
+
+      - name: musl tools (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y musl-tools
+
+      - name: Build
+        run: cargo build --release --locked --target "$TARGET"
+
+      - name: Copy the binary to dist
+        run: |
+          mkdir -p dist
+          cp "target/$TARGET/release/watchkeeper" "dist/$ASSET"
+
+      - name: Binary is at most 8 MB
+        run: |
+          size=$(wc -c < "dist/$ASSET" | tr -d ' ')
+          echo "$ASSET is $size bytes"
+          test "$size" -le 8388608
+
+      - name: Binary has the expected architecture
+        run: |
+          desc=$(file -b "dist/$ASSET")
+          echo "$desc"
+          case "$ASSET" in
+            *-arm64) pattern='arm64|aarch64' ;;
+            *-amd64) pattern='x86-64|x86_64' ;;
+            *) echo "unknown asset $ASSET"; exit 1 ;;
+          esac
+          echo "$desc" | grep -Eq "$pattern"
+
+      - name: Binary prints its version
+        # the x86_64 macOS binary is cross built on an arm64 runner
+        if: matrix.asset != 'watchkeeper-darwin-amd64'
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/watchkeeper/Cargo.toml | head -n 1)
+          test -n "$version"
+          out=$("dist/$ASSET" --version)
+          echo "$out"
+          test "$out" = "watchkeeper $version"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/${{ matrix.asset }}
+          if-no-files-found: error
+          retention-days: 7
+
+  sums:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: watchkeeper-*
+          path: dist
+          merge-multiple: true
+
+      - name: Exactly four binaries
+        run: |
+          count=$(find dist -type f | wc -l | tr -d ' ')
+          echo "$count files"
+          test "$count" -eq 4
+
+      - name: SHA256SUMS
+        run: (cd dist && sha256sum watchkeeper-* > SHA256SUMS && sha256sum -c SHA256SUMS)
+
+      - name: Installer installs the real binary
+        run: WATCHKEEPER_RELEASE_DIR="$PWD/dist" bash tests/install.sh
+
+      - name: Show the result
+        run: |
+          ls -l dist
+          cat dist/SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-dry-run
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7

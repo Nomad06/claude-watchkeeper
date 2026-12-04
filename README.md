@@ -54,7 +54,8 @@ The installer:
 2. adds the watchkeeper plugin to Claude Code,
 3. installs [SwiftBar](https://swiftbar.app), a free open-source menu-bar app, if you don't have it (it asks first),
 4. adds the watchkeeper item to your menu bar,
-5. asks how you want to be notified: Mac notifications (the default), Mac + Slack, Slack only, or none.
+5. downloads the `watchkeeper` command (checked against its published SHA-256) into `~/.claude/watchkeeper/bin` and links it into `~/.local/bin`. If that fails, everything works as before with the bash scripts,
+6. asks how you want to be notified: Mac notifications (the default), Mac + Slack, Slack only, or none.
 
 New Claude Code sessions report right away. Sessions that were already open join after you restart them (or resume them with `claude -r`).
 
@@ -72,13 +73,55 @@ Type these two commands in Claude Code. This adds the status lines only, without
 ```
 </details>
 
+## Commands
+
+These come with the `watchkeeper` binary. The installer downloads it and links it into `~/.local/bin` (add that folder to your `PATH` if it isn't there). Without it the plugin keeps working through the bash scripts, and the menu bar and notifications work as before.
+
+```bash
+watchkeeper status          # every session that needs you or is blocked, then more up to 4 rows
+watchkeeper status --all    # every session
+watchkeeper status --json   # {"sessions": [...], "problems": [...]} for scripts
+watchkeeper next            # the session that has waited longest: → infra · nightly backup job — waited 41m
+watchkeeper sessions --json # every session, with the last reply and question
+watchkeeper config list     # the 12 settings, with what each is now (--json for scripts)
+watchkeeper config get KEY  # one value, or its default
+watchkeeper config set KEY VALUE # check the value and save it
+watchkeeper doctor [--json] # health checks, each with the command that fixes it
+```
+
+`config set` checks the value and keeps your comments. Editing the file by hand still works.
+
+Something looks wrong? Run `watchkeeper doctor`.
+
+Counts for a status bar or a prompt come from a cache that is at most 10 s old, so they never wait for Claude Code:
+
+```bash
+set -g status-right '#(watchkeeper status --tmux)'          # tmux.conf: ▲ needs you, ■ blocked, ✓ done, ~ not looked at
+setopt PROMPT_SUBST; PROMPT+='$(watchkeeper status --prompt)' # zsh: ▲ and ■ counts
+PS1='$(watchkeeper status --prompt=bash) '"$PS1"             # bash
+```
+
+Both print nothing when there is nothing to show, and `--prompt=plain` (or `NO_COLOR`) leaves out the colors.
+
+Each row is a glyph, how long the session has been in its state, the folder and the mission:
+
+| Glyph | State | Meaning |
+|-------|-------|---------|
+| ▲ | needs you | a question or a permission prompt is waiting |
+| ■ | blocked | it can't go on without something from you |
+| ✓ | done | it finished its turn |
+| ○ | idle | open, nothing running |
+| ● | working | busy right now |
+
+A `~` before the time means nobody has looked at the session for a while. Colors follow `NO_COLOR` and `CLICOLOR_FORCE`; piped output has none.
+
 ## Uninstall
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Nomad06/claude-watchkeeper/main/install.sh | bash -s -- --uninstall
 ```
 
-This also stops pending reminders and deletes your Slack link from the Keychain. Add `--purge` at the end to also delete the saved session data and the logbook. SwiftBar stays installed; drag it from Applications to the Trash if you don't use it for anything else.
+This removes the `watchkeeper` command and its link in `~/.local/bin` (a file of that name that isn't ours is left alone), stops pending reminders and deletes your Slack link from the Keychain. Add `--purge` at the end to also delete the saved session data and the logbook. SwiftBar stays installed; drag it from Applications to the Trash if you don't use it for anything else.
 To switch watchkeeper off without uninstalling, use `/plugin` inside Claude Code.
 
 ## Notifications
@@ -109,7 +152,7 @@ Want a short summary of each session too? Add `logbook_summary=ai` to the settin
 - **The AI summary** (off unless you turn it on) sends the last part of the session transcript to Claude, the same service the session itself already uses, with session saving turned off.
 - It keeps one small file per session in `~/.claude/watchkeeper/sessions/`: the mission, state and next step from the status line, the session's folder and transcript paths, timestamps, and the first 60 characters of your first prompt. Files older than 7 days are deleted automatically. The logbook keeps entries for 30 days.
 - The menu and notifications show what your sessions are about. Keep that in mind when sharing your screen.
-- The installer downloads only from official sources: this repository, SwiftBar (via Homebrew, or its official GitHub release, checked against GitHub's SHA-256 checksum when one is published) and, only if your Mac has no `jq`, the official jq release, checked against its published SHA-256 checksum.
+- The installer downloads only from official sources: this repository, the `watchkeeper` binary from this project's GitHub releases (checked against the published SHA-256; if the check fails nothing is installed), SwiftBar (via Homebrew, or its official GitHub release, checked against GitHub's SHA-256 checksum when one is published) and, only if your Mac has no `jq`, the official jq release, checked against its published SHA-256 checksum.
 
 ## Settings
 

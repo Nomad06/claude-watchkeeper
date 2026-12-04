@@ -10,7 +10,7 @@ The config file is `~/.claude/watchkeeper/config`: `key=value` lines and `#` com
 |-----|---------|--------|----------|
 | `stale_minutes` | `15` | minutes | Settings › General |
 | `enforce_footer` | `0` | `0` / `1` | Settings › Status line |
-| `notify` | `desktop` | `desktop`, `slack`, `desktop,slack`, `none` | N1 "Send to" switches |
+| `notify` | `desktop` | `desktop`, `slack`, `desktop,slack`, `none`; also the legacy `macos` (counts as `desktop`), in any order and with repeats; `both` is refused | N1 "Send to" switches |
 | `notify_after` | `10` | minutes | N1 Reminders, first step (when `notify_steps` is unset) |
 | `notify_repeat` | `30,90` | minutes, comma separated | N1 Reminders, later steps (when `notify_steps` is unset) |
 | `notify_done` | `0` | `0` / `1` | N1 "finishes" |
