@@ -29,6 +29,36 @@ pub fn append(root: &Path, at: i64, kind: &str, fields: Map<String, Value>) -> i
     f.write_all(line.as_bytes())
 }
 
+/// Removes `events/YYYY-MM-DD.jsonl` files dated before the local date of
+/// `now - keep_days * 86400`. Other names stay. Returns how many were removed.
+pub fn prune(root: &Path, now: i64, keep_days: u64) -> usize {
+    let cutoff = local_date(now.saturating_sub((keep_days as i64).saturating_mul(86400)));
+    let Ok(rd) = std::fs::read_dir(root.join("events")) else {
+        return 0;
+    };
+    let mut n = 0;
+    for e in rd.flatten() {
+        let name = e.file_name();
+        let Some(date) = name.to_str().and_then(|s| s.strip_suffix(".jsonl")) else {
+            continue;
+        };
+        let b = date.as_bytes();
+        let shaped = b.len() == 10
+            && b.iter().enumerate().all(|(i, c)| {
+                if i == 4 || i == 7 {
+                    *c == b'-'
+                } else {
+                    c.is_ascii_digit()
+                }
+            });
+        // Same-shape dates compare correctly as text.
+        if shaped && date < cutoff.as_str() && std::fs::remove_file(e.path()).is_ok() {
+            n += 1;
+        }
+    }
+    n
+}
+
 fn local_date(at: i64) -> String {
     let t = at as libc::time_t;
     // SAFETY: tm is plain data; localtime_r writes only into it.
@@ -89,5 +119,25 @@ mod tests {
         .unwrap();
         let s = std::fs::read_to_string(only_file(d.path().join("events"))).unwrap();
         assert_eq!(s.lines().count(), 2);
+    }
+
+    #[test]
+    fn prune_by_name() {
+        let d = tempdir();
+        let now = 1764847200;
+        let ev = d.path().join("events");
+        std::fs::create_dir_all(&ev).unwrap();
+        let day = |n: i64| format!("{}.jsonl", local_date(now - n * 86400));
+        for n in [31, 29, 0] {
+            std::fs::write(ev.join(day(n)), "{}\n").unwrap();
+        }
+        std::fs::write(ev.join("notes.txt"), "x").unwrap();
+        std::fs::write(ev.join("2026-1-1.jsonl"), "x").unwrap();
+        assert_eq!(prune(d.path(), now, 30), 1);
+        assert!(!ev.join(day(31)).exists());
+        for kept in [day(29), day(0), "notes.txt".into(), "2026-1-1.jsonl".into()] {
+            assert!(ev.join(&kept).exists(), "{kept}");
+        }
+        assert_eq!(prune(d.path(), now, 30), 0);
     }
 }

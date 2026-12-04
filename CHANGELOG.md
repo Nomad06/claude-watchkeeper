@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `watchkeeper --version` prints the version. Usage errors exit 1 (not 2).
+- The events log is kept `logbook_days` days (default 30); older day files are removed at SessionStart.
+- The native hook runs `/bin/ps` (not the one on `PATH`) and gives `ps` and `tmux` 250 ms, so a stuck tmux can't stall a session start.
 - **Native hook.** The hook runs as a native binary when one is at `~/.claude/watchkeeper/bin/watchkeeper` (or `WATCHKEEPER_BIN`). Without it, the bash hook runs as before. `WATCHKEEPER_BASH_HOOK=1` forces bash.
 - A native binary that can't start now falls back to the bash hook, and the bash hook clears a session's mute at SessionEnd like the binary does.
 - **Muted sessions.** A session muted with a file at `state/muted/<id>` gets no reminders.
