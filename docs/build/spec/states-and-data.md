@@ -121,7 +121,7 @@ Check by hand in M0 that each variable really reaches the hook in that terminal.
 |-------|------|----------------|--------|-----------|
 | `sid` | string | yes | `claude agents` `sessionId`; when `claude agents` fails, the session file's name (`sessions/<sid>.json`) | M1 |
 | `short` | string or null | yes | `claude agents` `id` | M1 |
-| `name` | string | yes | `claude agents` `name`; when `claude agents` fails, `folder` | M1 |
+| `name` | string | yes | `claude agents` `name`; when `claude agents` lists the session without a `name`, `"?"`; when `claude agents` fails, `folder` | M1 |
 | `folder` | string | yes | last non-empty component of `cwd` | M1 |
 | `cwd` | string | yes | `claude agents` `cwd`, else `""`; the session file's `cwd` only when `claude agents` fails | M1 |
 | `group` | number 1–4 | yes | §1 | M1 |
@@ -234,9 +234,9 @@ Today this lives in `scripts/dispatch.sh` (sleeping background timers). From M2 
 | `claude_cannot_list` | error | Claude Code can't list sessions | Update Claude Code, then open this menu again. | `claude update` | copy |
 | `sessions_before_install` | info | {n} sessions started before install (`1 session …` for one) | They show up fully after a restart, or resume them with claude -r. | — | doctor |
 
-`doctor` returns `{checked_at` (number, epoch seconds, like `since` and `started_at`), checks: [{id, ok, level: ok|info|warn|error, title, detail, fix_command?}]}`. `ok` is `level == "ok"`.
+`doctor` returns `{checked_at, checks: [{id, ok, level: ok|info|warn|error, title, detail, fix_command?}]}`. `checked_at` is a number, epoch seconds, like `since` and `started_at`. `ok` is `level == "ok"`.
 
-In the table: `{root}` is the data folder (`WATCHKEEPER_DIR`, else `~/.claude/watchkeeper`); `{home}` is the user's home folder (`HOME`). The plugin folder is where `.claude-plugin/plugin.json` lives. `{plugin version}` is `version` in that file. `{version}` of `watchkeeper` is the version compiled into the binary (the crate version). `{n} hooks` counts the hook commands in the plugin's `hooks/hooks.json` (every object in a `hooks` array under an event).
+In the table: `{root}` is the data folder (`WATCHKEEPER_DIR`, else `~/.claude/watchkeeper`); `{home}` is the user's home folder (`HOME`). The plugin folder is the first entry's `installPath` for `watchkeeper@claude-watchkeeper` in `{home}/.claude/plugins/installed_plugins.json` (the installed copy). `{plugin version}` is `version` in its `.claude-plugin/plugin.json`. The plugin is off only when `{home}/.claude/settings.json` has `enabledPlugins["watchkeeper@claude-watchkeeper"]` set to `false`; a missing key or file means on. `{version}` of `watchkeeper` is the version compiled into the binary (the crate version). `{n} hooks` counts the hook commands in the plugin's `hooks/hooks.json` (every object in a `hooks` array under an event).
 
 The checks, in order, with their exact words (the `doctor` command implements them; `copy.rs` holds the words):
 
@@ -244,7 +244,7 @@ The checks, in order, with their exact words (the `doctor` command implements th
 |----|-----------|--------------------|-----------|
 | `claude` | always | `Claude Code lists sessions` · `claude agents` | error `Claude Code not found` · `Install it, then run the watchkeeper installer again.`; error `Claude Code can't list sessions` · `Update Claude Code, then run the checks again.`, fix `claude update` |
 | `jq` | always | `jq` · the path found: `PATH`, `/usr/bin/jq`, `/opt/homebrew/bin/jq`, `/usr/local/bin/jq`, `{root}/bin/jq` (as `find_jq` in `install.sh`) | error `jq is missing` · `Run the watchkeeper installer again.` |
-| `plugin` | always | `plugin watchkeeper {version}` · `{n} hooks` | error `watchkeeper plugin not found` · `Run the watchkeeper installer again.` |
+| `plugin` | always | `plugin watchkeeper {version}` · `{n} hooks` | error `watchkeeper plugin not found` · `Run the watchkeeper installer again.` (no installed entry, no file, bad JSON); error `plugin watchkeeper is off` · `Switch it on again.`, fix `claude plugin enable watchkeeper@claude-watchkeeper` |
 | `binary` | always | `watchkeeper {version}` · `hooks run in the binary` when `{root}/bin/watchkeeper` is an executable file, else `hooks run in bash` | warn `watchkeeper {version} doesn't match the plugin {plugin version}` · `Run the watchkeeper installer again.` (no compare without the plugin) |
 | `menu_bar` | macOS, and `/Applications/SwiftBar.app` or `{home}/Applications/SwiftBar.app` exists | `menu bar` · `SwiftBar is running` (`/usr/bin/pgrep -x SwiftBar` exits 0) | warn `menu bar` · `SwiftBar is not running. Open it from Applications.` |
 | `desktop` | always | macOS `Mac notifications` · `on`; Linux `Desktop notifications` · `on` | info, same title · `off` when `notify` has no `desktop` (`macos` counts as `desktop`); Linux warn `Desktop notifications` · `notify-send is missing` |
