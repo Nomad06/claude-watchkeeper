@@ -35,6 +35,8 @@ jobs:
       ASSET: ${{ matrix.asset }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Rust toolchain
         run: |
@@ -62,7 +64,7 @@ jobs:
 
       - name: Binary has the expected architecture
         run: |
-          desc=$(file "dist/$ASSET")
+          desc=$(file -b "dist/$ASSET")
           echo "$desc"
           case "$ASSET" in
             *-arm64) pattern='arm64|aarch64' ;;
@@ -93,6 +95,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/download-artifact@v4
         with:
