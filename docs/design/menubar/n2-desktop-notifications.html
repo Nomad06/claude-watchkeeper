@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1280">
+  <title>Watchkeeper desktop notifications</title>
+  <!-- watchkeeper design template 07/08 · Desktop notifications: Mac and Linux · static HTML, 1280x1040 -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Space+Grotesk:wght@500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+  <style>
+  body{margin:0}
+  button{font:inherit;cursor:pointer}
+  </style>
+</head>
+<body>
+<div style="width: 1280px; height: 1040px; box-sizing: border-box; padding: 32px 40px; background: #4B5563; color: #F2F0EB; font-family: Inter, -apple-system, system-ui, sans-serif; font-size: 13px; line-height: 1.4; display: flex; flex-direction: column; gap: 22px">
+
+  <div style="display: flex; flex-direction: column; gap: 4px">
+    <h1 style="margin: 0; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 26px; font-weight: 600; letter-spacing: -0.01em">Desktop notifications</h1>
+    <p style="margin: 0; color: #D2D6DC; font-size: 14px">Title says who and what. The line under it says what the session is for, then how long it has waited and what comes next.</p>
+  </div>
+
+  <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; align-items: start">
+
+    <div style="display: flex; flex-direction: column; gap: 22px">
+      <div style="display: flex; flex-direction: column; gap: 8px">
+        <div><span style="font-weight: 600">Needs you</span> <span style="color: #D2D6DC">· first ping after 10m</span></div>
+        <div style="background: #F6F5F2; color: #1C1A17; border-radius: 16px; padding: 11px 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); display: grid; grid-template-columns: 34px minmax(0, 1fr) 34px; column-gap: 10px; align-items: start">
+          <span style="width: 34px; height: 34px; border-radius: 8px; background: #1C1A17; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="#F2B544" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="2.9" r="1.5"></circle><path d="M8 4.4V14M5 6.8h6M2.8 10.2c1 2.4 3 3.8 5.2 3.8s4.2-1.4 5.2-3.8"></path></svg></span>
+          <div style="display: flex; flex-direction: column; gap: 1px; min-width: 0">
+            <div style="display: flex; justify-content: space-between; font-size: 11.5px; color: #5E574A"><span style="font-weight: 600">Watchkeeper</span><span>now</span></div>
+            <span style="font-size: 13.5px; font-weight: 600">docs needs you</span>
+            <span>update API reference</span>
+            <span style="color: #4A443A">Waiting 10m · Next: approve the new endpoint table</span>
+          </div>
+          <span style="width: 34px; height: 34px; border-radius: 8px; background: #FBEACB; display: flex; align-items: center; justify-content: center"><svg width="16" height="16" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5 11 10.5H1z" fill="#D99A22"></path></svg></span>
+          <div style="grid-column: 1 / -1; margin-top: 10px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px">
+            <button type="button" style="height: 28px; border: 0; border-radius: 8px; background: #E6E3DD; color: #1C1A17; font-size: 12.5px; font-weight: 600">Reply</button>
+            <button type="button" style="height: 28px; border: 0; border-radius: 8px; background: #E6E3DD; color: #1C1A17; font-size: 12.5px; font-weight: 600">Jump</button>
+            <button type="button" style="height: 28px; border: 0; border-radius: 8px; background: #E6E3DD; color: #1C1A17; font-size: 12.5px; font-weight: 600">Mute</button>
+          </div>
+        </div>
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 8px">
+        <div><span style="font-weight: 600">Reply from the banner</span> <span style="color: #D2D6DC">· goes to the session</span></div>
+        <div style="background: #F6F5F2; color: #1C1A17; border-radius: 16px; padding: 11px 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); display: grid; grid-template-columns: 34px minmax(0, 1fr) 34px; column-gap: 10px; align-items: start">
+          <span style="width: 34px; height: 34px; border-radius: 8px; background: #1C1A17; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="#F2B544" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="2.9" r="1.5"></circle><path d="M8 4.4V14M5 6.8h6M2.8 10.2c1 2.4 3 3.8 5.2 3.8s4.2-1.4 5.2-3.8"></path></svg></span>
+          <div style="display: flex; flex-direction: column; gap: 1px; min-width: 0">
+            <div style="display: flex; justify-content: space-between; font-size: 11.5px; color: #5E574A"><span style="font-weight: 600">Watchkeeper</span><span>now</span></div>
+            <span style="font-size: 13.5px; font-weight: 600">docs needs you</span>
+            <span style="color: #4A443A">Deprecate the old endpoints, or remove them?</span>
+          </div>
+          <span style="width: 34px; height: 34px; border-radius: 8px; background: #FBEACB; display: flex; align-items: center; justify-content: center"><svg width="16" height="16" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5 11 10.5H1z" fill="#D99A22"></path></svg></span>
+          <div style="grid-column: 1 / -1; margin-top: 10px; display: flex; gap: 6px; align-items: center; padding: 4px 4px 4px 10px; border-radius: 10px; background: #FFFFFF; border: 1px solid #D99A22">
+            <span style="flex: 1; font-size: 13px">Mark them deprecated, keep for one release<span aria-hidden="true" style="display: inline-block; width: 1px; height: 14px; margin-left: 1px; vertical-align: -2px; background: #1C1A17"></span></span>
+            <button type="button" style="height: 26px; padding: 0 12px; border: 0; border-radius: 7px; background: #F2B544; color: #2A1A00; font-size: 12.5px; font-weight: 600">Send</button>
+          </div>
+        </div>
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 8px">
+        <div><span style="font-weight: 600">Permission prompt</span> <span style="color: #D2D6DC">· answer right here</span></div>
+        <div style="background: #F6F5F2; color: #1C1A17; border-radius: 16px; padding: 11px 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); display: grid; grid-template-columns: 34px minmax(0, 1fr) 34px; column-gap: 10px; align-items: start">
+          <span style="width: 34px; height: 34px; border-radius: 8px; background: #1C1A17; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="#F2B544" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="2.9" r="1.5"></circle><path d="M8 4.4V14M5 6.8h6M2.8 10.2c1 2.4 3 3.8 5.2 3.8s4.2-1.4 5.2-3.8"></path></svg></span>
+          <div style="display: flex; flex-direction: column; gap: 1px; min-width: 0">
+            <div style="display: flex; justify-content: space-between; font-size: 11.5px; color: #5E574A"><span style="font-weight: 600">Watchkeeper</span><span>now</span></div>
+            <span style="font-size: 13.5px; font-weight: 600">billing wants to run a command</span>
+            <code style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12px; color: #1C1A17">npm run migrate -- --env=staging</code>
+            <span style="color: #4A443A">upgrade Stripe SDK · waiting 10m</span>
+          </div>
+          <span style="width: 34px; height: 34px; border-radius: 8px; background: #FBEACB; display: flex; align-items: center; justify-content: center"><svg width="16" height="16" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5 11 10.5H1z" fill="#D99A22"></path></svg></span>
+          <div style="grid-column: 1 / -1; margin-top: 10px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px">
+            <button type="button" style="height: 28px; border: 0; border-radius: 8px; background: #F2B544; color: #2A1A00; font-size: 12.5px; font-weight: 600">Allow once</button>
+            <button type="button" style="height: 28px; border: 0; border-radius: 8px; background: #E6E3DD; color: #1C1A17; font-size: 12.5px; font-weight: 600">Deny</button>
+            <button type="button" style="height: 28px; border: 0; border-radius: 8px; background: #E6E3DD; color: #1C1A17; font-size: 12.5px; font-weight: 600">Show</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div style="display: flex; flex-direction: column; gap: 22px">
+      <div style="display: flex; flex-direction: column; gap: 8px">
+        <div><span style="font-weight: 600">Blocked</span> <span style="color: #D2D6DC">· needs something only you can give</span></div>
+        <div style="background: #F6F5F2; color: #1C1A17; border-radius: 16px; padding: 11px 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); display: grid; grid-template-columns: 34px minmax(0, 1fr) 34px; column-gap: 10px; align-items: start">
+          <span style="width: 34px; height: 34px; border-radius: 8px; background: #1C1A17; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="#F2B544" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="2.9" r="1.5"></circle><path d="M8 4.4V14M5 6.8h6M2.8 10.2c1 2.4 3 3.8 5.2 3.8s4.2-1.4 5.2-3.8"></path></svg></span>
+          <div style="display: flex; flex-direction: column; gap: 1px; min-width: 0">
+            <div style="display: flex; justify-content: space-between; font-size: 11.5px; color: #5E574A"><span style="font-weight: 600">Watchkeeper</span><span>now</span></div>
+            <span style="font-size: 13.5px; font-weight: 600">infra is blocked</span>
+            <span>nightly backup job</span>
+            <span style="color: #4A443A">Waiting 10m · Needs S3 write access</span>
+          </div>
+          <span style="width: 34px; height: 34px; border-radius: 8px; background: #FBE1DC; display: flex; align-items: center; justify-content: center"><svg width="16" height="16" viewBox="0 0 12 12" aria-hidden="true"><rect x="2" y="2" width="8" height="8" rx="1" fill="#D2553F"></rect></svg></span>
+          <div style="grid-column: 1 / -1; margin-top: 10px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px">
+            <button type="button" style="height: 28px; border: 0; border-radius: 8px; background: #E6E3DD; color: #1C1A17; font-size: 12.5px; font-weight: 600">Jump</button>
+            <button type="button" style="height: 28px; border: 0; border-radius: 8px; background: #E6E3DD; color: #1C1A17; font-size: 12.5px; font-weight: 600">Mute</button>
+          </div>
+        </div>
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 8px">
+        <div><span style="font-weight: 600">Reminder at 30m</span> <span style="color: #D2D6DC">· replaces the earlier banner, silent</span></div>
+        <div style="background: #F6F5F2; color: #1C1A17; border-radius: 16px; padding: 11px 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); display: grid; grid-template-columns: 34px minmax(0, 1fr) 34px; column-gap: 10px; align-items: start">
+          <span style="width: 34px; height: 34px; border-radius: 8px; background: #1C1A17; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="#F2B544" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="2.9" r="1.5"></circle><path d="M8 4.4V14M5 6.8h6M2.8 10.2c1 2.4 3 3.8 5.2 3.8s4.2-1.4 5.2-3.8"></path></svg></span>
+          <div style="display: flex; flex-direction: column; gap: 1px; min-width: 0">
+            <div style="display: flex; justify-content: space-between; font-size: 11.5px; color: #5E574A"><span style="font-weight: 600">Watchkeeper</span><span>now</span></div>
+            <span style="font-size: 13.5px; font-weight: 600">docs is still waiting · 30m</span>
+            <span>update API reference</span>
+            <span style="color: #4A443A">Last reminder at 15:50</span>
+          </div>
+          <span style="width: 34px; height: 34px; border-radius: 8px; background: #FBEACB; display: flex; align-items: center; justify-content: center"><svg width="16" height="16" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5 11 10.5H1z" fill="#D99A22"></path></svg></span>
+          <div style="grid-column: 1 / -1; margin-top: 10px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px">
+            <button type="button" style="height: 28px; border: 0; border-radius: 8px; background: #E6E3DD; color: #1C1A17; font-size: 12.5px; font-weight: 600">Reply</button>
+            <button type="button" style="height: 28px; border: 0; border-radius: 8px; background: #E6E3DD; color: #1C1A17; font-size: 12.5px; font-weight: 600">Jump</button>
+            <button type="button" style="height: 28px; border: 0; border-radius: 8px; background: #E6E3DD; color: #1C1A17; font-size: 12.5px; font-weight: 600">Mute</button>
+          </div>
+        </div>
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 8px">
+        <div><span style="font-weight: 600">Last reminder at 90m</span> <span style="color: #D2D6DC">· breaks through Focus</span></div>
+        <div style="background: #F6F5F2; color: #1C1A17; border-radius: 16px; padding: 11px 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); display: grid; grid-template-columns: 34px minmax(0, 1fr) 34px; column-gap: 10px; align-items: start">
+          <span style="width: 34px; height: 34px; border-radius: 8px; background: #1C1A17; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="#F2B544" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="2.9" r="1.5"></circle><path d="M8 4.4V14M5 6.8h6M2.8 10.2c1 2.4 3 3.8 5.2 3.8s4.2-1.4 5.2-3.8"></path></svg></span>
+          <div style="display: flex; flex-direction: column; gap: 1px; min-width: 0">
+            <div style="display: flex; justify-content: space-between; font-size: 11.5px; color: #5E574A"><span style="font-weight: 600">Watchkeeper</span><span>now</span></div>
+            <span style="font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; color: #9A4A00">TIME SENSITIVE</span>
+            <span style="font-size: 13.5px; font-weight: 600">infra has waited 90m</span>
+            <span style="color: #4A443A">nightly backup job · Needs S3 write access</span>
+          </div>
+          <span style="width: 34px; height: 34px; border-radius: 8px; background: #FBE1DC; display: flex; align-items: center; justify-content: center"><svg width="16" height="16" viewBox="0 0 12 12" aria-hidden="true"><rect x="2" y="2" width="8" height="8" rx="1" fill="#D2553F"></rect></svg></span>
+          <div style="grid-column: 1 / -1; margin-top: 10px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px">
+            <button type="button" style="height: 28px; border: 0; border-radius: 8px; background: #E6E3DD; color: #1C1A17; font-size: 12.5px; font-weight: 600">Jump</button>
+            <button type="button" style="height: 28px; border: 0; border-radius: 8px; background: #E6E3DD; color: #1C1A17; font-size: 12.5px; font-weight: 600">Mute</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div style="display: flex; flex-direction: column; gap: 22px">
+      <div style="display: flex; flex-direction: column; gap: 8px">
+        <div><span style="font-weight: 600">Finished</span> <span style="color: #D2D6DC">· only if turned on, once</span></div>
+        <div style="background: #F6F5F2; color: #1C1A17; border-radius: 16px; padding: 11px 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); display: grid; grid-template-columns: 34px minmax(0, 1fr) 34px; column-gap: 10px; align-items: start">
+          <span style="width: 34px; height: 34px; border-radius: 8px; background: #1C1A17; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="#F2B544" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="2.9" r="1.5"></circle><path d="M8 4.4V14M5 6.8h6M2.8 10.2c1 2.4 3 3.8 5.2 3.8s4.2-1.4 5.2-3.8"></path></svg></span>
+          <div style="display: flex; flex-direction: column; gap: 1px; min-width: 0">
+            <div style="display: flex; justify-content: space-between; font-size: 11.5px; color: #5E574A"><span style="font-weight: 600">Watchkeeper</span><span>now</span></div>
+            <span style="font-size: 13.5px; font-weight: 600">web-app finished</span>
+            <span>fix login redirect</span>
+            <span style="color: #4A443A">Took 1h 2m · Next: open the PR</span>
+          </div>
+          <span style="width: 34px; height: 34px; border-radius: 8px; background: #E2F1DE; display: flex; align-items: center; justify-content: center"><svg width="16" height="16" viewBox="0 0 12 12" fill="none" stroke="#2F7D3A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 6.5 4.8 9 10 3"></path></svg></span>
+          <div style="grid-column: 1 / -1; margin-top: 10px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px">
+            <button type="button" style="height: 28px; border: 0; border-radius: 8px; background: #E6E3DD; color: #1C1A17; font-size: 12.5px; font-weight: 600">Jump</button>
+            <button type="button" style="height: 28px; border: 0; border-radius: 8px; background: #E6E3DD; color: #1C1A17; font-size: 12.5px; font-weight: 600">Logbook</button>
+          </div>
+        </div>
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 8px">
+        <div><span style="font-weight: 600">Folder only</span> <span style="color: #D2D6DC">· when message detail is "Folder only"</span></div>
+        <div style="background: #F6F5F2; color: #1C1A17; border-radius: 16px; padding: 11px 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); display: grid; grid-template-columns: 34px minmax(0, 1fr) 34px; column-gap: 10px; align-items: start">
+          <span style="width: 34px; height: 34px; border-radius: 8px; background: #1C1A17; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="#F2B544" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="2.9" r="1.5"></circle><path d="M8 4.4V14M5 6.8h6M2.8 10.2c1 2.4 3 3.8 5.2 3.8s4.2-1.4 5.2-3.8"></path></svg></span>
+          <div style="display: flex; flex-direction: column; gap: 1px; min-width: 0">
+            <div style="display: flex; justify-content: space-between; font-size: 11.5px; color: #5E574A"><span style="font-weight: 600">Watchkeeper</span><span>now</span></div>
+            <span style="font-size: 13.5px; font-weight: 600">docs needs you</span>
+            <span style="color: #4A443A">Waiting 10m</span>
+          </div>
+          <span style="width: 34px; height: 34px; border-radius: 8px; background: #FBEACB; display: flex; align-items: center; justify-content: center"><svg width="16" height="16" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5 11 10.5H1z" fill="#D99A22"></path></svg></span>
+        </div>
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 8px">
+        <div><span style="font-weight: 600">Several at once</span> <span style="color: #D2D6DC">· one stack, newest on top</span></div>
+        <div style="position: relative; padding-bottom: 14px">
+          <div aria-hidden="true" style="position: absolute; left: 16px; right: 16px; bottom: 0; height: 30px; border-radius: 14px; background: rgba(246, 245, 242, 0.55)"></div>
+          <div aria-hidden="true" style="position: absolute; left: 8px; right: 8px; bottom: 7px; height: 30px; border-radius: 15px; background: rgba(246, 245, 242, 0.8)"></div>
+          <div style="position: relative; background: #F6F5F2; color: #1C1A17; border-radius: 16px; padding: 11px 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); display: grid; grid-template-columns: 34px minmax(0, 1fr); column-gap: 10px; align-items: start">
+            <span style="width: 34px; height: 34px; border-radius: 8px; background: #1C1A17; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="#F2B544" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="2.9" r="1.5"></circle><path d="M8 4.4V14M5 6.8h6M2.8 10.2c1 2.4 3 3.8 5.2 3.8s4.2-1.4 5.2-3.8"></path></svg></span>
+            <div style="display: flex; flex-direction: column; gap: 1px; min-width: 0">
+              <div style="display: flex; justify-content: space-between; font-size: 11.5px; color: #5E574A"><span style="font-weight: 600">Watchkeeper</span><span>3 notifications</span></div>
+              <span style="font-size: 13.5px; font-weight: 600">3 sessions need you</span>
+              <span style="color: #4A443A">infra 41m · docs 12m · billing 3m</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; align-items: start">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <div><span style="font-weight: 600">Dark appearance</span></div>
+      <div style="background: #2B2925; color: #F2F0EB; border-radius: 16px; padding: 11px 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); display: grid; grid-template-columns: 34px minmax(0, 1fr) 34px; column-gap: 10px; align-items: start; border: 1px solid #3A3631">
+        <span style="width: 34px; height: 34px; border-radius: 8px; background: #141310; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="#F2B544" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="2.9" r="1.5"></circle><path d="M8 4.4V14M5 6.8h6M2.8 10.2c1 2.4 3 3.8 5.2 3.8s4.2-1.4 5.2-3.8"></path></svg></span>
+        <div style="display: flex; flex-direction: column; gap: 1px; min-width: 0">
+          <div style="display: flex; justify-content: space-between; font-size: 11.5px; color: #B5AD9C"><span style="font-weight: 600">Watchkeeper</span><span>now</span></div>
+          <span style="font-size: 13.5px; font-weight: 600">docs needs you</span>
+          <span>update API reference</span>
+          <span style="color: #C9C1AF">Waiting 10m · Next: approve the new endpoint table</span>
+        </div>
+        <span style="width: 34px; height: 34px; border-radius: 8px; background: #3A2B10; display: flex; align-items: center; justify-content: center"><svg width="16" height="16" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5 11 10.5H1z" fill="#F2B544"></path></svg></span>
+      </div>
+    </div>
+
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <div><span style="font-weight: 600">Linux</span> <span style="color: #D2D6DC">· same words and buttons</span></div>
+      <div style="background: #2E2E2E; color: #F2F2F2; border-radius: 12px; padding: 12px 14px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); display: flex; flex-direction: column; gap: 6px">
+        <div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #C8C8C8"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#F2B544" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="2.9" r="1.5"></circle><path d="M8 4.4V14M5 6.8h6M2.8 10.2c1 2.4 3 3.8 5.2 3.8s4.2-1.4 5.2-3.8"></path></svg><span>Watchkeeper · now</span></div>
+        <span style="font-size: 14px; font-weight: 600">docs needs you</span>
+        <span style="color: #D6D6D6">update API reference · waiting 10m</span>
+        <div style="margin-top: 4px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px">
+          <button type="button" style="height: 30px; border: 0; border-radius: 8px; background: #454545; color: #F2F2F2; font-size: 12.5px; font-weight: 600">Reply</button>
+          <button type="button" style="height: 30px; border: 0; border-radius: 8px; background: #454545; color: #F2F2F2; font-size: 12.5px; font-weight: 600">Jump</button>
+        </div>
+      </div>
+    </div>
+
+    <div style="background: rgba(20, 18, 15, 0.35); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px">
+      <span style="font-weight: 600; font-size: 13.5px">Rules</span>
+      <span>Clicking a banner jumps to the session's terminal.</span>
+      <span>One stack per session: a reminder replaces the earlier banner.</span>
+      <span>Sound on the first ping only. The last reminder may break through Focus.</span>
+      <span>Replying anywhere removes the session's banners.</span>
+    </div>
+  </div>
+</div>
+</body>
+</html>

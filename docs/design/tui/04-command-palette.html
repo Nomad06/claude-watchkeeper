@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1280">
+  <title>watchkeeper — command palette</title>
+  <!-- watchkeeper design template 04/08 · Command palette · static HTML, 1280x800 -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&amp;display=swap">
+  <style>
+  body{margin:0}
+  </style>
+</head>
+<body>
+<div style="position: relative; width: 1280px; height: 800px; overflow: hidden; background: #14120F; color: #E8E2D4; font-family: 'JetBrains Mono', ui-monospace, Menlo, monospace; font-size: 13px; line-height: 22px">
+
+  <iframe src="01-watch.html" title="Watch screen, shown behind the overlay" tabindex="-1" aria-hidden="true" style="display: block; width: 1280px; height: 800px; border: 0"></iframe>
+
+  <div aria-hidden="true" style="position: absolute; left: 0; top: 0; right: 0; bottom: 0; background: rgba(10, 9, 7, 0.74)"></div>
+
+  <section role="dialog" aria-label="Command palette" style="position: absolute; left: 240px; top: 92px; width: 800px; box-sizing: border-box; background: #1A1713; border: 1px solid #5E574A; display: flex; flex-direction: column">
+    <h1 style="position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip: rect(0 0 0 0)">Command palette</h1>
+    <div style="display: flex; align-items: center; gap: 1ch; padding: 8px 14px; border-bottom: 1px solid #3A342C">
+      <label for="pal-q" style="color: #F2B544; font-weight: 700">:</label>
+      <input id="pal-q" type="text" placeholder="type a command or a session" style="flex: 1; min-width: 0; height: 22px; padding: 0; background: transparent; border: 0; border-left: 1ch solid #F2B544; color: #E8E2D4; font-family: inherit; font-size: 13px; outline: none; padding-left: 4px">
+      <span style="color: #8F8775">13 results</span>
+    </div>
+
+    <div style="padding: 8px 6px 10px; display: flex; flex-direction: column">
+      <div style="padding: 0 8px; color: #8F8775">sessions · jump</div>
+      <div style="display: grid; grid-template-columns: 2ch 2ch 14ch minmax(0, 1fr) 6ch 2ch; column-gap: 1ch; padding: 1px 8px; background: #2E2820">
+        <span style="color: #F2B544">▶</span><span style="color: #F2B544">▲</span><span style="font-weight: 700">docs</span><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">update API reference</span><span style="color: #C9C1AF">12m</span><span style="color: #F2B544">↵</span>
+      </div>
+      <div style="display: grid; grid-template-columns: 2ch 2ch 14ch minmax(0, 1fr) 6ch 2ch; column-gap: 1ch; padding: 1px 8px">
+        <span></span><span style="color: #F2B544">▲</span><span>billing</span><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis"><span style="color: #F2B544">permission?</span> upgrade Stripe SDK</span><span style="color: #C9C1AF">3m</span><span></span>
+      </div>
+      <div style="display: grid; grid-template-columns: 2ch 2ch 14ch minmax(0, 1fr) 6ch 2ch; column-gap: 1ch; padding: 1px 8px">
+        <span></span><span style="color: #F27A6D">■</span><span>infra</span><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">nightly backup job</span><span style="color: #E0884A">~41m</span><span></span>
+      </div>
+      <div style="display: grid; grid-template-columns: 2ch 2ch 14ch minmax(0, 1fr) 6ch 2ch; column-gap: 1ch; padding: 1px 8px">
+        <span></span><span style="color: #95D08E">✓</span><span>web-app</span><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">fix login redirect</span><span style="color: #E0884A">~20m</span><span></span>
+      </div>
+      <div style="padding: 1px 8px; color: #5E574A">··· 4 more sessions</div>
+
+      <div style="padding: 8px 8px 0; color: #8F8775">actions</div>
+      <div style="display: grid; grid-template-columns: 2ch minmax(0, 1fr) 6ch; column-gap: 1ch; padding: 1px 8px">
+        <span></span><span>Jump to the session that has waited longest <span style="color: #8F8775">· infra</span></span><span style="color: #C9C1AF; text-align: right">n</span>
+      </div>
+      <div style="display: grid; grid-template-columns: 2ch minmax(0, 1fr) 6ch; column-gap: 1ch; padding: 1px 8px">
+        <span></span><span>Pause pings for 1 hour</span><span style="color: #C9C1AF; text-align: right">p</span>
+      </div>
+      <div style="display: grid; grid-template-columns: 2ch minmax(0, 1fr) 6ch; column-gap: 1ch; padding: 1px 8px">
+        <span></span><span>Send a test notification</span><span style="color: #C9C1AF; text-align: right">t</span>
+      </div>
+      <div style="display: grid; grid-template-columns: 2ch minmax(0, 1fr) 6ch; column-gap: 1ch; padding: 1px 8px">
+        <span></span><span>Open today's logbook</span><span style="color: #C9C1AF; text-align: right">2</span>
+      </div>
+      <div style="display: grid; grid-template-columns: 2ch minmax(0, 1fr) 6ch; column-gap: 1ch; padding: 1px 8px">
+        <span></span><span>Change notification settings…</span><span style="color: #C9C1AF; text-align: right">3</span>
+      </div>
+
+      <div style="padding: 8px 8px 0; color: #8F8775">closed today · copy resume command</div>
+      <div style="display: grid; grid-template-columns: 2ch 14ch minmax(0, 1fr) 15ch; column-gap: 1ch; padding: 1px 8px">
+        <span></span><span>billing</span><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">stripe webhook retries</span><span style="color: #8F8775; text-align: right">13:15 → 14:26</span>
+      </div>
+      <div style="display: grid; grid-template-columns: 2ch 14ch minmax(0, 1fr) 15ch; column-gap: 1ch; padding: 1px 8px">
+        <span></span><span>docs-site</span><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">changelog for 0.3</span><span style="color: #8F8775; text-align: right">11:30 → 13:27</span>
+      </div>
+      <div style="display: grid; grid-template-columns: 2ch 14ch minmax(0, 1fr) 15ch; column-gap: 1ch; padding: 1px 8px">
+        <span></span><span>api</span><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">fix flaky test</span><span style="color: #8F8775; text-align: right">09:05 → 10:40</span>
+      </div>
+    </div>
+  </section>
+
+  <div style="position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-wrap: wrap; background: #1D1A16; border-top: 1px solid #2C2822; padding: 4px 10px">
+    <span style="display: flex"><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">type</span><span style="padding: 0 14px 0 6px; color: #C9C1AF">filter by folder, mission or action</span></span>
+    <span style="display: flex"><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">↑↓</span><span style="padding: 0 14px 0 6px; color: #C9C1AF">choose</span></span>
+    <span style="display: flex"><span style="background: #F2B544; color: #14120F; padding: 0 6px; font-weight: 700">↵</span><span style="padding: 0 14px 0 6px; color: #C9C1AF">run</span></span>
+    <a href="01-watch.html" style="display: flex; color: inherit; text-decoration: none"><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">esc</span><span style="padding: 0 14px 0 6px; color: #C9C1AF">close</span></a>
+  </div>
+
+</div>
+</body>
+</html>

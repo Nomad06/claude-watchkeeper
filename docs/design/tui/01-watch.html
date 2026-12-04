@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1280">
+  <title>watchkeeper — Watch</title>
+  <!-- watchkeeper design template 01/08 · Watch: every session at a glance · static HTML, 1280x800 -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&amp;display=swap">
+  <style>
+  body{margin:0}
+  </style>
+</head>
+<body>
+<div style="width: 1280px; height: 800px; box-sizing: border-box; background: #14120F; color: #E8E2D4; font-family: 'JetBrains Mono', ui-monospace, Menlo, monospace; font-size: 13px; line-height: 22px; display: flex; flex-direction: column; overflow: hidden">
+
+  <div style="height: 34px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 14px; background: #1D1A16; border-bottom: 1px solid #2C2822">
+    <span aria-hidden="true" style="width: 11px; height: 11px; border-radius: 50%; background: #3A352E"></span>
+    <span aria-hidden="true" style="width: 11px; height: 11px; border-radius: 50%; background: #3A352E"></span>
+    <span aria-hidden="true" style="width: 11px; height: 11px; border-radius: 50%; background: #3A352E"></span>
+    <span style="flex: 1; text-align: center; color: #8F8775; font-size: 12px; margin-right: 51px">watchkeeper — ~/code — 164×34</span>
+  </div>
+
+  <nav aria-label="Views" style="height: 30px; flex: none; display: flex; align-items: stretch; gap: 2px; padding: 0 12px; background: #191612; border-bottom: 1px solid #2C2822">
+    <span style="display: flex; align-items: center; padding: 0 14px 0 4px; color: #F2B544; font-weight: 700">watchkeeper</span>
+    <a href="01-watch.html" aria-current="page" style="display: flex; align-items: center; padding: 0 12px; background: #F2B544; color: #14120F; font-weight: 700; text-decoration: none">1 Watch</a>
+    <a href="05-logbook.html" style="display: flex; align-items: center; padding: 0 12px; color: #C9C1AF; text-decoration: none">2 Logbook</a>
+    <a href="06-signals.html" style="display: flex; align-items: center; padding: 0 12px; color: #C9C1AF; text-decoration: none">3 Signals</a>
+    <a href="07-settings.html" style="display: flex; align-items: center; padding: 0 12px; color: #C9C1AF; text-decoration: none">4 Settings</a>
+    <span style="margin-left: auto; display: flex; align-items: center; gap: 18px; color: #8F8775"><span>signals <span style="color: #C9C1AF">Mac + Slack</span> · 7/20 today</span><span>14:32:08</span></span>
+  </nav>
+
+  <div style="flex: 1; min-height: 0; padding: 12px 16px; display: flex; flex-direction: column; gap: 10px">
+
+    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 0 22px">
+      <h1 style="margin: 0; font-size: 13px; font-weight: 700">8 sessions</h1>
+      <span style="color: #F2B544">▲ 2 need you</span>
+      <span style="color: #F27A6D">■ 1 blocked</span>
+      <span style="color: #95D08E">✓ 2 done</span>
+      <span style="color: #A39B88">○ 1 idle</span>
+      <span style="color: #6CC6D9">● 2 working</span>
+      <span style="color: #E0884A">~ 4 stale <span style="color: #8F8775">nobody looked for 15m+</span></span>
+      <span style="margin-left: auto; color: #8F8775">group: state ▾   filter: all</span>
+    </div>
+
+    <div style="display: flex; flex-direction: column">
+      <div style="display: grid; grid-template-columns: 2ch 13ch 6ch 14ch minmax(0, 1fr) minmax(0, 1fr) 22ch 5ch; column-gap: 2ch; padding: 0 8px; background: #E8E2D4; color: #14120F; font-weight: 700">
+        <span></span><span>STATE</span><span>AGE</span><span>FOLDER</span><span>MISSION</span><span>NEXT</span><span>PINGS</span><span>ID</span>
+      </div>
+
+      <div style="display: flex; align-items: center; gap: 1ch; padding: 4px 8px 0; color: #8F8775"><span>needs you · 3</span><span aria-hidden="true" style="flex: 1; height: 0; border-bottom: 1px dashed #3A342C"></span></div>
+
+      <a href="02-session.html" style="display: grid; grid-template-columns: 2ch 13ch 6ch 14ch minmax(0, 1fr) minmax(0, 1fr) 22ch 5ch; column-gap: 2ch; padding: 1px 8px; background: #2E2820; color: inherit; text-decoration: none">
+        <span style="color: #F2B544">▶</span><span style="color: #F2B544; font-weight: 700">▲ NEEDS YOU</span><span>12m</span><span style="font-weight: 700">docs</span><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">update API reference</span><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #C9C1AF">approve the new endpoint table</span><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis"><span style="color: #95D08E">✓10m</span> · 30m at 14:50</span><span style="color: #8F8775">7c2e</span>
+      </a>
+      <a href="03-permission-prompt.html" style="display: grid; grid-template-columns: 2ch 13ch 6ch 14ch minmax(0, 1fr) minmax(0, 1fr) 22ch 5ch; column-gap: 2ch; padding: 1px 8px; color: inherit; text-decoration: none">
+        <span></span><span style="color: #F2B544; font-weight: 700">▲ NEEDS YOU</span><span>3m</span><span>billing</span><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis"><span style="color: #F2B544">permission?</span> upgrade Stripe SDK</span><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #C9C1AF">Bash(npm run migrate)</span><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #8F8775">first at 14:39</span><span style="color: #8F8775">b41a</span>
+      </a>
+      <div style="display: grid; grid-template-columns: 2ch 13ch 6ch 14ch minmax(0, 1fr) minmax(0, 1fr) 22ch 5ch; column-gap: 2ch; padding: 1px 8px">
+        <span></span><span style="color: #F27A6D; font-weight: 700">■ BLOCKED</span><span style="color: #E0884A">~41m</span><span>infra</span><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">nightly backup job</span><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #C9C1AF">needs S3 write access</span><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis"><span style="color: #95D08E">✓10m ✓30m</span> · 90m at 15:21</span><span style="color: #8F8775">0d9f</span>
+      </div>
+
+      <div style="display: flex; align-items: center; gap: 1ch; padding: 4px 8px 0; color: #8F8775"><span>done · 2</span><span aria-hidden="true" style="flex: 1; height: 0; border-bottom: 1px dashed #3A342C"></span></div>
+
+      <div style="display: grid; grid-template-columns: 2ch 13ch 6ch 14ch minmax(0, 1fr) minmax(0, 1fr) 22ch 5ch; column-gap: 2ch; padding: 1px 8px">
+        <span></span><span style="color: #95D08E">✓ DONE</span><span style="color: #E0884A">~20m</span><span>web-app</span><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">fix login redirect</span><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #C9C1AF">open the PR</span><span style="color: #5E574A">—</span><span style="color: #8F8775">a5e3</span>
+      </div>
+      <div style="display: grid; grid-template-columns: 2ch 13ch 6ch 14ch minmax(0, 1fr) minmax(0, 1fr) 22ch 5ch; column-gap: 2ch; padding: 1px 8px">
+        <span></span><span style="color: #95D08E">✓ DONE</span><span style="color: #E0884A">~1h05</span><span>site</span><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">pricing page copy</span><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #C9C1AF">review wording on mobile</span><span style="color: #5E574A">—</span><span style="color: #8F8775">3b77</span>
+      </div>
+
+      <div style="display: flex; align-items: center; gap: 1ch; padding: 4px 8px 0; color: #8F8775"><span>idle · 1</span><span aria-hidden="true" style="flex: 1; height: 0; border-bottom: 1px dashed #3A342C"></span></div>
+
+      <div style="display: grid; grid-template-columns: 2ch 13ch 6ch 14ch minmax(0, 1fr) minmax(0, 1fr) 22ch 5ch; column-gap: 2ch; padding: 1px 8px">
+        <span></span><span style="color: #A39B88">○ IDLE</span><span style="color: #E0884A">~48m</span><span>data-pipeline</span><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">null date parsing</span><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #C9C1AF">rerun backfill tomorrow</span><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #8F8775">logbook at 14:44</span><span style="color: #8F8775">e812</span>
+      </div>
+
+      <div style="display: flex; align-items: center; gap: 1ch; padding: 4px 8px 0; color: #8F8775"><span>working · 2</span><span aria-hidden="true" style="flex: 1; height: 0; border-bottom: 1px dashed #3A342C"></span></div>
+
+      <div style="display: grid; grid-template-columns: 2ch 13ch 6ch 14ch minmax(0, 1fr) minmax(0, 1fr) 22ch 5ch; column-gap: 2ch; padding: 1px 8px">
+        <span></span><span style="color: #6CC6D9">● WORKING</span><span style="color: #8F8775">6m</span><span>api</span><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">flaky reconnect test</span><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #C9C1AF">watch 20 test runs</span><span style="color: #5E574A">—</span><span style="color: #8F8775">6f1c</span>
+      </div>
+      <div style="display: grid; grid-template-columns: 2ch 13ch 6ch 14ch minmax(0, 1fr) minmax(0, 1fr) 22ch 5ch; column-gap: 2ch; padding: 1px 8px">
+        <span></span><span style="color: #6CC6D9">● WORKING</span><span style="color: #8F8775">2m</span><span>mobile</span><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">offline sync queue</span><span style="color: #5E574A">—</span><span style="color: #5E574A">—</span><span style="color: #8F8775">91c0</span>
+      </div>
+    </div>
+
+    <section aria-label="Selected session" style="position: relative; margin-top: 14px; border: 1px solid #3A342C; padding: 14px 14px 10px; display: flex; flex-direction: column">
+      <div style="position: absolute; top: -12px; left: 10px; right: 10px; display: flex; justify-content: space-between; gap: 2ch">
+        <span style="background: #14120F; padding: 0 6px; color: #F2B544; font-weight: 700">docs · update API reference</span>
+        <span style="background: #14120F; padding: 0 6px; color: #8F8775">~/code/docs · 7c2e91f0 · started 13:58 · iTerm2 tab 3</span>
+      </div>
+      <div style="display: grid; grid-template-columns: 7ch minmax(0, 1fr); column-gap: 1ch">
+        <span style="color: #8F8775">state</span><span><span style="color: #F2B544">▲ needs you</span> · asked a question 12m ago</span>
+        <span style="color: #8F8775">next</span><span>approve the new endpoint table</span>
+        <span style="color: #8F8775">pings</span><span><span style="color: #95D08E">✓ 10m</span> sent 14:30 → Mac, Slack  ·  30m at 14:50  ·  90m at 15:50  <span style="color: #8F8775">· replying cancels them</span></span>
+      </div>
+      <div style="margin-top: 6px; color: #5E574A; white-space: nowrap; overflow: hidden">── last reply ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────</div>
+      <div>I've regenerated the endpoint table from openapi.yaml. Two endpoints changed shape, /v2/invoices and /v2/refunds.</div>
+      <div>Should I mark the old ones deprecated, or remove them from the reference?</div>
+      <div style="color: #8F8775">⟦mission: update API reference⟧ ⟦state: needs-you⟧ ⟦next: approve the new endpoint table⟧</div>
+      <div style="margin-top: 8px; display: flex; flex-wrap: wrap; gap: 4px 20px">
+        <span><span style="background: #F2B544; color: #14120F; padding: 0 6px; font-weight: 700">↵</span> jump to terminal</span>
+        <span><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">r</span> reply</span>
+        <a href="02-session.html" style="color: inherit; text-decoration: none"><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">o</span> open session</a>
+        <span><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">a</span> copy attach command</span>
+        <span><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">y</span> copy resume command</span>
+        <span><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">m</span> mute pings</span>
+      </div>
+    </section>
+  </div>
+
+  <div style="flex: none; display: flex; flex-wrap: wrap; background: #1D1A16; border-top: 1px solid #2C2822; padding: 4px 10px">
+    <span style="display: flex"><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">↑↓</span><span style="padding: 0 14px 0 6px; color: #C9C1AF">move</span></span>
+    <span style="display: flex"><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">↵</span><span style="padding: 0 14px 0 6px; color: #C9C1AF">jump</span></span>
+    <span style="display: flex"><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">o</span><span style="padding: 0 14px 0 6px; color: #C9C1AF">open</span></span>
+    <span style="display: flex"><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">r</span><span style="padding: 0 14px 0 6px; color: #C9C1AF">reply</span></span>
+    <span style="display: flex"><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">n</span><span style="padding: 0 14px 0 6px; color: #C9C1AF">next waiting</span></span>
+    <span style="display: flex"><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">/</span><span style="padding: 0 14px 0 6px; color: #C9C1AF">filter</span></span>
+    <span style="display: flex"><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">g</span><span style="padding: 0 14px 0 6px; color: #C9C1AF">group</span></span>
+    <span style="display: flex"><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">p</span><span style="padding: 0 14px 0 6px; color: #C9C1AF">pause pings</span></span>
+    <a href="04-command-palette.html" style="display: flex; color: inherit; text-decoration: none"><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">:</span><span style="padding: 0 14px 0 6px; color: #C9C1AF">commands</span></a>
+    <span style="display: flex"><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">?</span><span style="padding: 0 14px 0 6px; color: #C9C1AF">help</span></span>
+    <span style="display: flex"><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">q</span><span style="padding: 0 14px 0 6px; color: #C9C1AF">quit</span></span>
+  </div>
+
+</div>
+</body>
+</html>

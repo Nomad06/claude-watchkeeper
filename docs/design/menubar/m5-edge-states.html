@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1360">
+  <title>Watchkeeper menu — edge states</title>
+  <!-- watchkeeper design template 05/08 · Menu: empty, paused, quiet hours, needs fixing · static HTML, 1360x620 -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Space+Grotesk:wght@500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+  <style>
+  body{margin:0}
+  button{font:inherit;cursor:pointer}
+  </style>
+</head>
+<body>
+<div style="width: 1360px; height: 620px; box-sizing: border-box; padding: 32px 40px; background: #F5F3EE; color: #1C1A17; font-family: Inter, -apple-system, system-ui, sans-serif; font-size: 13px; line-height: 1.4; display: flex; flex-direction: column; gap: 20px">
+
+  <h1 style="margin: 0; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 26px; font-weight: 600; letter-spacing: -0.01em">When the menu has something else to say</h1>
+
+  <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px; align-items: start">
+
+    <div style="display: flex; flex-direction: column; gap: 10px">
+      <div style="display: flex; flex-direction: column; gap: 2px"><h2 style="margin: 0; font-size: 15px; font-weight: 600">Nothing running</h2><span style="color: #5E574A; font-size: 12.5px">The icon is a plain anchor.</span></div>
+      <section aria-label="Menu with no sessions" style="background: #1C1A17; color: #EDE8DD; border: 1px solid #3A342C; border-radius: 12px; box-shadow: 0 16px 40px rgba(28, 26, 23, 0.25); overflow: hidden; display: flex; flex-direction: column">
+        <div style="display: flex; align-items: center; gap: 8px; padding: 12px 14px"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#F2B544" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="2.9" r="1.5"></circle><path d="M8 4.4V14M5 6.8h6M2.8 10.2c1 2.4 3 3.8 5.2 3.8s4.2-1.4 5.2-3.8"></path></svg><span style="font-size: 13.5px; font-weight: 600">Watchkeeper</span></div>
+        <div style="padding: 26px 20px 24px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center">
+          <svg width="40" height="40" viewBox="0 0 16 16" fill="none" stroke="#6B6455" stroke-width="1" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="2.9" r="1.5"></circle><path d="M8 4.4V14M5 6.8h6M2.8 10.2c1 2.4 3 3.8 5.2 3.8s4.2-1.4 5.2-3.8"></path></svg>
+          <span style="font-size: 14px; font-weight: 600">No Claude Code sessions running</span>
+          <span style="font-size: 12.5px; color: #B5AD9C">Start <code style="font-family: 'JetBrains Mono', ui-monospace, monospace; color: #EDE8DD">claude</code> in any folder. It shows up here within a few seconds.</span>
+        </div>
+        <div style="border-top: 1px solid #2C2822; padding: 10px 14px; display: flex; justify-content: space-between; font-size: 12.5px">
+          <span style="color: #B5AD9C">6 closed today</span>
+          <a href="#" style="color: #F2B544; text-decoration: none; font-weight: 500">Logbook</a>
+        </div>
+      </section>
+    </div>
+
+    <div style="display: flex; flex-direction: column; gap: 10px">
+      <div style="display: flex; flex-direction: column; gap: 2px"><h2 style="margin: 0; font-size: 15px; font-weight: 600">Paused, or out of pings</h2><span style="color: #5E574A; font-size: 12.5px">Counts still update; only sending stops.</span></div>
+      <section aria-label="Menu with notifications paused" style="background: #1C1A17; color: #EDE8DD; border: 1px solid #3A342C; border-radius: 12px; box-shadow: 0 16px 40px rgba(28, 26, 23, 0.25); overflow: hidden; display: flex; flex-direction: column">
+        <div style="display: flex; align-items: center; gap: 8px; padding: 12px 14px"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#F2B544" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="2.9" r="1.5"></circle><path d="M8 4.4V14M5 6.8h6M2.8 10.2c1 2.4 3 3.8 5.2 3.8s4.2-1.4 5.2-3.8"></path></svg><span style="font-size: 13.5px; font-weight: 600">Watchkeeper</span></div>
+        <div style="margin: 0 10px; padding: 10px 12px; border-radius: 9px; background: #2E2820; display: flex; align-items: center; gap: 10px">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#F2B544" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.5a3.5 3.5 0 0 1 6.2-2.2M11.5 7v2.5l1.5 2H4.6M6.6 13.5a1.5 1.5 0 0 0 2.8 0M2 2l12 12"></path></svg>
+          <div style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 13px; font-weight: 600">Paused until 15:32</span><span style="font-size: 12px; color: #B5AD9C">No pings for the next 58m</span></div>
+          <button type="button" style="height: 26px; padding: 0 10px; border: 0; border-radius: 7px; background: #F2B544; color: #2A1A00; font-size: 12px; font-weight: 600">Resume</button>
+        </div>
+        <div style="margin: 8px 10px 0; padding: 10px 12px; border-radius: 9px; border: 1px dashed #3A342C; display: flex; flex-direction: column; gap: 2px">
+          <span style="font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: #8F8775">Or, after 20 pings today</span>
+          <span style="font-size: 13px; font-weight: 600">Daily limit reached</span>
+          <span style="font-size: 12px; color: #B5AD9C">Pings start again tomorrow. Raise the limit in Settings.</span>
+        </div>
+        <h3 style="margin: 0; padding: 12px 14px 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: #F2B544">Needs you · 3</h3>
+        <div style="padding: 5px 14px; display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; column-gap: 8px; align-items: center"><svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5 11 10.5H1z" fill="#F2B544"></path></svg><span><span style="font-weight: 600">docs</span> <span style="color: #B5AD9C">· update API ref…</span></span><span style="font-size: 12px; color: #F2B544">12m</span></div>
+        <div style="padding: 5px 14px; display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; column-gap: 8px; align-items: center"><svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5 11 10.5H1z" fill="#F2B544"></path></svg><span><span style="font-weight: 600">billing</span> <span style="color: #B5AD9C">· permission</span></span><span style="font-size: 12px; color: #F2B544">3m</span></div>
+        <div style="padding: 5px 14px 12px; display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; column-gap: 8px; align-items: center"><svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><rect x="2" y="2" width="8" height="8" rx="1" fill="#F27A6D"></rect></svg><span><span style="font-weight: 600">infra</span> <span style="color: #B5AD9C">· nightly backup job</span></span><span style="font-size: 12px; color: #E0884A">41m</span></div>
+      </section>
+    </div>
+
+    <div style="display: flex; flex-direction: column; gap: 10px">
+      <div style="display: flex; flex-direction: column; gap: 2px"><h2 style="margin: 0; font-size: 15px; font-weight: 600">Quiet hours</h2><span style="color: #5E574A; font-size: 12.5px">One catch-up message when they end.</span></div>
+      <section aria-label="Menu during quiet hours" style="background: #1C1A17; color: #EDE8DD; border: 1px solid #3A342C; border-radius: 12px; box-shadow: 0 16px 40px rgba(28, 26, 23, 0.25); overflow: hidden; display: flex; flex-direction: column">
+        <div style="display: flex; align-items: center; gap: 8px; padding: 12px 14px"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#F2B544" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="2.9" r="1.5"></circle><path d="M8 4.4V14M5 6.8h6M2.8 10.2c1 2.4 3 3.8 5.2 3.8s4.2-1.4 5.2-3.8"></path></svg><span style="font-size: 13.5px; font-weight: 600">Watchkeeper</span></div>
+        <div style="margin: 0 10px; padding: 10px 12px; border-radius: 9px; background: #23252B; display: flex; align-items: flex-start; gap: 10px">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#A9B4D0" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="margin-top: 2px"><path d="M13 9.5A5.5 5.5 0 0 1 6.5 3a5.5 5.5 0 1 0 6.5 6.5z"></path></svg>
+          <div style="flex: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 13px; font-weight: 600">Quiet until 08:00</span><span style="font-size: 12px; color: #B5AD9C">docs will get one message at 08:00 if it is still waiting.</span></div>
+        </div>
+        <div style="margin: 8px 10px 0; display: flex; gap: 6px">
+          <button type="button" style="flex: 1; height: 26px; border: 0; border-radius: 7px; background: #3A342C; color: #EDE8DD; font-size: 12px; font-weight: 500">Notify me anyway</button>
+          <button type="button" style="flex: 1; height: 26px; border: 0; border-radius: 7px; background: #3A342C; color: #EDE8DD; font-size: 12px; font-weight: 500">Change hours</button>
+        </div>
+        <h3 style="margin: 0; padding: 12px 14px 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: #F2B544">Needs you · 1</h3>
+        <div style="padding: 5px 14px; display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; column-gap: 8px; align-items: center"><svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5 11 10.5H1z" fill="#F2B544"></path></svg><span><span style="font-weight: 600">docs</span> <span style="color: #B5AD9C">· update API ref…</span></span><span style="font-size: 12px; color: #E0884A">40m</span></div>
+        <h3 style="margin: 0; padding: 10px 14px 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: #6CC6D9">Working · 1</h3>
+        <div style="padding: 5px 14px 12px; display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; column-gap: 8px; align-items: center"><svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4" fill="#6CC6D9"></circle></svg><span><span style="font-weight: 600">api</span> <span style="color: #B5AD9C">· nightly test run</span></span><span style="font-size: 12px; color: #8F8775">1h 2m</span></div>
+      </section>
+    </div>
+
+    <div style="display: flex; flex-direction: column; gap: 10px">
+      <div style="display: flex; flex-direction: column; gap: 2px"><h2 style="margin: 0; font-size: 15px; font-weight: 600">Needs fixing</h2><span style="color: #5E574A; font-size: 12.5px">The icon shows a red !. Each problem has its fix.</span></div>
+      <section aria-label="Menu with a setup problem" style="background: #1C1A17; color: #EDE8DD; border: 1px solid #3A342C; border-radius: 12px; box-shadow: 0 16px 40px rgba(28, 26, 23, 0.25); overflow: hidden; display: flex; flex-direction: column">
+        <div style="display: flex; align-items: center; gap: 8px; padding: 12px 14px"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#F2B544" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="2.9" r="1.5"></circle><path d="M8 4.4V14M5 6.8h6M2.8 10.2c1 2.4 3 3.8 5.2 3.8s4.2-1.4 5.2-3.8"></path></svg><span style="font-size: 13.5px; font-weight: 600">Watchkeeper</span></div>
+        <div style="margin: 0 10px; padding: 12px; border-radius: 9px; background: #331C19; display: flex; flex-direction: column; gap: 8px">
+          <div style="display: flex; align-items: flex-start; gap: 10px">
+            <span style="flex: none; width: 18px; height: 18px; border-radius: 9px; background: #C23A2E; color: #FFFFFF; font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center">!</span>
+            <div style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 13px; font-weight: 600">Claude Code can't list sessions</span><span style="font-size: 12px; color: #D9C2BC">Update Claude Code, then open this menu again.</span></div>
+          </div>
+          <div style="display: flex; gap: 6px; padding-left: 28px">
+            <button type="button" style="height: 26px; padding: 0 10px; border: 0; border-radius: 7px; background: #F2B544; color: #2A1A00; font-size: 12px; font-weight: 600">Copy command</button>
+            <button type="button" style="height: 26px; padding: 0 10px; border: 0; border-radius: 7px; background: #4A2A25; color: #F4E4E0; font-size: 12px; font-weight: 500">Run checks</button>
+          </div>
+        </div>
+        <div style="margin: 8px 10px 0; padding: 12px; border-radius: 9px; background: #24211D; display: flex; align-items: flex-start; gap: 10px">
+          <span style="flex: none; width: 18px; height: 18px; border-radius: 9px; background: #6B6455; color: #FFFFFF; font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center">i</span>
+          <div style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 13px; font-weight: 600">2 sessions started before install</span><span style="font-size: 12px; color: #B5AD9C">They show up fully after a restart, or resume them with claude -r.</span></div>
+        </div>
+        <div style="margin: 8px 10px 12px; padding: 12px; border-radius: 9px; background: #24211D; display: flex; align-items: flex-start; gap: 10px">
+          <span style="flex: none; width: 18px; height: 18px; border-radius: 9px; background: #6B6455; color: #FFFFFF; font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center">i</span>
+          <div style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 13px; font-weight: 600">Slack didn't accept the last message</span><span style="font-size: 12px; color: #B5AD9C">The link may have been removed. <a href="#" style="color: #F2B544; text-decoration: none">Connect Slack again</a></span></div>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+</body>
+</html>

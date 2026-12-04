@@ -1,0 +1,98 @@
+# Spec: notifications
+
+Exact words, buttons and behaviour for every notification. Screens: `docs/design/menubar/n2-desktop-notifications.html` (Mac and Linux) and `n3-slack-messages.html` (Slack). Values: `docs/design/tokens.json` → `notification`.
+
+Placeholders: `{folder}` is the session's folder name, `{mission}` and `{next}` come from the status line, `{wait}` is the waiting time, `{cmd}` is the command of a permission prompt.
+
+Formatting rules:
+- Times are written `10m`, `1h 5m`.
+- Leave out any part whose value is missing, together with its separator.
+- With `notify_detail=minimal`, drop `{mission}`, `{next}` and `{cmd}` everywhere.
+
+## 1. What triggers a ping
+
+| Event | Trigger | Steps |
+|-------|---------|-------|
+| needs you | a question, or the status line says needs-you | `notify_steps` |
+| permission | a permission prompt (`reason: permission`) | `notify_steps` |
+| blocked | the status line says blocked | `notify_steps` |
+| finished | becomes done, only if `notify_done=1` | once, no reminders |
+| daily summary | `digest=HH:MM` (Slack only) | once a day |
+
+## 2. Mac banners (Watchkeeper.app, M5)
+
+All banners share these settings:
+- **App icon:** the anchor on `#1C1A17`.
+- **State tile on the right:** an image attachment from `tokens.json` → `notification.state_tile`.
+- **Request identifier:** `wk.<sid>`. A new banner for the same session replaces the earlier one.
+- **Thread identifier:** `wk.<sid>`.
+- **Clicking the banner body:** jumps to the session's terminal.
+
+| Event | Title | Subtitle | Body | Actions | Sound | Level |
+|-------|-------|----------|------|---------|-------|-------|
+| needs you, first | `{folder} needs you` | `{mission}` | `Waiting {wait} · Next: {next}` | Reply*, Jump, Mute | `notify_sound` | active |
+| needs you, question known | `{folder} needs you` | — | the question, from the last reply, max 2 lines | Reply*, Jump, Mute | as above | active |
+| permission | `{folder} wants to run a command` | `{cmd}` (monospace if possible) | `{mission} · waiting {wait}` | Allow once*, Deny*, Show | as above | active |
+| blocked | `{folder} is blocked` | `{mission}` | `Waiting {wait} · {next}` | Jump, Mute | as above | active |
+| reminder | `{folder} is still waiting · {wait}` | `{mission}` | `Last reminder at {time}` (leave out on the last step) | same as the first ping | none | passive |
+| last reminder with "Through Focus" | `{folder} has waited {wait}` with the label TIME SENSITIVE | — | `{mission} · {next}` | Jump, Mute | `notify_sound` | time-sensitive |
+| finished | `{folder} finished` | `{mission}` | `Took {duration} · Next: {next}` | Jump, Logbook | `notify_sound` | passive |
+| several at once | `{n} sessions need you` | — | `infra 41m · docs 12m · billing 3m` (longest first) | — | none | active |
+
+\* Reply, Allow once and Deny appear only when replying works for that session (M9, `reply=1`). Before that, the categories leave them out. Never show a button that can't work.
+
+Rules:
+- Play a sound only on the first ping of a session, or on a step marked "Through Focus".
+- Replying or answering anywhere (terminal, menu, banner) removes the session's delivered banners.
+- When the app isn't running, the agent falls back to today's AppleScript notification (title and body only, no buttons).
+- Dark appearance: same content, `tokens.json` → `notification.banner_dark`. The system draws the banner; the app only supplies content and the attachment.
+
+## 3. Linux (agent, M5)
+
+Sent over the desktop notification D-Bus interface.
+
+| Field | Content |
+|-------|---------|
+| App name | `Watchkeeper` |
+| Summary | same as the Mac title |
+| Body | `{mission} · waiting {wait}` |
+| Actions | `Reply` (opens the terminal app on that session) and `Jump`, where the desktop supports actions |
+| Replaces | a session's earlier notification (use its notification id) |
+
+## 4. Slack
+
+Two modes. Both are opt-in, and the setup asks which one.
+
+### Webhook mode (today, keep it)
+One new message per ping: no threads, no edits, no buttons. Text as today:
+
+```
+✋ *{folder}* · {mission} — needs you, waiting {wait}
+Next: {next}
+```
+
+Blocked uses `⛔` and `is blocked`. Finished uses `✅` and `finished`. Escape `&`, `<` and `>` in every value (`slack_escape` in `scripts/lib.sh`).
+
+### App mode (new, M8)
+A Slack app with a bot token. Buttons work through Socket Mode, which the agent opens from your computer, so no public server is needed. The manifest is in `slack-app-manifest.yml`.
+
+| Moment | What is posted | Where |
+|--------|----------------|-------|
+| first ping | `✋ *{folder}* · {mission} — needs you, waiting {wait}` / `Next: {next}` / context `In {terminal label}` / button `Mute this session` | new message in the channel |
+| permission | `✋ *{folder}* · {mission} — wants to run a command, waiting {wait}` / `{cmd}` as code / context `Permission prompts are answered on your computer, never from Slack.` | new message |
+| blocked | `⛔ *{folder}* · {mission} — blocked, waiting {wait}` / `Next: {next}` / context / button | new message |
+| reminder | `Still waiting · {wait}. Last reminder at {time}.` | reply in that message's thread |
+| answered | edit the first message (add the chip line `Answered at {time}, after {wait}`) and post `✅ Answered after {wait}. No more pings for this one.` in the thread | edit + thread |
+| finished | `✅ *{folder}* · {mission} — finished after {duration}` / `Next: {next}` / context `Sent because "finishes" is turned on` | new message |
+| daily summary | `📓 *Logbook · {Day D Mon}* — {n} sessions, {d} done, {o} still open`, then one line per entry: `{emoji} *{folder}* — {mission} → {next}` or `· still open` / context `Daily summary at {digest} · turn it off in Settings › Logbook` | new message |
+| minimal detail | `✋ *{folder}* — needs you, waiting {wait}` | as above |
+
+Button `Mute this session` mutes that session's pings, like `m` in the terminal app. It is the only Slack button. Slack can never reply to a session or approve a command.
+
+Slack never receives prompts, the transcript, code, paths, or anything else not listed above. The context line names the terminal tab only (for example `In iTerm2 tab 3`), never a path.
+
+## 5. Copy rules
+- Use the folder name, never the full path.
+- Write `needs you`, never `needs-you`, in anything people read.
+- Never more than two lines of the last reply. Cut at a word boundary and add `…`.
+- English only for now. Keep all strings in one place per codebase, so they can be translated later.

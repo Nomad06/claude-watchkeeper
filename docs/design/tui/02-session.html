@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1280">
+  <title>watchkeeper — Session</title>
+  <!-- watchkeeper design template 02/08 · Session: transcript and reply · static HTML, 1280x800 -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&amp;display=swap">
+  <style>
+  body{margin:0}
+  </style>
+</head>
+<body>
+<div style="width: 1280px; height: 800px; box-sizing: border-box; background: #14120F; color: #E8E2D4; font-family: 'JetBrains Mono', ui-monospace, Menlo, monospace; font-size: 13px; line-height: 22px; display: flex; flex-direction: column; overflow: hidden">
+
+  <div style="height: 34px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 14px; background: #1D1A16; border-bottom: 1px solid #2C2822">
+    <span aria-hidden="true" style="width: 11px; height: 11px; border-radius: 50%; background: #3A352E"></span>
+    <span aria-hidden="true" style="width: 11px; height: 11px; border-radius: 50%; background: #3A352E"></span>
+    <span aria-hidden="true" style="width: 11px; height: 11px; border-radius: 50%; background: #3A352E"></span>
+    <span style="flex: 1; text-align: center; color: #8F8775; font-size: 12px; margin-right: 51px">watchkeeper — ~/code — 164×34</span>
+  </div>
+
+  <nav aria-label="Views" style="height: 30px; flex: none; display: flex; align-items: stretch; gap: 2px; padding: 0 12px; background: #191612; border-bottom: 1px solid #2C2822">
+    <span style="display: flex; align-items: center; padding: 0 14px 0 4px; color: #F2B544; font-weight: 700">watchkeeper</span>
+    <a href="01-watch.html" aria-current="page" style="display: flex; align-items: center; padding: 0 12px; background: #F2B544; color: #14120F; font-weight: 700; text-decoration: none">1 Watch</a>
+    <a href="05-logbook.html" style="display: flex; align-items: center; padding: 0 12px; color: #C9C1AF; text-decoration: none">2 Logbook</a>
+    <a href="06-signals.html" style="display: flex; align-items: center; padding: 0 12px; color: #C9C1AF; text-decoration: none">3 Signals</a>
+    <a href="07-settings.html" style="display: flex; align-items: center; padding: 0 12px; color: #C9C1AF; text-decoration: none">4 Settings</a>
+    <span style="margin-left: auto; display: flex; align-items: center; gap: 18px; color: #8F8775"><span>signals <span style="color: #C9C1AF">Mac + Slack</span> · 7/20 today</span><span>14:32:08</span></span>
+  </nav>
+
+  <div style="flex: 1; min-height: 0; padding: 12px 16px; display: flex; flex-direction: column; gap: 18px">
+
+    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 0 2ch">
+      <a href="01-watch.html" style="color: #8F8775; text-decoration: none">‹ Watch</a>
+      <span style="color: #5E574A">/</span>
+      <h1 style="margin: 0; font-size: 13px; font-weight: 700; color: #F2B544">docs · update API reference</h1>
+      <span style="margin-left: auto"><span style="color: #F2B544; font-weight: 700">▲ NEEDS YOU</span> <span style="color: #8F8775">· asked a question 12m ago</span></span>
+    </div>
+
+    <div style="flex: 1; min-height: 0; display: flex; gap: 2ch">
+
+      <section aria-label="Transcript" style="flex: 1.7 1 0; min-width: 0; position: relative; border: 1px solid #3A342C; padding: 14px 14px 12px; display: flex; flex-direction: column">
+        <div style="position: absolute; top: -12px; left: 10px; right: 10px; display: flex; justify-content: space-between; gap: 2ch">
+          <span style="background: #14120F; padding: 0 6px; font-weight: 700">transcript</span>
+          <span style="background: #14120F; padding: 0 6px; color: #8F8775">last 6 turns of 10</span>
+        </div>
+        <div style="color: #5E574A">··· 4 earlier turns · k to scroll up</div>
+        <div style="display: grid; grid-template-columns: 6ch 7ch minmax(0, 1fr); column-gap: 1ch; margin-top: 6px">
+          <span style="color: #8F8775">13:58</span><span style="color: #F2B544">you</span><span>update the API reference for the v2 billing endpoints</span>
+          <span style="color: #8F8775">13:58</span><span style="color: #6CC6D9">claude</span><span style="white-space: pre"><span style="color: #6CC6D9">●</span> Read  openapi.yaml</span>
+          <span></span><span></span><span style="white-space: pre"><span style="color: #6CC6D9">●</span> Read  docs/reference/billing.md</span>
+          <span style="color: #8F8775">14:04</span><span></span><span style="white-space: pre"><span style="color: #6CC6D9">●</span> Grep  "/v2/" in docs/           <span style="color: #8F8775">23 matches</span></span>
+          <span style="color: #8F8775">14:06</span><span></span><span style="white-space: pre"><span style="color: #6CC6D9">●</span> Edit  docs/reference/billing.md  <span style="color: #95D08E">+84</span> <span style="color: #F27A6D">−31</span></span>
+          <span style="color: #8F8775">14:12</span><span></span><span style="white-space: pre"><span style="color: #6CC6D9">●</span> Bash  npm run docs:build         <span style="color: #95D08E">✓ built in 9.2s</span></span>
+          <span style="color: #8F8775; margin-top: 8px">14:20</span><span style="color: #6CC6D9; margin-top: 8px">claude</span><span style="margin-top: 8px">I've regenerated the endpoint table from openapi.yaml. Two endpoints changed shape, /v2/invoices and /v2/refunds. Should I mark the old ones deprecated, or remove them from the reference?</span>
+          <span></span><span></span><span style="color: #8F8775">⟦mission: update API reference⟧ ⟦state: needs-you⟧ ⟦next: approve the new endpoint table⟧</span>
+        </div>
+
+        <div style="margin-top: auto; display: flex; flex-direction: column; gap: 4px">
+          <div style="border: 1px solid #F2B544; padding: 8px 12px; display: flex; gap: 1ch; align-items: flex-start">
+            <span style="flex: none; color: #F2B544; font-weight: 700">reply ›</span>
+            <span>Mark them deprecated and keep them for one release. Add a short note at the top of the page.<span aria-hidden="true" style="display: inline-block; width: 1ch; height: 16px; margin-left: 1px; vertical-align: -3px; background: #F2B544"></span></span>
+          </div>
+          <div style="display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 2ch; color: #8F8775">
+            <span>↵ send to the session · ⇧↵ new line · esc cancel</span>
+            <span>goes to iTerm2 tab 3 · cancels the pending pings</span>
+          </div>
+        </div>
+      </section>
+
+      <div style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 22px">
+
+        <section aria-label="Session facts" style="position: relative; border: 1px solid #3A342C; padding: 14px 14px 10px">
+          <div style="position: absolute; top: -12px; left: 10px"><span style="background: #14120F; padding: 0 6px; font-weight: 700">session</span></div>
+          <div style="display: grid; grid-template-columns: 9ch minmax(0, 1fr); column-gap: 1ch">
+            <span style="color: #8F8775">folder</span><span>~/code/docs</span>
+            <span style="color: #8F8775">session</span><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">7c2e91f0-4b1d-4e8a-9c3f-2d61b0a7e5c4</span>
+            <span style="color: #8F8775">terminal</span><span>iTerm2 · tab 3</span>
+            <span style="color: #8F8775">started</span><span>13:58 · 34m ago</span>
+            <span style="color: #8F8775">footer</span><span><span style="color: #95D08E">✓</span> in every reply so far</span>
+          </div>
+        </section>
+
+        <section aria-label="State history" style="position: relative; border: 1px solid #3A342C; padding: 14px 14px 10px">
+          <div style="position: absolute; top: -12px; left: 10px"><span style="background: #14120F; padding: 0 6px; font-weight: 700">state history</span></div>
+          <div style="white-space: nowrap; overflow: hidden"><span style="color: #6CC6D9">██████████████████████</span><span style="color: #F2B544">████████████</span></div>
+          <div style="display: grid; grid-template-columns: 6ch 13ch minmax(0, 1fr); column-gap: 1ch; margin-top: 4px">
+            <span style="color: #8F8775">13:58</span><span style="color: #6CC6D9">● working</span><span>22m</span>
+            <span style="color: #8F8775">14:20</span><span style="color: #F2B544">▲ needs you</span><span>12m <span style="color: #8F8775">← now</span></span>
+          </div>
+        </section>
+
+        <section aria-label="Pings" style="position: relative; border: 1px solid #3A342C; padding: 14px 14px 10px">
+          <div style="position: absolute; top: -12px; left: 10px"><span style="background: #14120F; padding: 0 6px; font-weight: 700">pings</span></div>
+          <div style="display: grid; grid-template-columns: 2ch 5ch 6ch minmax(0, 1fr); column-gap: 1ch">
+            <span style="color: #95D08E">✓</span><span>10m</span><span style="color: #8F8775">14:30</span><span>sent to Mac, Slack</span>
+            <span style="color: #8F8775">·</span><span>30m</span><span style="color: #8F8775">14:50</span><span style="color: #C9C1AF">reminder</span>
+            <span style="color: #8F8775">·</span><span>90m</span><span style="color: #8F8775">15:50</span><span style="color: #C9C1AF">reminder</span>
+          </div>
+          <div style="color: #8F8775; margin-top: 4px">replying cancels the rest · m mutes this session</div>
+        </section>
+
+        <section aria-label="Pick it up later" style="position: relative; border: 1px solid #3A342C; padding: 14px 14px 10px">
+          <div style="position: absolute; top: -12px; left: 10px"><span style="background: #14120F; padding: 0 6px; font-weight: 700">pick it up later</span></div>
+          <div style="display: grid; grid-template-columns: 8ch minmax(0, 1fr) 6ch; column-gap: 1ch">
+            <span style="color: #8F8775">attach</span><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">claude attach 7c2e</span><span style="color: #C9C1AF">a copy</span>
+            <span style="color: #8F8775">resume</span><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">cd ~/code/docs &amp;&amp; claude -r 7c2e91f0…</span><span style="color: #C9C1AF">y copy</span>
+            <span style="color: #8F8775">logbook</span><span style="color: #C9C1AF; grid-column: span 2">entry when it ends or sits idle 60m</span>
+          </div>
+        </section>
+
+      </div>
+    </div>
+  </div>
+
+  <div style="flex: none; display: flex; flex-wrap: wrap; background: #1D1A16; border-top: 1px solid #2C2822; padding: 4px 10px">
+    <a href="01-watch.html" style="display: flex; color: inherit; text-decoration: none"><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">esc</span><span style="padding: 0 14px 0 6px; color: #C9C1AF">back</span></a>
+    <span style="display: flex"><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">↑↓</span><span style="padding: 0 14px 0 6px; color: #C9C1AF">scroll</span></span>
+    <span style="display: flex"><span style="background: #F2B544; color: #14120F; padding: 0 6px; font-weight: 700">↵</span><span style="padding: 0 14px 0 6px; color: #C9C1AF">send reply</span></span>
+    <span style="display: flex"><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">^j</span><span style="padding: 0 14px 0 6px; color: #C9C1AF">jump to terminal</span></span>
+    <span style="display: flex"><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">a</span><span style="padding: 0 14px 0 6px; color: #C9C1AF">copy attach</span></span>
+    <span style="display: flex"><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">y</span><span style="padding: 0 14px 0 6px; color: #C9C1AF">copy resume</span></span>
+    <span style="display: flex"><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">m</span><span style="padding: 0 14px 0 6px; color: #C9C1AF">mute pings</span></span>
+    <a href="05-logbook.html" style="display: flex; color: inherit; text-decoration: none"><span style="background: #E8E2D4; color: #14120F; padding: 0 6px; font-weight: 700">l</span><span style="padding: 0 14px 0 6px; color: #C9C1AF">logbook</span></a>
+  </div>
+
+</div>
+</body>
+</html>
