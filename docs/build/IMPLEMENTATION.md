@@ -14,36 +14,39 @@ Four parts that share one set of files under `~/.claude/watchkeeper/`.
 
 | Part | What it is | Platforms | Screens |
 |------|------------|-----------|---------|
-| **Hooks** (today, bash) | Claude Code hooks that record each session's state, mission and next step | macOS, Linux | — |
-| **`watchkeeper` binary** (new, Go) | One-shot commands (`status`, `next`, `jump`, `config`, `doctor`), the full-screen **terminal app**, and `watchkeeper agent`, a background service that schedules and sends notifications and serves a local API | macOS, Linux | `tui/01`–`08` |
-| **Watchkeeper.app** (new, Swift) | Menu bar icon and menu, settings window, native notifications with buttons. A client of the agent. Replaces the SwiftBar plugin. | macOS 13+ | `menubar/m1`–`m5`, `n1`, `n2` |
+| **Hooks** (Rust, with the bash scripts as fallback) | Claude Code hooks that record each session's state, mission and next step. They run as `watchkeeper hook <event>`; `scripts/watchkeeper.sh` hands over to the binary. | macOS, Linux | — |
+| **`watchkeeper` binary** (new, Rust) | One Rust binary: the hook, the one-shot commands (`status`, `next`, `jump`, `config`, `doctor`), the full-screen **terminal app** (`ratatui`, `crossterm`), and `watchkeeper agent`, a background service that schedules and sends notifications and serves a local API | macOS, Linux | `tui/01`–`08` |
+| **Watchkeeper.app** (new, Swift/AppKit) | An AppKit menu bar app: an `NSStatusItem` and an `NSPanel` that hosts SwiftUI views, plus a settings window and native notifications with buttons. A client of `agent.sock`. Replaces the SwiftBar plugin. | macOS 13+ | `menubar/m1`–`m5`, `n1`, `n2` |
 | **Slack** (today: webhook; new: app mode) | Messages in one channel; in app mode, threads, edits, a Mute button and a daily summary | any | `menubar/n3` |
 
 ```
-Claude Code ──hooks──► scripts/watchkeeper.sh ──► sessions/<id>.json (+terminal)
-                                     └─────────► events/YYYY-MM-DD.jsonl
-                                                         │
-                                  watchkeeper agent ◄────┘  (watches files, claude agents --json)
-                                  │  schedules pings: notify_steps, rules, quiet hours, cap, pause, mute
-                                  │  sends: Slack (webhook or app + Socket Mode), Linux D-Bus,
-                                  │         Mac → Watchkeeper.app (fallback: AppleScript)
-                                  └─ agent.sock (JSON lines, 0600)
-                                        ▲                 ▲
-                          Watchkeeper.app (menu,     watchkeeper tui / status / next
-                          settings, banners)         (terminal app, one-shot commands)
+Claude Code ──hooks.json──► scripts/watchkeeper.sh ──exec──► watchkeeper hook <Event>   (≤5 MB, exits)
+                                 │ (no binary)                    │ writes sessions/<id>.json, events/*.jsonl
+                                 └► bash + jq path (today)        │ pokes agent.sock, else dispatch.sh timers
+                                                                  ▼
+                               watchkeeper agent  (LaunchAgent / systemd user service, ≤10 MB)
+                               fs watcher · scheduler · socket server · `claude agents` poller
+                                                                  ▲ agent.sock (JSON lines, 0600)
+                         ┌────────────────────────────────────────┴───────────────────┐
+                Watchkeeper.app (Swift, LSUIElement)                    watchkeeper (TUI) / status / next / jump
+                NSStatusItem + NSPanel (SwiftUI views),
+                settings window, native notifications
 ```
 
+The agent sends: Slack (webhook, or app + Socket Mode), Linux `notify-send`, and on a Mac the app's native banners (fallback: AppleScript). It schedules pings from `notify_steps`, rules, quiet hours, the daily cap, pause and mute.
+
 Fallbacks, so nothing breaks while parts are missing:
+- No binary → the bash hook scripts keep working, as today.
 - No agent running → the hook keeps using `scripts/dispatch.sh` timers, as today.
 - No Mac app → the agent sends AppleScript notifications, as today.
-- No Go binary → the SwiftBar plugin keeps working, as today.
+- Before the Mac app (M4) → the SwiftBar plugin keeps working, as today.
 
 ## 2. Decisions
 
 Already decided (follow them):
-1. Hooks stay in bash, compatible with macOS `/bin/bash` 3.2, fast, never blocking Claude Code.
-2. The `watchkeeper` binary is Go: Bubble Tea and Lip Gloss for the terminal app. It is one static binary per platform, published on GitHub Releases with SHA-256 checksums. `install.sh` downloads and verifies it the same way it does jq.
-3. The Mac app is Swift and SwiftUI (`MenuBarExtra` with the window style, AppKit where needed). It is a client: no scheduling logic, it asks the agent.
+1. Hooks run in the Rust binary. The bash hook stays as the fallback, compatible with macOS `/bin/bash` 3.2, and must keep passing `tests/run.sh`. Hooks are fast and never block Claude Code.
+2. The `watchkeeper` binary is Rust: `ratatui` and `crossterm` for the terminal app. It is one binary per platform (same commands, same release targets), published on GitHub Releases with SHA-256 checksums. `install.sh` downloads and verifies it the same way it does jq. No async runtime: the agent uses `std` threads.
+3. The Mac app is Swift: an AppKit lifecycle with an `NSStatusItem` and an `NSPanel` that hosts SwiftUI views (not SwiftUI's menu bar scene). It is a client: no scheduling logic, it asks the agent. SwiftBar is removed at M4.
 4. The agent owns notification scheduling once it is running. `dispatch.sh` stays as the fallback, and its behaviour defines the expected results for the agent's tests.
 5. One color meaning everywhere: amber = needs you (this replaces the menu bar's red). Values come from `tokens.json`.
 6. Slack can never reply to a session or approve a command. Its only button is "Mute this session".
@@ -51,7 +54,7 @@ Already decided (follow them):
 
 Open: ask the maintainer, don't decide alone:
 1. **Reply and permission answers** (M9): how text and answers reach a session. Run the spike first. Never fake this UI.
-2. **Apple Developer ID** for signing and notarizing Watchkeeper.app. Native notifications and Time Sensitive need a signed app.
+2. **Apple Developer ID** for signing and notarizing Watchkeeper.app: not yet. Builds are ad-hoc signed, native notification features sit behind `native_notifications=auto|off`, and the AppleScript fallback stays in releases. Revisit when an ID exists.
 3. **Distribution of the app:** a Homebrew cask, `install.sh`, or both.
 4. **Names:** "Signals" and "pings" in the terminal app versus "notifications" and "reminders" in the README. The designs use both; pick one pair per surface and record it in the README.
 
@@ -78,112 +81,171 @@ The session objects and the `problems` list follow `spec/states-and-data.md`. `p
 
 ## 4. Milestones
 
-Each milestone is one branch and one PR that can ship on its own. Don't start the next one until the current PR is merged or the maintainer says so. Each has the screens to match, what "done" means, and the tests required.
+Each milestone is one branch `m<N>-<slug>` and one PR that can ship on its own. Don't start the next one until the current PR is merged or the maintainer says so. Each has the screens to match, what "done" means, and the tests required. Each gets its own detailed task plan at its start, written against the code as it is then. Exact budgets and design decisions are in `docs/build/plans/2026-12-04-native-plan.md` (Part A).
 
-### M0 · Groundwork in bash (no UI change)
-- `scripts/sessions.sh list [--json]`: move the merge and grouping from `menubar/watchkeeper.30s.sh` into it; the menu bar calls it. Add a golden test that the menu bar's output is byte-identical before and after on fixture data.
-- Events log helper in `lib.sh` (`event KIND JSON`); the hook writes `state` events on change; `dispatch.sh` writes `ping_*` events.
-- `terminal` object at `SessionStart` (spec §3). Check by hand which variables reach the hook in iTerm2, Terminal.app, tmux, WezTerm, Ghostty and VS Code; note the results in the PR.
-- Mute: `state/muted/<sid>`, honoured by `dispatch.sh`, cleared at `SessionEnd`.
-- Read the new config keys with defaults (`settings.md` §2) without using them yet.
-- **Done when:** `bash tests/run.sh` passes on Linux and on macOS with `/bin/bash`; ShellCheck is clean; the menu bar looks exactly as before.
+| Milestone | What |
+|-----------|------|
+| M0 | Rust core and hook |
+| M1 | Sessions, one-shot commands, release, installer |
+| M2 | The agent |
+| M3 | Jump to a session |
+| M4 | Watchkeeper.app: menu (SwiftBar removed) |
+| M5 | Native notifications and the settings window |
+| M6 | Terminal app, read-only |
+| M7 | Terminal app, actions |
+| M8 | Slack app mode |
+| M9 | Reply and permission answers (spike first) |
+| M10 | 1.0 |
 
-### M1 · The `watchkeeper` binary and one-shot commands
-- Go module (`cmd/watchkeeper`, `internal/...`). `internal/sessions` reproduces `sessions.sh list --json`; a parity test runs both on the same fixtures and compares the output.
-- Commands:
-  - `status`, with `--all`, `--json`, `--tmux` and `--prompt`; the last two read a 10-second cache
+### M0 · Rust core and hook
+- Cargo workspace. `wk-core` covers config, footer parsing, hook state transitions, the `terminal` object (spec §3), the events log and mute. The binary gets `watchkeeper hook <Event>`.
+- Check by hand which terminal variables reach the hook in iTerm2, Terminal.app, tmux, WezTerm, Ghostty and VS Code; note the results in the PR.
+- The shim in `scripts/watchkeeper.sh` hands over to the binary.
+- `dispatch.sh` honours mute (`state/muted/<sid>`, cleared at `SessionEnd`).
+- The docs switch from Go to Rust and Swift.
+- **Done when:**
+  - `cargo t` passes.
+  - `tests/run.sh` passes with the bash hook and with `WATCHKEEPER_BIN=target/release/watchkeeper`, on Linux and on macOS (also with `/bin/bash`).
+  - ShellCheck is clean.
+  - `tests/perf.sh` meets the hook budget.
+  - The SwiftBar menu looks exactly as before.
+
+### M1 · Sessions, one-shot commands, release, installer
+- **First task:** write the data shapes into `spec/states-and-data.md` (plan Part A item 4) before any code emits them.
+- **Transcript reader:** `wk-core::transcript` reads the tail of `transcript_path` (bounded: the last 256 kB) and returns `last_reply`, `last_reply_at`, `question`, and the first-prompt fallback.
+- **Session list:** `wk-core::sessions` merges `sessions/*.json`, `claude agents --json`, `~/.claude/sessions/<pid>.json` and the first-prompt fallback. It applies the state rules, groups, order and stale flag from `spec/states-and-data.md` §1 and §4, with the same results as `menubar/watchkeeper.30s.sh` on fixtures.
+- **Commands:**
+  - `watchkeeper status`, with `--all`, `--json`, `--tmux` and `--prompt` (the last two read a 10 s cache)
   - `next`
-  - `config get|set|list`, validated per `settings.md`, keeping comments and unknown keys
+  - `config get|set|list`, validated per `settings.md` and keeping comments, order and unknown keys
   - `doctor`, with the checks shown in `tui/07` and `menubar/m5`
-- Release workflow: darwin-arm64, darwin-amd64, linux-amd64, linux-arm64, plus checksums.
-- `install.sh` installs and verifies the binary, links it into `~/.local/bin`, and `--uninstall` removes it.
-- **Match:** `tui/08` (shell part).
-- **Done when:** `watchkeeper status` prints what `tui/08` shows for the fixture data, and `go test ./...` passes in CI.
+- **Release workflow:** darwin-arm64, darwin-amd64, linux-amd64, linux-arm64, plus `SHA256SUMS`.
+- **`install.sh`:** downloads and verifies the binary into `~/.claude/watchkeeper/bin/` and links it into `~/.local/bin`. `--uninstall` removes it. jq stays: the bash timers and the SwiftBar plugin still need it. (An install change: ask before merging.)
+- **`config set`:** refuses values containing a space or `#`, because the bash reader would cut them.
+- **Match:** `tui/08`, the shell part (exact output format).
+- **Done when:**
+  - `watchkeeper status` prints what `tui/08` shows for the fixture data.
+  - `sessions --json` equals the spec §4 example shape.
+  - The release dry run produces 4 binaries under 8 MB.
 
-### M2 · Jump to a session
-- Terminal adapters (spec: the proposal table in `IMPLEMENTATION.md` §6): tmux, iTerm2 (AppleScript by session id), Terminal.app (by tty), WezTerm, kitty (with remote control turned on). Anything else: bring the app to the front and copy the attach command.
-- `watchkeeper jump <sid|folder>` and `next`. Interim: the SwiftBar plugin's session items call `watchkeeper jump`.
-- **Done when:** jump works in each listed terminal (manual checklist in the PR); tests use fake `tmux`, `osascript` and `wezterm` on the PATH that record their arguments.
+### M2 · The agent
+- **First task:** write the API additions (plan Part A item 5) into §3 of this file before any agent code.
+- **No state of its own:** on start, the agent rebuilds its schedule from the session files (`stamp = updated_at`) and today's events (pings already sent). A restart by launchd (`KeepAlive`) or systemd (`Restart=always`) therefore loses nothing. That is also the fallback once jq is gone.
+- **`watchkeeper agent`:**
+  - watches `sessions/` and polls `claude agents` (at most every 30 s, and only while some session is not `ended`)
+  - keeps the list
+  - schedules pings per `spec/states-and-data.md` §6: `notify_steps`, `notify_on`, folder `rules`, `quiet_all_day`, quiet-hours catch-up, mute, pause, daily cap
+  - writes `ping_*` and `muted` events
+  - writes logbook entries (port of `logbook.sh write`, including `logbook_summary=ai` through `claude -p`)
+  - sends AppleScript or `notify-send` desktop pings and Slack webhook messages (URL from Keychain or the 0600 file)
+  - serves every op in §3 except `reply`/`answer`
+- **Service:** LaunchAgent (`~/Library/LaunchAgents/io.github.nomad06.watchkeeper.plist`) or systemd user unit, installed by `install.sh`.
+- **The hook:** if `agent.sock` answers within 50 ms, it sends `{"op":"changed","sid":…,"event":…}` instead of starting `dispatch.sh`.
+- **Done when:**
+  - With a fake clock, the agent sends the same pings as `dispatch.sh` for every case in `tests/run.sh`'s notifications section, plus new cases for steps, rules, quiet days and catch-up.
+  - Killing the agent makes the hook fall back without losing a ping.
+  - A restarted agent sends no duplicate ping.
+  - Idle RSS ≤ 10 MB, 0 % CPU.
+- **On Linux,** `install.sh` stops downloading jq once the binary and the agent are installed.
 
-### M3 · The agent
-- `watchkeeper agent`, installed as a LaunchAgent (macOS) or systemd user service (Linux) by `install.sh`. It:
-  - watches the files
-  - polls `claude agents --json`
-  - keeps the session list
-  - schedules pings per `spec/states-and-data.md` §6, with `notify_steps`, `notify_on`, folder rules, `quiet_all_day` and the quiet-hours catch-up
-  - sends desktop (AppleScript on Mac until M7, D-Bus on Linux) and Slack webhook messages
-  - writes events and serves `agent.sock`
-- The hook skips the bash timers when `agent.sock` answers.
-- **Done when:** with a fake clock, the agent sends the same pings as `dispatch.sh` for the existing test cases, plus new tests for steps, rules, quiet days and catch-up. Killing the agent makes the hook fall back without losing a ping.
+### M3 · Jump to a session
+- Adapters per §6:
+  - tmux: `switch-client`, `select-window`, `select-pane`
+  - iTerm2: AppleScript by unique id
+  - Terminal.app: by tty
+  - WezTerm: `cli activate-pane`
+  - kitty: `@ focus-window`
+  - anything else: front app + copy the attach command, and say so
+- `watchkeeper jump <sid|folder>`, `next`, and the agent's `jump` and `open_in_new_tab` ops.
+- Each session's `capabilities.jump` names the adapter that works for it, or `null`.
+- **Done when:**
+  - Fake `tmux`, `osascript`, `wezterm` and `kitty` on `PATH` record the exact arguments.
+  - The PR has a manual checklist per terminal.
 
-### M4 · Terminal app, read-only
-- `watchkeeper` with no arguments opens the full-screen app, fed by the agent (or by reading the files directly when no agent runs).
-- **Match:** `tui/01` Watch (with the detail pane), `tui/02` Session (transcript tail parser, no reply yet), `tui/05` Logbook, `tui/08` 80×24 layout. Layout: 120 columns or more → full table; 80–119 → compact; smaller → one line.
-- Support `NO_COLOR` and a 256-color fallback (`tokens.json` → `terminal.color.*.ansi256`).
-- **Done when:** golden tests at 164×34 and 80×24 match the templates' layout with the same sample data (fixtures in `tests/fixtures/`).
+### M4 · Watchkeeper.app: menu
+- **First step, a baseline:** measure RSS for an empty status-item app (AppKit lifecycle, one `NSStatusItem`, no SwiftUI) and for the same app with one SwiftUI panel opened and closed. Set the app budgets from those numbers, plus room for the agent client.
+- **Start of milestone:** ask the maintainer about the undrawn parts (plan Part A item 6). Its defaults apply unless they say otherwise.
+- **Tokens:** add the missing values (plan Part A item 3) to `tokens.json`; `cargo xtask tokens` then generates `Tokens.swift`. CI fails if it is stale.
+- **Status item:** the icon in every state from `menubar/m1`, drawn per menu bar appearance:
+  - template anchor
+  - amber count pill (16 pt high, min 18 wide, radius 8, 11.5 bold)
+  - the longest wait in orange once stale
+  - done-only check
+  - paused bell, quiet moon, red `!` badge for needs fixing
+- **Panel** (400 pt, padding 16, radius 12; an `NSPanel` hosting SwiftUI views):
+  - `m2`: Sessions, grouped, with the row actions that work now
+  - `m3`: session detail, without the reply box
+  - `m4`: Logbook
+  - `m5`: edge states (nothing running, paused or daily limit, quiet hours, needs fixing)
+- **System:** ⌥⌘W, login item (`SMAppService`), right-click menu (Pause 1 hour, Open in Terminal, Settings…).
+- **`install.sh`:** installs the app into `~/Applications`, removes the SwiftBar plugin stub, and asks before uninstalling SwiftBar itself. With the binary, the agent and the app all installed, it stops downloading jq.
+- **Done when:**
+  - Snapshot tests (`ImageRenderer` → PNG, compared with committed goldens) cover each `m1`–`m5` state with the fixture data.
+  - Side by side with the screenshots at the same size, the PR lists every difference left (font stand-ins aside).
+  - VoiceOver reads a row as "docs, needs you, 12 minutes, update API reference".
+  - Everything works by keyboard.
+  - The working pulse stops with Reduce Motion.
+  - RSS ≤ 30 MB with the panel closed, ≤ 60 MB open (provisional, reset from the baseline).
 
-### M5 · Terminal app, actions
-- Keys from `tokens.json` → `terminal.keys`: copy attach and resume commands (pbcopy, wl-copy, xclip, or OSC 52 over SSH), mute, pause, jump, help (`?`).
-- **Match:** `tui/04` palette, `tui/06` Signals, `tui/07` Settings and doctor. Screen `tui/03` waits for M9.
-- **Done when:** every key shown on 01, 02, 04–08 does what its label says, except reply.
-
-### M6 · Watchkeeper.app: menu
-- Menu bar icon with every state in `menubar/m1`:
-  - template anchor (`docs/design/icons/anchor.svg`)
-  - amber count pill
-  - the longest wait once stale
-  - done-only, paused, quiet and needs-fixing badges
-- Menu:
-  - `m2`: sessions grouped, with the row actions that work now (Jump to terminal, Mute pings, Details, Pause 1 hour, Open in Terminal); Reply, Allow and Deny are hidden until M9
-  - `m3`: session detail, without the reply box until M9
-  - `m4`: logbook
-  - `m5`: edge states
-- Global shortcut ⌥⌘W, login item, right-click menu (pause 1 hour, open in Terminal, settings).
-- `install.sh` offers to switch from SwiftBar and removes the plugin stub when the app is installed.
-- **Done when:** side by side with the screenshots at the same size, the app matches spacing, type, colors and copy. VoiceOver reads every row as "docs, needs you, 12 minutes, update API reference". Everything works by keyboard.
-
-### M7 · Native notifications and the settings window
-- `UNUserNotificationCenter` categories and banners exactly per `spec/notifications.md` §2:
-  - request id and thread `wk.<sid>`, so reminders replace earlier banners
-  - a state tile attachment
+### M5 · Native notifications and the settings window
+- **First step, a spike:** does `UNUserNotificationCenter` authorize an ad-hoc-signed app on macOS 13–27? Record the result in the PR.
+- **If yes:** banners exactly per `spec/notifications.md` §2:
+  - request and thread id `wk.<sid>`
+  - state tile attachment from `notification.state_tile`
   - sound on the first ping only
-  - Time Sensitive on "Through Focus" steps (needs the entitlement)
-- Linux notifications per §3.
-- **Match:** `menubar/n2`, and `menubar/n1`, the settings window, which writes through `config_set`; its preview follows `notify_detail`.
-- **Done when:** each banner type on `n2` can be triggered from a debug command (`watchkeeper agent --demo <type>`) and looks like the board. Clicking jumps. Mute works from the banner.
+  - categories without Reply, Allow once and Deny until M9
+  - Time Sensitive only with the entitlement, so off for now
+- **If no, or with `native_notifications=off`:** AppleScript.
+- **Linux:** `notify-send` per §3 of the spec.
+- **Settings window (`n1`):** writes through `config_set`. Its preview follows `notify_detail`.
+- `watchkeeper agent --demo <type>` triggers each `n2` banner.
+- **Done when:** every `n2` banner type can be triggered and matches the board. Clicking jumps. Mute works from the banner.
+
+### M6 · Terminal app, read-only
+- `watchkeeper` with no arguments opens the app, fed by `agent.sock`, or by the files directly when no agent runs.
+- **First task:** fix the terminal tokens (plan Part A item 8).
+- **Match:** `tui/01`, `02` (transcript tail, no reply box), `05`, `08`.
+- **Widths:** ≥ 120 columns → full table; 80–119 → compact; smaller → one line.
+- `NO_COLOR` and the `ansi256` fallback, both from generated `tokens.rs`.
+- **Done when:** golden buffers at 164×34 and 80×24 match the templates' layout with the same sample data, and RSS ≤ 20 MB.
+
+### M7 · Terminal app, actions
+- Keys per `tokens.json` → `terminal.keys`:
+  - copy: `pbcopy`, `wl-copy`, `xclip`, or OSC 52 over SSH
+  - mute, pause, jump, help
+  - the `:` palette (`tui/04`)
+- **Screens:** Signals (`tui/06`), Settings and doctor (`tui/07`). Screen `tui/03` waits for M9.
+- **Done when:** every key shown on 01, 02 and 04–08 does what its label says, except reply.
 
 ### M8 · Slack app mode
-- Setup: choose webhook or app.
-  - App mode shows the manifest (`spec/slack-app-manifest.yml`) and asks for the bot token, app-level token and channel, stored as secrets.
-  - It sends a test message.
-- Threads, edits and the Mute button over Socket Mode, plus the daily summary (`digest`), per `spec/notifications.md` §4. Store each first message's `ts` in the events log (`slack_posted`).
+- Setup with webhook or app; the manifest is `spec/slack-app-manifest.yml`. Tokens go to the Keychain or a 0600 file. A test message confirms it.
+- Threads, edits, the Mute button over Socket Mode (`tungstenite` + rustls), and `digest`, per `spec/notifications.md` §4. Store `slack_posted` events with each first message's `ts`.
 - **Match:** `menubar/n3`.
-- **Done when:** a recorded fake Slack API (no network in tests) receives exactly the calls for: first ping, two reminders in the thread, an edit plus a thread reply on answer, a Mute button event and a digest. Webhook mode is unchanged.
+- **Done when:**
+  - A recorded fake Slack API receives exactly the calls for one session's life: first ping, two reminders, answered (edit + thread reply), Mute button, digest.
+  - Webhook mode is unchanged.
 
-### M9 · Reply and permission answers (spike first)
-1. **Spike, at most 2 days, written up in the PR:** try each way on current Claude Code:
-   - (a) keystrokes into the session's terminal (`tmux send-keys`, iTerm2 `write text`, WezTerm `send-text`, kitty `send-text`)
-   - (b) a hook that decides the permission prompt (PreToolUse decisions, or any hook Claude Code now offers for the permission dialog), waiting for an answer from the agent
-   - (c) `claude attach`
-   
-   Record what works, per terminal and Claude Code version.
-2. Build only what works reliably, behind `reply=1` (default `0`):
-   - the agent's `reply` and `answer` ops
-   - the reply box in `tui/02` and `menubar/m3`
-   - the permission dialog in `tui/03` and `menubar/m3`
-   - the Reply, Allow once and Deny actions in Mac banners
-   - the Allow once / Deny buttons on `m2` rows
-3. Show exactly what will be sent before sending. Log `reply_sent` and `prompt_answered` without the text. Nothing from Slack.
+### M9 · Reply and permission answers
+- **Spike, at most 2 days, written up in the PR:**
+  - (a) keystrokes into the session's terminal (`tmux send-keys`, iTerm2 `write text`, WezTerm `send-text`, kitty `send-text`)
+  - (b) a hook that decides the permission prompt
+  - (c) `claude attach`
+- Stop for the maintainer's decision.
+- **Then:** build only what works, behind `reply=1` (default `0`):
+  - the agent's `reply` and `answer` ops
+  - `tui/02` and `tui/03`
+  - `menubar/m2` (Allow/Deny on rows) and `m3`
+  - banner actions
+- Show exactly what will be sent before sending. Log `reply_sent` and `prompt_answered` without the text. Nothing from Slack.
 - **Done when:** replying and "allow once" work in tmux (and any other terminal the spike proved). Everywhere else the controls are hidden and the attach command is offered.
 
 ### M10 · 1.0
-- README:
-  - new screenshots (`docs/design/*/screenshots/`)
-  - the three ways to watch: menu bar app, terminal app, notifications
-  - an updated privacy section
-  - FAQ
-- Migration notes from 0.2, `CHANGELOG.md`, the version in `.claude-plugin/plugin.json`.
-- Uninstall removes the app, binary, agent service and tokens; `--purge` also removes `events/`.
+- **README:** new screenshots (`docs/design/*/screenshots/`), the three ways to watch (menu bar app, terminal app, notifications), a privacy section, FAQ.
+- **Release notes:** migration from 0.2, `CHANGELOG.md`, the version in `.claude-plugin/plugin.json`.
+- **Uninstall:** removes the app, binary, agent service and tokens; `--purge` also removes `events/`.
+- **Done when:** a fresh Mac with only `/bin/bash`, `curl` and Claude Code installs with the one-liner and gets every feature without SwiftBar or jq.
+  - On such a Mac, the bash timers can't run (they need jq). If the agent is down, it comes back through launchd's `KeepAlive` and catches up from the files, per M2.
+  - The README says this.
 
 ## 5. Rules for every milestone
 
@@ -199,13 +261,13 @@ Each milestone is one branch and one PR that can ship on its own. Don't start th
   - Contrast follows the tokens.
   - Every control is reachable by keyboard and has a label.
   - Respect Reduce Motion (no pulse), `NO_COLOR`, and the system's light and dark appearance.
-- **Performance:** a hook adds under 50 ms typical; `status --tmux` answers under 50 ms; the agent stays idle (no busy loops); the menu opens instantly from the agent's snapshot.
+- **Performance:** the hook, agent, terminal app and `status --tmux` stay within the budgets in the plan file (hook ≤ 5 MB and p50 ≤ 10 ms; agent idle ≤ 10 MB with no busy loops; terminal app ≤ 20 MB; `status --tmux` ≤ 50 ms; release binary ≤ 8 MB). `tests/perf.sh` checks them. The menu opens instantly from the agent's snapshot.
 - **Privacy:** nothing new leaves the computer. Secrets only in Keychain or a 0600 file. Never log reply text, prompts or transcripts.
 - **Compatibility:** session JSON additions are optional; config stays `key=value` without spaces; existing installs keep working at every milestone.
-- **Tests:** bash in `tests/run.sh` (bash 3.2 on macOS CI), Go with `go test ./...` and golden screens, Swift with unit tests for view models and snapshot tests for views. No network and no real Claude Code in tests.
+- **Tests:** bash in `tests/run.sh` (bash 3.2 on macOS CI, against the bash hook and with `WATCHKEEPER_BIN` the Rust hook), Rust with `cargo t` and golden screens, Swift with `swift test --package-path macos` (unit tests for view models, snapshot tests for views). No network and no real Claude Code in tests.
 - **Docs:** each PR updates the README and `CHANGELOG.md` for anything a user can notice.
 
-## 6. Jump adapters (reference for M2)
+## 6. Jump adapters (reference for M3)
 
 | Terminal | How | Needs |
 |----------|-----|-------|
@@ -223,5 +285,5 @@ Each milestone is one branch and one PR that can ship on its own. Don't start th
 | `claude agents --json` changes shape | one parser, a doctor check, and the "update Claude Code" state from `m5` |
 | Terminal variables don't reach hooks | check by hand in M0; fall back to tty matching |
 | Claude Code's prompt UI changes, breaking key-based answers | M9 stays off by default; check the version; prefer a hook-based answer if the spike shows it works |
-| Unsigned app can't post rich notifications | resolve open decision 2 before M7; until then the AppleScript fallback |
+| Unsigned app can't post rich notifications | M5 starts with a spike; until a Developer ID exists, ad-hoc signing, `native_notifications=auto|off` and the AppleScript fallback |
 | Two writers of the same file | events are append-only short lines; session files keep write-then-rename; config only through `config set` |
