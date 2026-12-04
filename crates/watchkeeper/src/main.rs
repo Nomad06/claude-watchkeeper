@@ -1,3 +1,4 @@
+mod config_cmd;
 mod hook_cmd;
 mod render;
 mod status_cmd;
@@ -11,6 +12,7 @@ fn main() {
             let code = hook_cmd::run(args.get(1).map(String::as_str).unwrap_or(""));
             std::process::exit(code);
         }
+        Some("config") => std::process::exit(config_cmd::run(&args[1..])),
         Some("sessions") => std::process::exit(status_cmd::sessions(&args[1..])),
         Some("status") => std::process::exit(status_cmd::status(&args[1..])),
         Some("next") => std::process::exit(status_cmd::next(&args[1..])),

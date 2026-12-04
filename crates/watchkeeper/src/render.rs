@@ -26,7 +26,7 @@ pub fn paint(env: &dyn Fn(&str) -> Option<String>, stdout_is_tty: bool) -> Paint
     Paint::Plain
 }
 
-fn color(p: Paint, c: Color, text: &str) -> String {
+pub fn color(p: Paint, c: Color, text: &str) -> String {
     let start = match p {
         Paint::Plain => return text.to_string(),
         Paint::Ansi256 => format!("\x1b[38;5;{}m", c.ansi256),

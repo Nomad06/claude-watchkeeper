@@ -309,7 +309,7 @@ pub fn sessions(args: &[String]) -> i32 {
     0
 }
 
-fn paint_now() -> Paint {
+pub fn paint_now() -> Paint {
     let env = |k: &str| std::env::var(k).ok();
     // SAFETY: isatty only reads the descriptor.
     let tty = unsafe { libc::isatty(1) } == 1;

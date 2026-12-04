@@ -15,6 +15,11 @@ fn bad_invocations_exit_1() {
         &["status", "--prompt=fish"][..],
         &["status", "--tmux", "--bogus"][..],
         &["next", "extra"][..],
+        &["config"][..],
+        &["config", "set", "notify"][..],
+        &["config", "frob"][..],
+        &["config", "get"][..],
+        &["config", "list", "--bogus"][..],
     ] {
         let o = bin().args(args).output().unwrap();
         assert_eq!(o.status.code(), Some(1), "{args:?}");

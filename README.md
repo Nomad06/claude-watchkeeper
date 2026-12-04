@@ -82,7 +82,12 @@ watchkeeper status --all    # every session
 watchkeeper status --json   # {"sessions": [...], "problems": [...]} for scripts
 watchkeeper next            # the session that has waited longest: → infra · nightly backup job — waited 41m
 watchkeeper sessions --json # every session, with the last reply and question
+watchkeeper config list     # the 12 settings, with what each is now (--json for scripts)
+watchkeeper config get KEY  # one value, or its default
+watchkeeper config set KEY VALUE # check the value and save it
 ```
+
+`config set` checks the value and keeps your comments. Editing the file by hand still works.
 
 Counts for a status bar or a prompt come from a cache that is at most 10 s old, so they never wait for Claude Code:
 

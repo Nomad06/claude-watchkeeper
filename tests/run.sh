@@ -446,5 +446,44 @@ check "menu: unsafe id copies nothing" "$([ -e "$FAKE_OUT/pbcopy.out" ] && echo 
 HOME="$H" "$MENU" log 'x; rm'
 check "menu: bad day opens nothing" "$([ -e "$FAKE_OUT/open.out" ] && echo opened || echo none)" "none"
 
+# ---------------------------------------------------------------- config get/set parity (native binary only)
+if [ -n "${WATCHKEEPER_BIN:-}" ]; then
+  CW="$T/cfgwk"; rm -rf "$CW"; mkdir -p "$CW"
+  printf '\tnotify = "desktop,slack"\t# both\r\nstale_minutes=20 # x\nquiet_hours=22-8\nodd=a\tb\n' >"$CW/config"
+  cfgbash() {  # cfgbash KEY DEFAULT: what the bash scripts read
+    ( WATCHKEEPER_DIR="$CW"; . scripts/lib.sh; conf "$@" )
+  }
+  cfgbin() { WATCHKEEPER_DIR="$CW" "$WATCHKEEPER_BIN" config "$@"; }
+  while IFS='|' read -r k d; do
+    check "config get $k matches conf" "$(cfgbin get "$k")" "$(cfgbash "$k" "$d")"
+  done <<'KEYS'
+stale_minutes|15
+enforce_footer|0
+notify|desktop
+notify_after|10
+notify_repeat|30,90
+notify_done|0
+notify_detail|mission
+notify_daily_max|20
+quiet_hours|
+logbook_after|60
+logbook_days|30
+logbook_summary|basic
+KEYS
+  cfgbin set notify slack; cfgbin set quiet_hours 22:00-07:00
+  check "config set notify read by conf" "$(cfgbash notify desktop)" "slack"
+  check "config set quiet_hours read by conf" "$(cfgbash quiet_hours '')" "22-7"
+  check "config set keeps the comment" "$(grep -c '# both' "$CW/config")" "1"
+  check "config set keeps unknown lines" "$(grep -c '^odd=' "$CW/config")" "1"
+  cp "$CW/config" "$T/cfg.before"
+  cfgbin set stale_minutes "5 6" 2>/dev/null
+  check "refused config set exits 1" "$?" "1"
+  check "refused config set leaves the file" "$(cmp "$T/cfg.before" "$CW/config" && echo same)" "same"
+  cfgbin set notify macos; check "config set notify macos exits 0" "$?" "0"
+  check "channels reads macos as desktop" "$( WATCHKEEPER_DIR="$CW"; . scripts/lib.sh; channels )" "desktop"
+else
+  echo "skip: config parity (needs WATCHKEEPER_BIN)"
+fi
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" = 0 ]
