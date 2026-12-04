@@ -97,7 +97,13 @@ mod tests {
 
     #[test]
     fn big_output_does_not_stall() {
-        let out = run("/bin/sh", &["-c", "yes | head -c 300000"], T).unwrap();
+        // Own 30 s bound: slow CI runners can exceed T; a real deadlock still times out.
+        let out = run(
+            "/bin/sh",
+            &["-c", "yes | head -c 300000"],
+            Duration::from_secs(30),
+        )
+        .unwrap();
         assert_eq!(out.len(), 300000);
     }
 

@@ -110,7 +110,7 @@ guard() {  # abort unless every path we delete lives under the temporary folder
 }
 fresh() {  # an empty HOME whose config already has a notify setting, so no questions are asked
   guard
-  rm -rf "$T/home"
+  rm -rf "${T:?}/home"
   mkdir -p "$WK"
   printf 'notify=desktop\n' > "$WK/config"
 }
@@ -145,7 +145,7 @@ contains "fresh: binary download uses -f" "$(grep -F "/$ASSET" "$T/calls/curl")"
 # ---------------------------------------------------------------- 2 the real binary runs the hook
 if [ "$REAL" = 1 ]; then
   guard
-  rm -rf "$T/home/.claude/watchkeeper/events"
+  rm -rf "${T:?}/home/.claude/watchkeeper/events"
   start_hook
   check "real binary: hook writes events/" "$(has "$WK/events")" "yes"
 fi
@@ -153,7 +153,7 @@ fi
 # ---------------------------------------------------------------- 3 tampered binary
 fresh
 guard
-rm -rf "$T/tampered"
+rm -rf "${T:?}/tampered"
 mkdir -p "$T/tampered"
 cp "$REL/$ASSET" "$REL/SHA256SUMS" "$T/tampered/"
 printf 'x' >> "$T/tampered/$ASSET"
@@ -193,7 +193,7 @@ contains "uninstall: says so" "$OUT" "watchkeeper command removed"
 
 # ---------------------------------------------------------------- 6 reinstall, download failing: the bash hook runs
 guard
-rm -rf "$T/home/.claude/watchkeeper/events"
+rm -rf "${T:?}/home/.claude/watchkeeper/events"
 printf 'notify=desktop\n' > "$WK/config"
 run_install "$T/no-such-release"
 check "reinstall: exit code" "$RC" "0"
@@ -212,6 +212,7 @@ run_install "$REL"
 check "own command: exit code" "$RC" "0"
 check "own command: same bytes" "$(cmp -s "$LINK" "$T/mine" && echo same || echo changed)" "same"
 check "own command: not a symlink" "$([ -L "$LINK" ] && echo link || echo file)" "file"
+# shellcheck disable=SC2088 # the tilde is user-facing text, not a path to expand
 contains "own command: warned" "$OUT" "~/.local/bin/watchkeeper exists and isn't watchkeeper's; left as is."
 check "own command: binary still installed" "$("$WK/bin/watchkeeper" --version)" "watchkeeper $WK_VERSION"
 

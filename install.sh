@@ -137,13 +137,16 @@ link_binary() {
   dir="$HOME/.local/bin"
   link="$dir/watchkeeper"
   if { [ ! -e "$link" ] && [ ! -L "$link" ]; } || { [ -L "$link" ] && [ "$(readlink "$link")" = "$bin" ]; }; then
+    # shellcheck disable=SC2088 # the tilde is user-facing text, not a path to expand
     { mkdir -p "$dir" && ln -sfn "$bin" "$link"; } \
       || { warn "Could not link ~/.local/bin/watchkeeper; run $bin instead."; return 0; }
   else
+    # shellcheck disable=SC2088 # the tilde is user-facing text, not a path to expand
     warn "~/.local/bin/watchkeeper exists and isn't watchkeeper's; left as is."
   fi
   case ":$PATH:" in
     *":$dir:"*) ;;
+    # shellcheck disable=SC2088 # the tilde is user-facing text, not a path to expand
     *) warn "Add ~/.local/bin to your PATH to use the watchkeeper command." ;;
   esac
 }
