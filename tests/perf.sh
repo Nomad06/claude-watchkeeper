@@ -12,6 +12,7 @@ RSS_RUNS=20
 MAX_MS=10
 MAX_RSS=5242880     # 5 MiB
 MAX_SIZE=8388608    # 8 MiB
+MAX_BIG_RSS=50331648 # 48 MiB, for a ~10 MB last_assistant_message
 
 die() { printf 'perf: FAIL %s\n' "$1" >&2; exit 1; }
 
@@ -69,14 +70,28 @@ while [ "$i" -lt "$RSS_RUNS" ]; do
   [ "$v" -gt "$rss" ] && rss=$v
 done
 
+# one run with a ~10 MB last_assistant_message: stored, and bounded memory
+BIG="$T/big.json"
+perl -e 'print "{\"session_id\":\"perf-1\",\"cwd\":\"/tmp/demo-project\",\"hook_event_name\":\"Stop\",\"stop_hook_active\":false,\"last_assistant_message\":\"", "x" x 10000000, " done\n\u27e6mission: big input\u27e7 \u27e6state: done\u27e7\"}\n"' >"$BIG"
+if [ "$(uname -s)" = Darwin ]; then
+  "$TIME" -l "$BIN" hook Stop <"$BIG" >/dev/null 2>"$T/time.txt" || die "10 MB run failed"
+  big_rss=$(awk '/maximum resident set size/ {print $1}' "$T/time.txt")
+else
+  "$TIME" -v "$BIN" hook Stop <"$BIG" >/dev/null 2>"$T/time.txt" || die "10 MB run failed"
+  big_rss=$(awk -F': ' '/Maximum resident set size/ {print $2 * 1024}' "$T/time.txt")
+fi
+case "$big_rss" in ''|*[!0-9]*) die "could not read max RSS of the 10 MB run" ;; esac
+
 size=$(wc -c <"$BIN" | tr -d ' ')
 
 printf 'perf: hook Stop p50 %s ms (limit %s), max RSS %s B (limit %s), binary %s B (limit %s)\n' \
   "$p50" "$MAX_MS" "$rss" "$MAX_RSS" "$size" "$MAX_SIZE"
+printf 'perf: 10 MB message max RSS %s B (limit %s)\n' "$big_rss" "$MAX_BIG_RSS"
 
 bad=0
 [ "$(perl -e 'print $ARGV[0] > $ARGV[1] ? 1 : 0' "$p50" "$MAX_MS")" = 1 ] && { echo "perf: FAIL p50 over budget"; bad=1; }
 [ "$rss" -gt "$MAX_RSS" ] && { echo "perf: FAIL max RSS over budget"; bad=1; }
+[ "$big_rss" -gt "$MAX_BIG_RSS" ] && { echo "perf: FAIL 10 MB run over budget"; bad=1; }
 [ "$size" -gt "$MAX_SIZE" ] && { echo "perf: FAIL binary size over budget"; bad=1; }
 [ "$bad" = 0 ] || exit 1
 echo "perf: ok"
