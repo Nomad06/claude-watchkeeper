@@ -83,14 +83,17 @@ pub fn read_tail_from<R: Read + Seek>(mut r: R) -> Tail {
             }
         }
         if is_assistant {
-            if let Some(text) = content.and_then(text_of).filter(|t| !t.trim().is_empty()) {
-                let clean = strip_footer(&text);
+            let reply = content
+                .and_then(text_of)
+                .map(|t| strip_footer(&t))
+                .filter(|c| !c.trim().is_empty());
+            if let Some(clean) = reply {
                 tail.last_reply_at = entry
                     .get("timestamp")
                     .and_then(Value::as_str)
                     .and_then(parse_rfc3339);
                 tail.question = question_of(&clean);
-                tail.last_reply = Some(clean).filter(|c| !c.is_empty()).map(limit_reply);
+                tail.last_reply = Some(limit_reply(clean));
             }
         }
     }
@@ -384,6 +387,27 @@ mod tests {
             t.question.as_deref(),
             Some("Should I mark the old ones deprecated, or remove them from the reference?")
         );
+    }
+
+    #[test]
+    fn footer_only_reply_is_skipped() {
+        let d = tempdir();
+        let real = "Should I remove the old endpoints?\n⟦state: needs-you⟧";
+        let footer = "⟦mission: m⟧ ⟦state: needs-you⟧ ⟦next: n⟧";
+        let mut later = assistant(footer);
+        later["timestamp"] = json!("2026-12-04T14:25:00.000Z");
+        let p = write(d.path(), "s.jsonl", &[assistant(real), later]);
+        let t = read_tail(&p);
+        assert_eq!(
+            t.last_reply.as_deref(),
+            Some("Should I remove the old endpoints?")
+        );
+        assert_eq!(
+            t.question.as_deref(),
+            Some("Should I remove the old endpoints?")
+        );
+        // The time is the used reply's, not the footer-only entry's.
+        assert_eq!(t.last_reply_at, Some(1796394000));
     }
 
     #[test]
