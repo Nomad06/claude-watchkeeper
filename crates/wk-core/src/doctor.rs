@@ -158,18 +158,23 @@ fn jq_check(p: &Probe) -> Check {
 struct Plugin {
     version: Option<String>,
     hooks: usize,
+    enabled: bool,
 }
 
-/// The plugin folder from `known_marketplaces.json`, its version and hook count.
+/// The plugin as Claude Code installed it: `installed_plugins.json` gives the
+/// folder, `settings.json` says whether it is switched off.
 fn read_plugin(home: &Path) -> Option<Plugin> {
     if home.as_os_str().is_empty() {
         return None;
     }
-    let text = std::fs::read(home.join(".claude/plugins/known_marketplaces.json")).ok()?;
+    let claude = home.join(".claude");
+    let text = std::fs::read(claude.join("plugins/installed_plugins.json")).ok()?;
     let v: Value = serde_json::from_slice(&text).ok()?;
     let loc = v
-        .get("claude-watchkeeper")?
-        .get("installLocation")?
+        .get("plugins")?
+        .get(copy::PLUGIN_ID)?
+        .get(0)?
+        .get("installPath")?
         .as_str()?;
     let dir = Path::new(loc);
     let manifest = std::fs::read(dir.join(".claude-plugin/plugin.json")).ok()?;
@@ -182,7 +187,16 @@ fn read_plugin(home: &Path) -> Option<Plugin> {
         .ok()
         .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
         .map_or(0, |h| count_hooks(&h));
-    Some(Plugin { version, hooks })
+    let off = std::fs::read(claude.join("settings.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|s| s.pointer("/enabledPlugins")?.get(copy::PLUGIN_ID).cloned())
+        == Some(Value::Bool(false));
+    Some(Plugin {
+        version,
+        hooks,
+        enabled: !off,
+    })
 }
 
 /// Every object in a `hooks` array under an event.
@@ -201,6 +215,15 @@ fn count_hooks(v: &Value) -> usize {
 
 fn plugin_check(plugin: &Option<Plugin>) -> Check {
     match plugin {
+        Some(pl) if !pl.enabled => Check {
+            fix_command: Some(copy::doctor_plugin_enable_fix()),
+            ..check(
+                "plugin",
+                Level::Error,
+                copy::DOCTOR_PLUGIN_OFF_TITLE,
+                copy::DOCTOR_PLUGIN_OFF_DETAIL,
+            )
+        },
         Some(pl) => check(
             "plugin",
             Level::Ok,
@@ -431,9 +454,10 @@ mod tests {
             let mk = w.dir.path().join("home/.claude/plugins");
             std::fs::create_dir_all(&mk).unwrap();
             std::fs::write(
-                mk.join("known_marketplaces.json"),
+                mk.join("installed_plugins.json"),
                 format!(
-                    r#"{{"claude-watchkeeper":{{"installLocation":"{}"}}}}"#,
+                    r#"{{"version":2,"plugins":{{"{}":[{{"scope":"user","installPath":"{}","version":"1.2.3"}}]}}}}"#,
+                    copy::PLUGIN_ID,
                     plug.display()
                 ),
             )
@@ -678,6 +702,68 @@ mod tests {
         assert_eq!(p.title, "watchkeeper plugin not found");
         assert_eq!(p.detail, "Run the watchkeeper installer again.");
         assert_eq!(find(&c, "binary").level, Level::Ok);
+    }
+
+    #[test]
+    fn plugin_installed_enabled_is_ok() {
+        let w = World::new();
+        let settings = w.dir.path().join("home/.claude/settings.json");
+        // No settings file, then an explicit true: both are on.
+        let c = w.go(Ok(Vec::new()), &no_list(), "");
+        assert_eq!(find(&c, "plugin").level, Level::Ok);
+        std::fs::write(
+            &settings,
+            format!(r#"{{"enabledPlugins":{{"{}":true}}}}"#, copy::PLUGIN_ID),
+        )
+        .unwrap();
+        let c = w.go(Ok(Vec::new()), &no_list(), "");
+        assert_eq!(find(&c, "plugin").level, Level::Ok);
+        // A missing key is on too.
+        std::fs::write(&settings, r#"{"enabledPlugins":{"other@x":false}}"#).unwrap();
+        let c = w.go(Ok(Vec::new()), &no_list(), "");
+        assert_eq!(find(&c, "plugin").level, Level::Ok);
+    }
+
+    #[test]
+    fn plugin_explicit_false_is_off() {
+        let w = World::new();
+        std::fs::write(
+            w.dir.path().join("home/.claude/settings.json"),
+            format!(r#"{{"enabledPlugins":{{"{}":false}}}}"#, copy::PLUGIN_ID),
+        )
+        .unwrap();
+        let c = w.go(Ok(Vec::new()), &no_list(), "");
+        let x = find(&c, "plugin");
+        assert_eq!(x.level, Level::Error);
+        assert_eq!(x.title, "plugin watchkeeper is off");
+        assert_eq!(x.detail, "Switch it on again.");
+        assert_eq!(
+            x.fix_command.as_deref(),
+            Some("claude plugin enable watchkeeper@claude-watchkeeper")
+        );
+    }
+
+    #[test]
+    fn plugin_marketplace_only_is_missing() {
+        let w = World::new();
+        let plugins = w.dir.path().join("home/.claude/plugins");
+        std::fs::remove_file(plugins.join("installed_plugins.json")).unwrap();
+        std::fs::write(
+            plugins.join("known_marketplaces.json"),
+            r#"{"claude-watchkeeper":{"installLocation":"/nowhere"}}"#,
+        )
+        .unwrap();
+        let c = w.go(Ok(Vec::new()), &no_list(), "");
+        let x = find(&c, "plugin");
+        assert_eq!(x.level, Level::Error);
+        assert_eq!(x.title, "watchkeeper plugin not found");
+        // Bad JSON and a missing key give the same answer.
+        std::fs::write(plugins.join("installed_plugins.json"), "{").unwrap();
+        let c = w.go(Ok(Vec::new()), &no_list(), "");
+        assert_eq!(find(&c, "plugin").title, "watchkeeper plugin not found");
+        std::fs::write(plugins.join("installed_plugins.json"), r#"{"plugins":{}}"#).unwrap();
+        let c = w.go(Ok(Vec::new()), &no_list(), "");
+        assert_eq!(find(&c, "plugin").title, "watchkeeper plugin not found");
     }
 
     #[test]

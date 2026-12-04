@@ -24,6 +24,14 @@ pub const DOCTOR_CLAUDE_CANNOT_LIST_DETAIL: &str = "Update Claude Code, then run
 pub const DOCTOR_RUN_INSTALLER: &str = "Run the watchkeeper installer again.";
 pub const DOCTOR_JQ_MISSING: &str = "jq is missing";
 pub const DOCTOR_PLUGIN_MISSING: &str = "watchkeeper plugin not found";
+pub const DOCTOR_PLUGIN_OFF_TITLE: &str = "plugin watchkeeper is off";
+pub const DOCTOR_PLUGIN_OFF_DETAIL: &str = "Switch it on again.";
+/// The id `install.sh` installs: `<plugin>@<marketplace>`.
+pub const PLUGIN_ID: &str = "watchkeeper@claude-watchkeeper";
+
+pub fn doctor_plugin_enable_fix() -> String {
+    format!("claude plugin enable {PLUGIN_ID}")
+}
 pub const DOCTOR_BINARY_HOOKS: &str = "hooks run in the binary";
 pub const DOCTOR_BASH_HOOKS: &str = "hooks run in bash";
 pub const DOCTOR_MENU_BAR: &str = "menu bar";

@@ -135,7 +135,7 @@ impl Fixture {
 
 impl Fixture {
     /// What `doctor` needs to find: the plugin (the repo root, through
-    /// `known_marketplaces.json`), the Slack secret as a 0600 file and a `jq` and `notify-send`.
+    /// `installed_plugins.json`), the Slack secret as a 0600 file and a `jq` and `notify-send`.
     pub fn doctor_setup(&self) {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
@@ -144,9 +144,9 @@ impl Fixture {
         let plugins = self.home().join(".claude/plugins");
         std::fs::create_dir_all(&plugins).unwrap();
         std::fs::write(
-            plugins.join("known_marketplaces.json"),
+            plugins.join("installed_plugins.json"),
             format!(
-                "{{\"claude-watchkeeper\":{{\"installLocation\":\"{}\"}}}}",
+                "{{\"version\":2,\"plugins\":{{\"watchkeeper@claude-watchkeeper\":[{{\"scope\":\"user\",\"installPath\":\"{}\"}}]}}}}",
                 repo.display()
             ),
         )
