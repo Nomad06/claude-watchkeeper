@@ -9,6 +9,7 @@ pub mod hook;
 mod jq;
 pub mod ledger;
 pub mod localtime;
+pub mod logbook;
 pub mod notify;
 pub mod paths;
 pub mod problems;
