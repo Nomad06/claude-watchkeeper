@@ -86,3 +86,8 @@ pub const QUIET_ALL_DAY_UNSET: &str = "no quiet days (e.g. sat,sun)";
 pub fn quiet_all_day_set(days: &str) -> String {
     format!("no pings all day on {days}")
 }
+
+// The test ping (`dispatch.sh test-notify`).
+pub const TEST_TITLE: &str = "⚓ Watchkeeper";
+pub const TEST_BODY: &str = "Test notification: this is how a waiting session will look.";
+pub const TEST_SLACK: &str = "⚓ *Watchkeeper* is connected. You will get a message here when a Claude Code session waits for you.";
