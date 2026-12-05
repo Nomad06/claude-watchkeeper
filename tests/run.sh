@@ -774,6 +774,7 @@ cs_bin() {  # cs_bin VERSION: a binary in $CS/bin that reports VERSION and recor
     "$1" "$CS" >"$CS/bin/watchkeeper"
   chmod +x "$CS/bin/watchkeeper"
 }
+cs_lock() { if [ -e "$CS/state/config.lock" ]; then echo lock; else echo none; fi; }
 rm -rf "$CS"; mkdir -p "$CS"; printf 'stale_minutes=20\n' >"$CS/config"; cs_bin "$PV"
 cs_set notify slack
 check "conf_set: hands off to the binary" "$(cat "$CS/calls" 2>/dev/null)" "$CS|config set notify slack"
@@ -785,11 +786,11 @@ check "conf_set: another version, bash writes" "$(cat "$CS/config")" "$(printf '
 rm -rf "$CS"; mkdir -p "$CS"; printf 'stale_minutes=20\n' >"$CS/config"
 cs_set notify slack
 check "conf_set: no binary, bash writes as before" "$(cat "$CS/config")" "$(printf 'stale_minutes=20\nnotify=slack')"
-check "conf_set: no binary, no lock file" "$([ -e "$CS/state/config.lock" ] && echo lock || echo none)" "none"
+check "conf_set: no binary, no lock file" "$(cs_lock)" "none"
 if [ -n "${WATCHKEEPER_BIN:-}" ]; then
   rm -rf "$CS"; mkdir -p "$CS"; printf 'stale_minutes=20\n' >"$CS/config"
   ( WATCHKEEPER_DIR="$CS"; . scripts/lib.sh; conf_set notify slack )
-  check "conf_set: WATCHKEEPER_BIN takes the config lock" "$([ -e "$CS/state/config.lock" ] && echo lock || echo none)" "lock"
+  check "conf_set: WATCHKEEPER_BIN takes the config lock" "$(cs_lock)" "lock"
   check "conf_set: WATCHKEEPER_BIN writes the value" "$(cat "$CS/config")" "$(printf 'stale_minutes=20\nnotify=slack')"
 else
   echo "skip: conf_set through the real binary (needs WATCHKEEPER_BIN)"

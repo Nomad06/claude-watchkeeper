@@ -6,6 +6,7 @@
 # Options (when piping, put them after `bash -s --`):
 #   --yes          don't ask anything
 #   --no-menubar   only the Claude Code plugin, no menu-bar item
+#   --no-agent     don't run the watchkeeper agent as a login service; pings use the bash timers
 #   --uninstall    remove watchkeeper (keeps SwiftBar and saved session data)
 #   --purge        with --uninstall: also delete saved session data and the logbook
 #   --notifications  only change how you get notified (Mac, Slack, off)
@@ -13,8 +14,12 @@
 # What it changes:
 #   - Claude Code: adds the "claude-watchkeeper" plugin source and the "watchkeeper" plugin
 #   - ~/.claude/watchkeeper/: session status files, the logbook, settings, plus a private copy of jq if you have none
+#     (on Linux, only when the watchkeeper agent can't run)
 #   - ~/.claude/watchkeeper/bin/watchkeeper: the watchkeeper command (downloaded, checked against its SHA-256),
 #     linked from ~/.local/bin/watchkeeper unless you already have a file of that name there
+#   - the watchkeeper agent, a login service that sends the pings:
+#     ~/Library/LaunchAgents/io.github.nomad06.watchkeeper.plist on macOS,
+#     ~/.config/systemd/user/watchkeeper-agent.service on Linux
 #   - macOS menu bar: installs SwiftBar (free, open-source) if missing and adds one plugin file
 #   - macOS Keychain: your Slack webhook link, only if you turn on Slack messages
 # No account, no telemetry. The installer downloads the watchkeeper command from this project's GitHub releases.
@@ -33,6 +38,9 @@ JQ_VERSION="1.7.1"
 WK_VERSION="0.2.0"
 RELEASE_URL="${WATCHKEEPER_RELEASE_URL:-https://github.com/$REPO/releases/download/v$WK_VERSION}"   # override only for tests
 INSTALL_URL="https://raw.githubusercontent.com/$REPO/main/install.sh"
+LAUNCHD_LABEL="io.github.nomad06.watchkeeper"
+PLIST="$HOME/Library/LaunchAgents/$LAUNCHD_LABEL.plist"
+UNIT="$HOME/.config/systemd/user/watchkeeper-agent.service"
 
 if [ -t 1 ]; then B=$'\033[1m'; G=$'\033[32m'; Y=$'\033[33m'; R=$'\033[31m'; N=$'\033[0m'; else B=""; G=""; Y=""; R=""; N=""; fi
 step() { printf '\n%s▸ %s%s\n' "$B" "$*" "$N"; }
@@ -54,7 +62,8 @@ Claude Watchkeeper installer
 
   Notifications: curl -fsSL $INSTALL_URL | bash -s -- --notifications
 
-Options: --yes  --no-menubar  --notifications  --uninstall  --purge (with --uninstall: also delete saved data)
+Options: --yes  --no-menubar  --no-agent  --notifications  --uninstall  --purge (with --uninstall: also delete saved data)
+  --no-agent: don't run the watchkeeper agent as a login service; pings use the bash timers.
 EOF
 }
 
@@ -79,10 +88,21 @@ find_claude() {
   return 1
 }
 
+jq_works() { [ -n "$1" ] && [ -x "$1" ] && "$1" -n 1 >/dev/null 2>&1; }
+
 find_jq() {
-  local j
+  local j rest
+  if [ -n "${WATCHKEEPER_JQ_DIRS:-}" ]; then   # tests only: these folders and ours, no PATH lookup
+    rest="$WATCHKEEPER_JQ_DIRS:$WK_HOME/bin"
+    while [ -n "$rest" ]; do
+      j="${rest%%:*}/jq"
+      case "$rest" in *:*) rest="${rest#*:}" ;; *) rest="" ;; esac
+      if jq_works "$j"; then echo "$j"; return 0; fi
+    done
+    return 1
+  fi
   for j in "$(command -v jq 2>/dev/null || true)" /usr/bin/jq /opt/homebrew/bin/jq /usr/local/bin/jq "$WK_HOME/bin/jq"; do
-    if [ -n "$j" ] && [ -x "$j" ] && "$j" -n 1 >/dev/null 2>&1; then echo "$j"; return 0; fi
+    if jq_works "$j"; then echo "$j"; return 0; fi
   done
   return 1
 }
@@ -124,6 +144,7 @@ skip_binary() {  # skip_binary MESSAGE: warn, and never leave a stale binary or 
   warn "$1"
   if [ -e "$bin" ] || [ -L "$bin" ]; then
     if [ "$(bin_version "$bin")" != "$WK_VERSION" ]; then
+      remove_agent
       rm -f "$bin" || true
       if [ -L "$link" ] && [ "$(readlink "$link")" = "$bin" ]; then rm -f "$link" || true; fi
     fi
@@ -195,6 +216,128 @@ remove_binary() {
   rm -f "$bin" "$bin.new"
 }
 
+# ------------------------------------------------------------------ the agent as a login service
+xml_esc() { printf '%s' "$1" | LC_ALL=C sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
+unit_esc() { printf '%s' "$1" | LC_ALL=C sed -e 's/%/%%/g'; }   # systemd reads % as a specifier
+
+plist_text() {
+  local wk claude home
+  wk=$(xml_esc "$WK_HOME"); claude=$(xml_esc "$CLAUDE_BIN"); home=$(xml_esc "$HOME")
+  cat <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$LAUNCHD_LABEL</string>
+  <key>ProgramArguments</key><array><string>$wk/bin/watchkeeper</string><string>agent</string></array>
+  <key>EnvironmentVariables</key><dict>
+    <key>WATCHKEEPER_DIR</key><string>$wk</string>
+    <key>WATCHKEEPER_CLAUDE</key><string>$claude</string>
+    <key>PATH</key><string>$home/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>ProcessType</key><string>Standard</string>
+  <key>StandardOutPath</key><string>/dev/null</string>
+  <key>StandardErrorPath</key><string>/dev/null</string>
+</dict>
+</plist>
+EOF
+}
+
+unit_text() {
+  local wk claude home
+  wk=$(unit_esc "$WK_HOME"); claude=$(unit_esc "$CLAUDE_BIN"); home=$(unit_esc "$HOME")
+  cat <<EOF
+[Unit]
+Description=Claude Watchkeeper agent
+
+[Service]
+ExecStart="$wk/bin/watchkeeper" agent
+Environment="WATCHKEEPER_DIR=$wk" "WATCHKEEPER_CLAUDE=$claude" "PATH=$home/.local/bin:/usr/local/bin:/usr/bin:/bin"
+Restart=on-failure
+RestartSec=2
+StandardOutput=null
+StandardError=null
+
+[Install]
+WantedBy=default.target
+EOF
+}
+
+write_service() {  # write_service FILE TEXT: a temp file beside FILE, mode 0644, then mv
+  local tmp="$1.tmp.$$"
+  if { mkdir -p "$(dirname "$1")" && printf '%s\n' "$2" >"$tmp" && chmod 644 "$tmp" && mv -f "$tmp" "$1"; } 2>/dev/null; then
+    return 0
+  fi
+  rm -f "$tmp" 2>/dev/null || true
+  return 1
+}
+
+install_agent() {  # always returns 0, and sets AGENT_OK=1 once the agent runs as a login service
+  local uid text
+  [ "$(bin_version "$WK_HOME/bin/watchkeeper")" = "$WK_VERSION" ] || return 0   # no binary, no agent
+  case "$(uname -s)" in
+    Darwin)
+      uid=$(id -u 2>/dev/null) || uid=""
+      text=$(plist_text) || text=""
+      if [ -z "$text" ] || ! write_service "$PLIST" "$text"; then
+        warn "Could not start the watchkeeper agent; pings use the bash timers."
+        return 0
+      fi
+      launchctl bootout "gui/$uid/$LAUNCHD_LABEL" >/dev/null 2>&1 || true
+      if launchctl bootstrap "gui/$uid" "$PLIST" >/dev/null 2>&1; then
+        ok "watchkeeper agent started"
+        AGENT_OK=1
+      else
+        warn "Could not start the watchkeeper agent; pings use the bash timers."
+      fi
+      ;;
+    Linux)
+      if ! systemctl --user show-environment >/dev/null 2>&1; then
+        warn "No systemd user session; pings use the bash timers."
+        return 0
+      fi
+      text=$(unit_text) || text=""
+      if [ -n "$text" ] && write_service "$UNIT" "$text" \
+         && systemctl --user daemon-reload >/dev/null 2>&1 \
+         && systemctl --user enable watchkeeper-agent.service >/dev/null 2>&1 \
+         && systemctl --user restart watchkeeper-agent.service >/dev/null 2>&1 \
+         && systemctl --user is-active --quiet watchkeeper-agent.service >/dev/null 2>&1; then
+        ok "watchkeeper agent started"
+        AGENT_OK=1
+      else
+        warn "Could not start the watchkeeper agent; pings use the bash timers."
+      fi
+      ;;
+  esac
+  return 0
+}
+
+remove_agent() {  # always returns 0: stop the login service and remove its file
+  case "$(uname -s)" in
+    Darwin)
+      launchctl bootout "gui/$(id -u)/$LAUNCHD_LABEL" >/dev/null 2>&1 || true
+      rm -f "$PLIST" 2>/dev/null || true
+      ;;
+    Linux)
+      systemctl --user disable --now watchkeeper-agent.service >/dev/null 2>&1 || true
+      rm -f "$UNIT" 2>/dev/null || true
+      systemctl --user daemon-reload >/dev/null 2>&1 || true
+      ;;
+  esac
+  return 0
+}
+
+path_bytes() { printf '%s' "$1" | wc -c | tr -d ' '; }
+
+get_jq() {  # download jq into $WK_HOME/bin, or stop
+  printf '  Downloading jq (a small JSON tool watchkeeper needs)…\n'
+  install_jq || die "Could not download jq. Install it yourself (brew install jq) and run this again."
+  JQ="$WK_HOME/bin/jq"
+  ok "jq installed into $WK_HOME/bin"
+}
+
 find_swiftbar() {
   local d
   for d in /Applications/SwiftBar.app "$HOME/Applications/SwiftBar.app"; do
@@ -228,11 +371,21 @@ swiftbar_plugin_dir() {  # current folder, or "" if none is set yet
   if [ -n "$d" ] && [ -d "$d" ]; then echo "$d"; fi
 }
 
+has_marketplace() {  # Claude Code already knows the plugin source (no jq needed)
+  local known="$HOME/.claude/plugins/known_marketplaces.json"
+  [ -f "$known" ] || return 1
+  grep -Eq "\"$MARKET\"[[:space:]]*:" "$known"
+}
+
 plugin_dir() {  # where Claude Code keeps the plugin source (has scripts/ and menubar/)
   local loc j
   j=$(find_jq || true)
   if [ -n "$j" ]; then
     loc=$("$j" -r --arg m "$MARKET" '.[$m].installLocation // empty' "$HOME/.claude/plugins/known_marketplaces.json" 2>/dev/null || true)
+    if [ -n "$loc" ] && [ -f "$loc/scripts/setup.sh" ]; then echo "$loc"; return 0; fi
+  fi
+  if [ -x "$WK_HOME/bin/watchkeeper" ]; then
+    loc=$("$WK_HOME/bin/watchkeeper" plugin-dir </dev/null 2>/dev/null || true)
     if [ -n "$loc" ] && [ -f "$loc/scripts/setup.sh" ]; then echo "$loc"; return 0; fi
   fi
   if [ -n "${SOURCE_DIR:-}" ] && [ -f "$SOURCE_DIR/scripts/setup.sh" ]; then echo "$SOURCE_DIR"; return 0; fi
@@ -280,6 +433,8 @@ do_uninstall() {
       ok "Menu-bar item removed"
     fi
   fi
+  remove_agent
+  ok "watchkeeper agent removed"
   remove_binary
   ok "watchkeeper command removed"
   if [ "$PURGE" = 1 ]; then
@@ -320,17 +475,15 @@ do_install() {
 
   if JQ=$(find_jq); then
     ok "jq found"
+  elif [ "$os" = Linux ]; then
+    JQ=""                                     # decided after the agent step: the agent may do jq's work
   else
-    printf '  Downloading jq (a small JSON tool watchkeeper needs)…\n'
-    install_jq || die "Could not download jq. Install it yourself (brew install jq) and run this again."
-    JQ="$WK_HOME/bin/jq"
-    ok "jq installed into $WK_HOME/bin"
+    get_jq
   fi
 
   step "Adding the watchkeeper plugin to Claude Code"
-  local known list
-  known="$HOME/.claude/plugins/known_marketplaces.json"
-  if [ -f "$known" ] && "$JQ" -e --arg m "$MARKET" 'has($m)' "$known" >/dev/null 2>&1; then
+  local list
+  if has_marketplace; then
     "$CLAUDE_BIN" plugin marketplace update "$MARKET" </dev/null >/dev/null 2>&1 \
       || warn "Could not refresh the plugin source; keeping the copy you have."
   else
@@ -349,6 +502,26 @@ do_install() {
 
   step "Installing the watchkeeper command"
   install_binary
+
+  if [ "$NO_AGENT" = 1 ]; then
+    remove_agent
+  else
+    step "Starting the watchkeeper agent"
+    install_agent
+  fi
+
+  # Linux without jq: the binary and a running agent do jq's work, as long as agent.sock fits
+  # in a socket address (the data folder path at most 92 bytes). Otherwise the bash timers need jq.
+  if [ -z "$JQ" ]; then
+    if [ "$AGENT_OK" = 1 ] && [ "$(path_bytes "$WK_HOME")" -le 92 ]; then
+      ok "jq is not needed: the watchkeeper command and agent do its work"
+    else
+      if [ "$AGENT_OK" = 1 ]; then
+        warn "The data folder path is too long for the agent's socket; getting jq for the bash timers."
+      fi
+      get_jq
+    fi
+  fi
 
   if [ "$MENUBAR" = 1 ]; then
     step "Setting up the menu-bar item"
@@ -440,12 +613,13 @@ EOF
 }
 
 main() {
-  YES=0; MENUBAR=1; MODE=install; PURGE=0
+  YES=0; MENUBAR=1; MODE=install; PURGE=0; NO_AGENT=0; AGENT_OK=0
   local a
   for a in "$@"; do
     case "$a" in
       -y|--yes)     YES=1 ;;
       --no-menubar) MENUBAR=0 ;;
+      --no-agent)   NO_AGENT=1 ;;
       --uninstall)  MODE=uninstall ;;
       --notifications|--setup-notify) MODE=notifications ;;
       --purge)      PURGE=1 ;;
