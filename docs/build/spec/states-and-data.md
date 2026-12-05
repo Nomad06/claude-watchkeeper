@@ -2,7 +2,7 @@
 
 What every surface (menu bar app, terminal app, notifications, CLI) agrees on. If code and this file disagree, fix the code or update this file in the same PR.
 
-Marks: **(today)** exists in the repo now. **(new)** is added by the plan in `../IMPLEMENTATION.md`.
+Marks: **(today)** exists in the repo now. **(new)** is added by the plan in `../IMPLEMENTATION.md`. **(M2)** is added or changed by the agent milestone.
 
 ## 1. Session states
 
@@ -44,17 +44,20 @@ The source of truth for how the state is computed today is `scripts/watchkeeper.
 | Path | What | |
 |------|------|--|
 | `config` | `key=value` lines, `#` comments. Values may not contain spaces (the reader strips them). See `settings.md`. | today |
-| `sessions/<session_id>.json` | one file per session, written by the hook (write to a temp file, then rename). Fields include `session_id`, `cwd`, `transcript_path`, `state`, `reason`, `mission`, `next`, `mission_guess`, `started_at`, `updated_at`, `turn_ended_at`, `source`. Read `scripts/watchkeeper.sh` for the full list before changing it. | today |
+| `sessions/<session_id>.json` | one file per session, written by the hook (write to a temp file, then rename). Fields include `session_id`, `cwd`, `transcript_path`, `state`, `reason`, `mission`, `next`, `mission_guess`, `started_at`, `updated_at`, `turn_ended_at`, `source`. **(M2)** The optional `sdk` is `true` for a `claude -p` run: the hook writes it when the entrypoint starts with `sdk` and `WATCHKEEPER_FORCE` is unset, and removes it on any other event, so a scripted session later resumed in the terminal pings again. The agent never pings for or logs a session that carries it. Read `scripts/watchkeeper.sh` for the full list before changing it. | today |
 | `state/pause_until` | epoch seconds; pings paused until then | today |
 | `state/sent-YYYYMMDD` | one line per ping sent that day (daily cap), kept 3 days | today |
 | `logbook/YYYY-MM-DD.md` and `logbook/data/YYYY-MM-DD/<sid>.json` | the logbook | today |
 | `sessions/<id>.json` → `terminal` | where the session runs (below) | new |
-| `events/YYYY-MM-DD.jsonl` | append-only event log (below), kept `logbook_days`, pruned by the hook at `SessionStart` (M1) | new |
+| `events/YYYY-MM-DD.jsonl` | append-only event log (below), kept `logbook_days` (at least 8 days, so the agent's duplicate check never loses a file), pruned by the hook at `SessionStart` (M1) and **(M2)** by the agent once a day | new |
 | `state/muted/<sid>` | pings muted for one session; removed at `SessionEnd` | new |
 | `rules` | per-folder notification rules (see `settings.md`) | new |
 | `agent.sock` | local API of the background agent, mode 0600 | new |
 | `state/status.cache` | counts for `status --tmux` and `--prompt` (M1) | new |
 | `bin/watchkeeper` | the binary, owned by `install.sh` (M1) | new |
+| `state/pings/<sid>@<stamp>@<key>` | the ping ledger (§6.7), written by the agent and by `dispatch.sh`; files older than 8 days are removed | M2 |
+| `state/agent_since` | epoch seconds of the agent's first start, written once (§6.1) | M2 |
+| `state/agent.lock` | the agent's single-instance lock | M2 |
 
 Secrets never live in these files. Today the Slack webhook link is in the macOS Keychain, or on Linux in a file only the user can read. The new Slack app tokens go to the same place.
 
@@ -148,9 +151,14 @@ Rules:
 - **Always present:** `sid`, `short`, `name`, `folder`, `cwd`, `group`, `state`, `reason`, `mission`, `next`, `since`, `stale`, `muted`, `started_at`, `terminal`, `capabilities`. `short`, `next`, `since`, `started_at` and `terminal` may be `null`.
 - **Optional** (absent until known, or until their milestone):
   - `stamp` (M1): the session file's `updated_at` while the session is in group 1.
-  - `logbook_due_at` and `pings` (M2).
+  - `logbook_due_at` and `pings` (M2), filled by the agent:
+    - **`logbook_due_at`:** `stamp + logbook_after·60` while an idle entry is pending.
+    - **`pings`,** present when the session has a live chain for its stamp:
+      - `steps` follows the step list. `due = stamp + minutes·60`; `sent_at` is the ledger time of a step whose outcome is `sent:…` or `bash` (taken by `dispatch.sh`).
+      - `next` is the step the chain fires next, or `null`.
+      - `sent` is `[{level, at, channels}]` from the same ledger records (`channels` is `[]` for `dispatch.sh`'s).
   - `permission`: M1 fills `tool` and `input` from the transcript, only when `reason` is `permission`; `always_rule` and `rule_file` come in M9.
-  - `last_reply`, `last_reply_at`, `question` (M1): from the transcript tail; filled by `sessions --json` and `status --json` only.
+  - `last_reply`, `last_reply_at`, `question` (M1): from the transcript tail; filled by `sessions --json`, `status --json` and the agent's `snapshot` only.
 - `group`: 1–4, the §1 numbering (1 needs you + blocked, 2 done, 3 idle, 4 working).
 - `state`: JSON values use hyphens (`needs-you`); `tokens.json` keys use underscores (`needs_you`, `blocked`, `done`, `idle`, `working`). Map by replacing `-` with `_`. The §1 order rule reads `tokens.json` → `states.order` through that mapping.
 - `state` and `group` when a session file and a `claude agents` entry are merged: port the branches of `menubar/watchkeeper.30s.sh` lines 101-109, first match wins. `wstate` is the session file's `state`, `st` the agent's `status` (else `state`, else `unknown`):
@@ -195,34 +203,61 @@ Surfaces must cope with a missing optional field by hiding the part that needs i
 
 | kind | fields | written by |
 |------|--------|-----------|
-| `state` | `sid`, `state`, `reason` | hook, on a change only |
-| `ping_scheduled` | `sid`, `level`, `due`, `stamp`, `channels` | agent (or dispatch.sh) |
-| `ping_sent` | `sid`, `level`, `channels` | agent (or dispatch.sh) |
-| `ping_skipped` | `sid`, `level`, `why`: `paused` / `quiet_hours` / `daily_cap` / `muted` / `rule` | agent (or dispatch.sh) |
-| `logbook` | `sid` | logbook |
+| `state` | `sid`, `state`, `reason` | hook, on a change only; (M2) also the agent, for the `working` and `idle` changes it sees in `claude agents` |
+| `ping_scheduled` | `sid`, `folder`, `stamp`, `level`, `due`, `channels` (M2: `folder` and `stamp` added) | agent |
+| `ping_sent` | `sid`, `folder`, `stamp`, `level`, `minutes`, `state`, `wait`, `channels`, `catch_up?` (M2). `channels` lists the channels that accepted it. | agent |
+| `ping_skipped` | `sid`, `folder`, `stamp`, `level`, `why`: `paused` / `quiet_hours` / `daily_cap` / `muted` / `rule` / `failed` (M2), `catch_up?` (M2) | agent |
+| `test_sent` | `channel`, `ok` (M2) | agent |
+| `logbook` | `sid`, `stamp`, `reason` (M2: `stamp` and `reason` added) | logbook; (M2) the agent |
 | `muted` | `sid`, `on` | agent |
 | `reply_sent` | `sid`, `via`: `tui` / `menu` / `banner` (never the text) | agent (M9) |
 | `prompt_answered` | `sid`, `choice`: `allow_once` / `always_allow` / `deny` | agent (M9) |
 | `slack_posted` | `sid`, `ts`, `thread_ts` (app mode, so updates can find the message) | agent (M8) |
 
+`dispatch.sh` writes no events; it writes the ledger. The agent counts its own `ping_*` and `logbook` events as taken steps, so a wiped ledger never re-sends (§6.7).
+
 Every line has `at` (epoch seconds) and `kind`. The state history (Session screen), the sent and scheduled lists (Signals, menu), and the daily summary are all read from here.
 
 ## 6. How pings are scheduled
 
-Today this lives in `scripts/dispatch.sh` (sleeping background timers). From M2 the agent owns it, and `dispatch.sh` stays as the fallback when no agent is running.
+Before M2 this lived only in `scripts/dispatch.sh` (sleeping background timers). From M2 the agent owns it, and `dispatch.sh` stays as the fallback when no agent is running. The agent's rules (M2) are:
 
-1. A session enters group 1 (needs you or blocked, or a permission prompt). Its `updated_at` becomes the **stamp**.
-2. For each step in `notify_steps` (see `settings.md`; default steps come from `notify_after` and `notify_repeat`), schedule a ping at `stamp + minutes`.
-3. When a step is due, the agent checks the conditions in order. The first one that fails skips the ping and logs `ping_skipped` with its `why`:
+1. **Who pings.** A session pings only when all of these hold:
+   - it carries no `sdk` mark (§2)
+   - its stamp (`updated_at`) is not older than `state/agent_since`, so old files at install are left to `dispatch.sh` and nothing bursts; after that, every restart catches up everything since
+   - its stamp is within 7 days (604800 s) of now, so a crashed session left waiting for a week stays quiet, and the ledger's prune can never re-arm it
+   - its last write was a `Stop` (`turn_ended_at == updated_at`) or a permission prompt (`reason: permission` and `notified_at == updated_at`), which are the moments the hook calls `dispatch.sh`; a resume or compact on a waiting session pings nothing
+   - the trigger is on in `notify_on`: needs you gives `question` or `permission`, blocked gives `blocked`; or the session is done and `notify_done=1` (`finishes`, which ignores `notify_on`)
+2. **The steps,** first that applies:
+   - a folder rule's `now` gives one step at 0 minutes, on the rule's channels
+   - else a valid `notify_steps`
+   - else `notify_after` plus `notify_repeat` (sorted, repeats dropped)
+
+   Channels are always intersected with `notify`, the master switch, so `notify=none` pings nothing (Decision 10). `finishes` uses the same steps, reminders included, as `dispatch.sh` does.
+3. **The chain.** It is `dispatch.sh`'s: fire the first step not yet taken, late if need be. After a step is taken at `t` (sent or skipped), the next is the first later step due after `t`. So after a sleep there is one ping, and missed reminders are skipped. At most one action per session per tick. Muting does not stop the chain: a muted step is skipped and logged, and unmuting resumes at the next step still ahead. (`dispatch.sh` stops for good at the first muted step.)
+4. **Conditions at due time, in order:**
    - the session still has the same stamp (any state change cancels everything)
    - it isn't muted
-   - no folder rule says never
+   - no folder rule says `never`
    - pings aren't paused
-   - it isn't quiet hours
-   - the daily cap isn't reached
-4. Quiet hours (new behaviour): skipped pings are not lost. When quiet hours end, each session that is still waiting gets **one** catch-up ping.
-5. `finishes` (`notify_done=1`): one ping when a session becomes done. Never reminders.
-6. A folder rule can replace the steps for that folder: `now` means a step at 0 minutes, `never` means no pings.
+   - it isn't quiet hours or a quiet day (`quiet_all_day`)
+   - the daily cap isn't reached (`state/sent-YYYYMMDD` lines)
+
+   The first one that fails skips the step, logs `ping_skipped` with its `why`, and takes the step. Muted and `never` sessions are not listed in `signals.scheduled`.
+5. **Quiet catch-up.** Skipped pings are not lost to quiet hours. When quiet hours or a quiet day end, a session that is still waiting gets **one** catch-up ping, and only if its latest step was skipped for quiet. It uses that step's channels. Mute, rules, pause and the daily cap still apply. A step that comes due exactly when quiet ends takes its place. Steps skipped for pause or the daily cap are not caught up, as in `dispatch.sh`.
+6. **The logbook.** An idle entry is written at `stamp + logbook_after·60` after a `Stop`, unless the state is `working` or `ended`. An ended entry is written as soon as the state is `ended`. Each is taken once, through the ledger.
+7. **The ledger.**
+   - It lives at `state/pings/<sid>@<stamp>@<key>`. The `key` is `n<level>` (a step), `q<level>` (the quiet catch-up for that step), `l` (the idle logbook entry) or `e` (the ended entry).
+   - **Taking a step** means creating its file exclusively (`O_EXCL`; bash `set -C`). The agent writes `{at}`, then replaces it with `{at} {outcome}` once settled. `dispatch.sh` writes `{at} bash` and never settles. Both senders take a step before they send or write, so they never both act.
+   - The outcome is `sent:desktop`, `sent:slack` or `sent:desktop+slack`; `failed`, `paused`, `quiet_hours`, `daily_cap`, `muted` or `rule` (the skip reasons); `skipped` (the session changed before the send); `bash`; or `done` (a logbook entry the agent wrote).
+   - **Events count too.** The agent also reads the `ping_sent`, `ping_skipped` and `logbook` events it wrote (every daily events file from the oldest live stamp's local day through today). Each event for `(sid, stamp, level)` counts as a taken step, and a `ping_*` event with `catch_up: true` counts as that level's catch-up. A missing or wiped ledger therefore never re-sends.
+   - **A kill between claim and send:** at service start the agent removes its own unsettled claims for live sessions (content `{at}` alone), and those steps are retried in the first tick. `dispatch.sh` claims are never retried, and `agent --once` never retries.
+   - **Pruning:** the agent removes files whose session file is gone or has another `updated_at`; both the agent and `dispatch.sh` remove files older than 8 days.
+8. **The fallback.** While no agent runs, `dispatch.sh` takes steps through the same ledger. It does not read the M2 keys (`notify_on`, `notify_steps`, `quiet_all_day`, `rules`): it pings by `notify_after` and `notify_repeat`, even for a `never` folder.
+
+Finished sessions (the earlier §6.5, kept): `finishes` (`notify_done=1`) is one ping when a session becomes done. Never reminders.
+
+Open (M2): both senders still send reminders for a finished session, as `dispatch.sh` always has. Switching both to 'once' together is an open item for the maintainer.
 
 ## 7. Problems and doctor checks
 
@@ -243,13 +278,16 @@ The checks, in order, with their exact words (the `doctor` command implements th
 | id | runs when | ok: title · detail | otherwise |
 |----|-----------|--------------------|-----------|
 | `claude` | always | `Claude Code lists sessions` · `claude agents` | error `Claude Code not found` · `Install it, then run the watchkeeper installer again.`; error `Claude Code can't list sessions` · `Update Claude Code, then run the checks again.`, fix `claude update` |
-| `jq` | always | `jq` · the path found: `PATH`, `/usr/bin/jq`, `/opt/homebrew/bin/jq`, `/usr/local/bin/jq`, `{root}/bin/jq` (as `find_jq` in `install.sh`) | error `jq is missing` · `Run the watchkeeper installer again.` |
+| `jq` | always, except (M2) on Linux when `{root}/bin/watchkeeper` and the systemd unit exist | `jq` · the path found: `PATH`, `/usr/bin/jq`, `/opt/homebrew/bin/jq`, `/usr/local/bin/jq`, `{root}/bin/jq` (as `find_jq` in `install.sh`) | error `jq is missing` · `Run the watchkeeper installer again.` |
 | `plugin` | always | `plugin watchkeeper {version}` · `{n} hooks` | error `watchkeeper plugin not found` · `Run the watchkeeper installer again.` (no installed entry, no file, bad JSON); error `plugin watchkeeper is off` · `Switch it on again.`, fix `claude plugin enable watchkeeper@claude-watchkeeper` |
 | `binary` | always | `watchkeeper {version}` · `hooks run in the binary` when `{root}/bin/watchkeeper` is an executable file, else `hooks run in bash` | warn `watchkeeper {version} doesn't match the plugin {plugin version}` · `Run the watchkeeper installer again.` (no compare without the plugin) |
+| `agent` (M2) | `{root}/bin/watchkeeper` is an executable file | `agent {version}` · `running`. The agent answers `version` within 200 ms. | warn, when the service file exists: `agent is not running` · `Pings use the bash timers until it starts again.`, fix `launchctl kickstart gui/$(id -u)/{label}` on macOS or `systemctl --user start watchkeeper-agent.service` on Linux; info, without the service file: `agent not installed` · `Pings use the bash timers. Run the watchkeeper installer again to add it.` |
 | `menu_bar` | macOS, and `/Applications/SwiftBar.app` or `{home}/Applications/SwiftBar.app` exists | `menu bar` · `SwiftBar is running` (`/usr/bin/pgrep -x SwiftBar` exits 0) | warn `menu bar` · `SwiftBar is not running. Open it from Applications.` |
 | `desktop` | always | macOS `Mac notifications` · `on`; Linux `Desktop notifications` · `on` | info, same title · `off` when `notify` has no `desktop` (`macos` counts as `desktop`); Linux warn `Desktop notifications` · `notify-send is missing` |
 | `slack` | `notify` has `slack` | `Slack link` · `in Keychain`, or `in a secret file` | error `Slack link is missing` · `Run the installer with --notifications to connect it again.`; warn `Slack link` · `the secret file can be read by others`, fix `chmod 600 {path}` |
 | `before_install` | the `sessions_before_install` problem is in the list | — | info `{n} sessions started before install` (`1 session …`) · `They show up fully after a restart, or resume them with claude -r.` |
+
+In the `agent` row, `{label}` is the LaunchAgent label from `IMPLEMENTATION.md` §4 M2. The service file is `{home}/Library/LaunchAgents/{label}.plist`, or `{home}/.config/systemd/user/watchkeeper-agent.service`.
 
 The `before_install` check and the `sessions_before_install` problem use the same detail. The `claude` check's detail differs from the `claude_cannot_list` problem's on purpose: the menu says "open this menu again", `doctor` says "run the checks again".
 
@@ -260,3 +298,5 @@ The target shape, written by the M2 agent: `{sid, folder, cwd, mission, state, r
 New in this shape: `sid` (today `session_id`), `resume_cmd`, `summary` as an object, and `summary_model`. `summary_model` names the model that wrote the summary; `logbook.sh` stores no such label (it runs `claude -p --model haiku`, `scripts/logbook.sh` line 32).
 
 Today (`logbook.sh`, lines 77-82) writes `logbook/data/YYYY-MM-DD/<sid>.json` with: `session_id`, `cwd`, `mission`, `mission_guess`, `next`, `state`, `started_at`, `folder`, `ended_at`, `reason`, and `summary` as a plain string (only when `logbook_summary=ai`). It has no `resume_cmd` and no `summary_model`. Readers must accept both shapes until the agent takes over.
+
+On disk until M4 (M2): today's keys, plus the optional `sid`, `resume_cmd` and `summary_model`. `summary` stays text. The `logbook` op returns the shape above, with `summary` parsed from the `Goal:`, `Done:`, `Next:` and `Blocked:` lines.

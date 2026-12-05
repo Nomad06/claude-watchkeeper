@@ -33,6 +33,16 @@ The config file is `~/.claude/watchkeeper/config`: `key=value` lines and `#` com
 | `digest` | `off` | `HH:MM` or `off` | Settings › Logbook | M8 |
 | `reply` | `0` | `0` / `1` | Settings › General (hidden until M9 works) | M9 |
 
+Accepted values and error words for the three M2 keys (`watchkeeper config set` and the agent's `config_set` use the same ones):
+
+| Key | Accepts | Error words |
+|-----|---------|-------------|
+| `notify_on` | a comma list of `question`, `permission`, `blocked`, in any order, repeats allowed; an empty or invalid stored value means all three | `Use question, permission or blocked, separated by commas` |
+| `notify_steps` | a comma list of `M:CH[+CH…]`: `M` is a whole number of at most 9 digits (stored without leading zeros), `CH` is `desktop`, `slack` or `focus`, with at least one of `desktop` or `slack`, and no minute twice | `Use steps like 10:desktop,30:desktop+slack` |
+| `quiet_all_day` | a comma list of `mon`…`sun` | `Use days like sat,sun` |
+
+Channels in a step, and in a folder rule, are always intersected with `notify`, the master switch: `notify=none` pings nothing.
+
 How `notify_steps` works:
 - Each step is `minutes:channels`. Channels are joined with `+`; `focus` marks a step that breaks through Focus.
 - If it's unset, the steps are built from the old keys: `notify_after:{notify}` followed by each `notify_repeat` value with `{notify}`.
@@ -40,7 +50,7 @@ How `notify_steps` works:
 
 ## 3. Folder rules (`~/.claude/watchkeeper/rules`, new in M2)
 
-One rule per line. `#` starts a comment. Fields are separated by whitespace.
+One rule per line. `#` starts a comment. Fields are separated by whitespace (M2).
 
 ```
 # folder   when    channels
@@ -48,9 +58,12 @@ infra      now     desktop,slack
 site       never
 ```
 
-- `folder` is the folder name (the last part of the session's path); `*` patterns are allowed.
+- `folder` is the folder name (the last part of the session's path): any run of non-space characters, where `*` matches any run of characters. Matching is case-sensitive.
+- `when` is `now` or `never`. The channels are optional (default: `notify`).
 - `now` means one step at 0 minutes, using the given channels.
 - `never` means no pings for that folder; the menu still shows the session.
+- A line that doesn't parse is ignored.
+- `rules_set` (the agent) refuses such a line with `Use a folder name or pattern, then now or never, then optional channels like desktop,slack`.
 - The first matching line wins.
 - Shown in N1 under "Rules for some folders".
 
