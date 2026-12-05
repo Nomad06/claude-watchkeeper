@@ -50,7 +50,19 @@ fn is_day(s: &str) -> bool {
 
 /// `cd '<cwd>' && claude -r <sid>`, with `'` in the folder written as `'\''`.
 pub fn resume_cmd(cwd: &str, sid: &str) -> String {
-    format!("cd {} && claude -r {sid}", quote(cwd))
+    if safe_id(sid) {
+        format!("cd {} && claude -r {sid}", quote(cwd))
+    } else {
+        format!("cd {} && claude -r {}", quote(cwd), quote(sid))
+    }
+}
+
+/// `safe_id` of `logbook.sh`: not empty, only `[A-Za-z0-9._-]`, no leading `.`.
+pub fn safe_id(s: &str) -> bool {
+    !s.is_empty()
+        && !s.starts_with('.')
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
 fn quote(s: &str) -> String {
@@ -199,7 +211,7 @@ pub fn write(
     now: i64,
     summary: Option<&str>,
 ) -> io::Result<()> {
-    if !safe_sid(sid) {
+    if !safe_sid(sid) || !safe_id(sid) {
         return Ok(());
     }
     let Ok(bytes) = std::fs::read(root.join("sessions").join(format!("{sid}.json"))) else {
@@ -646,6 +658,37 @@ mod tests {
         );
         assert!(b < a);
         assert!(md.contains("untitled session"));
+    }
+
+    #[test]
+    fn write_refuses_unsafe_sid() {
+        let d = tempdir();
+        for sid in ["a;rm", "a b"] {
+            session(d.path(), sid, json!({}));
+            write(d.path(), sid, "ended", D1, None).unwrap();
+        }
+        assert!(!d.path().join("logbook").exists());
+    }
+
+    #[test]
+    fn resume_cmd_quotes_unsafe_sid() {
+        assert_eq!(
+            resume_cmd("/x", "a;rm -rf ~"),
+            "cd '/x' && claude -r 'a;rm -rf ~'"
+        );
+        assert_eq!(resume_cmd("/x", "a'b"), "cd '/x' && claude -r 'a'\\''b'");
+        assert_eq!(resume_cmd("/x", "l-1"), "cd '/x' && claude -r l-1");
+    }
+
+    #[test]
+    fn entries_quotes_computed_resume_for_unsafe_sid() {
+        let d = tempdir();
+        let dir = d.path().join("logbook/data/2025-12-04");
+        std::fs::create_dir_all(&dir).unwrap();
+        let e = json!({"session_id": "a b", "cwd": "/x", "state": "done", "folder": "x"});
+        std::fs::write(dir.join("a.json"), e.to_string()).unwrap();
+        let got = entries(d.path(), "2025-12-04");
+        assert_eq!(got[0]["resume_cmd"], "cd '/x' && claude -r 'a b'");
     }
 
     #[test]
