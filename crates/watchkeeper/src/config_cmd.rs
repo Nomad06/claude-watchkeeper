@@ -4,8 +4,6 @@ use crate::render::{self, Paint};
 use crate::status_cmd::paint_now;
 use serde_json::json;
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-use std::path::Path;
 use wk_core::config::Config;
 use wk_core::fmt;
 use wk_core::paths;
@@ -45,66 +43,13 @@ fn set(key: &str, value: &str) -> i32 {
     if settings::find(key).is_none() {
         return unknown(key);
     }
-    let stored = match settings::validate(key, value) {
-        Ok(v) => v,
+    match settings::write(&paths::root(), key, value) {
+        Ok(_) => 0,
         Err(words) => {
             eprintln!("{words}");
-            return 1;
-        }
-    };
-    let root = paths::root();
-    let text = match std::fs::read(root.join("config")) {
-        Ok(b) => match String::from_utf8(b) {
-            Ok(t) => t,
-            Err(_) => {
-                eprintln!("The config file is not text; left as it is");
-                return 1;
-            }
-        },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => {
-            eprintln!("Can't read the config file: {e}");
-            return 1;
-        }
-    };
-    let next = settings::set_in_text(&text, key, &stored);
-    match write_config(&root, &next) {
-        Ok(()) => 0,
-        Err(e) => {
-            eprintln!("Can't write the config file: {e}");
             1
         }
     }
-}
-
-/// `config.<pid>` next to the file, with the old file's mode, then a rename.
-fn write_config(root: &Path, text: &str) -> std::io::Result<()> {
-    std::fs::create_dir_all(root)?;
-    let path = root.join("config");
-    // A config that is a link keeps being a link: write where it points.
-    let target = std::fs::canonicalize(&path).unwrap_or(path);
-    let mode = std::fs::metadata(&target)
-        .map(|m| m.permissions().mode() & 0o7777)
-        .ok();
-    let tmp = target.with_file_name(format!("config.{}", std::process::id()));
-    let _ = std::fs::remove_file(&tmp);
-    let written = (|| {
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(mode.unwrap_or(0o644))
-            .open(&tmp)?;
-        f.write_all(text.as_bytes())?;
-        if let Some(m) = mode {
-            f.set_permissions(std::fs::Permissions::from_mode(m))?;
-        }
-        f.sync_all()?;
-        std::fs::rename(&tmp, &target)
-    })();
-    if written.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    written
 }
 
 struct Row {
@@ -130,23 +75,31 @@ fn rows(cfg: &Config) -> Vec<Row> {
         .collect()
 }
 
+/// `config list --json` and the agent's `config_list`: one object per setting.
+pub fn settings_json(cfg: &Config) -> Vec<serde_json::Value> {
+    list_json(&rows(cfg))
+}
+
+fn list_json(rows: &[Row]) -> Vec<serde_json::Value> {
+    rows.iter()
+        .map(|r| {
+            json!({
+                "key": r.st.key,
+                "value": r.value,
+                "default": r.st.default,
+                "group": r.st.group,
+                "description": r.description,
+                "changed": r.changed,
+            })
+        })
+        .collect()
+}
+
 fn list(json: bool) -> i32 {
     let rows = rows(&Config::load(&paths::root()));
     let mut out = std::io::stdout().lock();
     if json {
-        let arr: Vec<_> = rows
-            .iter()
-            .map(|r| {
-                json!({
-                    "key": r.st.key,
-                    "value": r.value,
-                    "default": r.st.default,
-                    "group": r.st.group,
-                    "description": r.description,
-                    "changed": r.changed,
-                })
-            })
-            .collect();
+        let arr = list_json(&rows);
         let text = serde_json::to_string_pretty(&arr).unwrap_or_else(|_| "[]".into());
         let _ = writeln!(out, "{text}");
         return 0;

@@ -61,7 +61,7 @@ pub(crate) fn local(at: i64) -> Tm {
     localtime::local(at).unwrap_or_else(|| localtime::utc(at))
 }
 
-fn day(at: i64) -> String {
+pub(crate) fn day(at: i64) -> String {
     localtime::ymd(&local(at))
 }
 
@@ -82,7 +82,7 @@ fn is_day(s: &str) -> bool {
 }
 
 /// Digits only, else `None`.
-fn read_epoch(p: &Path) -> Option<i64> {
+pub(crate) fn read_epoch(p: &Path) -> Option<i64> {
     let text = std::fs::read_to_string(p).ok()?;
     let t = text.trim();
     if t.is_empty() || !t.bytes().all(|b| b.is_ascii_digit()) {
@@ -122,7 +122,7 @@ pub(crate) fn sent_path(root: &Path, now: i64) -> PathBuf {
 }
 
 /// Lines in today's `state/sent-YYYYMMDD`, as `wc -l` counts them.
-fn sent_today(root: &Path, now: i64) -> u64 {
+pub(crate) fn sent_today(root: &Path, now: i64) -> u64 {
     std::fs::read(sent_path(root, now))
         .map_or(0, |b| b.iter().filter(|c| **c == b'\n').count() as u64)
 }
@@ -288,6 +288,25 @@ fn records(root: &Path, now: i64, seen: &Seen, sid: &str, stamp: i64) -> Vec<Rec
         }
     }
     v
+}
+
+/// The latest step taken for `(sid, stamp)`, from the ledger and the agent's
+/// own events (ruling R2-3); 0 when none is.
+pub(crate) fn taken_level(root: &Path, now: i64, sid: &str, stamp: i64) -> u32 {
+    let mut seen = Seen::default();
+    for p in event_files(root, &day(stamp), &day(now)) {
+        for e in lines(&p) {
+            seen.add(&e);
+        }
+    }
+    records(root, now, &seen, sid, stamp)
+        .iter()
+        .filter_map(|r| match r.key {
+            Key::Step(n) => Some(n),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0)
 }
 
 /// At service start, holding the lock (Decision 2): removes the agent's own

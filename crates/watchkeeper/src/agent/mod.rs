@@ -6,6 +6,7 @@
 
 pub mod core;
 pub mod effects;
+mod ops;
 mod poll;
 mod server;
 mod watch;
@@ -98,11 +99,13 @@ pub(crate) fn next_midnight(now: i64) -> i64 {
 }
 
 /// The requests the loop answers; the listener answers the rest.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Op {
     Refresh,
     Snapshot,
     Subscribe,
+    /// Any other §3 op (`ops::is_op`), with the whole request.
+    Call(Map<String, Value>),
 }
 
 /// What wakes the core loop.
@@ -117,6 +120,19 @@ pub(crate) enum Msg {
     Request { conn: u64, id: Value, op: Op },
     /// A subscriber's connection closed.
     Closed(u64),
+    /// A worker finished a deferred op: the reply line for `conn`.
+    Reply { conn: u64, line: String },
+}
+
+/// What a worker thread does: a step the tick took, or a deferred op.
+pub(crate) enum Work {
+    Effect(Effect, i64),
+    Job {
+        job: ops::Job,
+        conn: u64,
+        id: Value,
+        now: i64,
+    },
 }
 
 /// A request waiting for its reply.
@@ -134,8 +150,8 @@ pub(crate) struct AgentState {
     core: Core,
     out: server::Outbox,
     poll_tx: Sender<()>,
-    sender_tx: Sender<(Effect, i64)>,
-    logbook_tx: Sender<(Effect, i64)>,
+    sender_tx: Sender<Work>,
+    logbook_tx: Sender<Work>,
     watching: Arc<AtomicBool>,
     plan: Plan,
     watches: Vec<Watch>,
@@ -197,16 +213,17 @@ pub(crate) fn serve_loop(root: PathBuf, listener: std::os::unix::net::UnixListen
 }
 
 /// A worker thread for one kind of effect. It settles each step it does,
-/// then posts `Settled` so the loop ticks again at once.
-fn worker(name: &str, root: PathBuf, tx: Sender<Msg>) -> std::io::Result<Sender<(Effect, i64)>> {
-    let (wtx, wrx) = mpsc::channel::<(Effect, i64)>();
+/// then posts `Settled` so the loop ticks again at once. A deferred op posts
+/// its reply first.
+fn worker(name: &str, root: PathBuf, tx: Sender<Msg>) -> std::io::Result<Sender<Work>> {
+    let (wtx, wrx) = mpsc::channel::<Work>();
     std::thread::Builder::new()
         .name(name.into())
         .stack_size(STACK)
         .spawn(move || {
             let run = proc::real_runner();
             let mac = cfg!(target_os = "macos");
-            for (e, now) in wrx {
+            for work in wrx {
                 let claude = crate::status_cmd::claude_program();
                 let cx = effects::EffectCtx {
                     root: &root,
@@ -215,7 +232,15 @@ fn worker(name: &str, root: PathBuf, tx: Sender<Msg>) -> std::io::Result<Sender<
                     keychain: notify::use_keychain(mac, &|k| std::env::var(k).ok()),
                     claude: &claude,
                 };
-                effects::perform(&cx, &e, now);
+                match work {
+                    Work::Effect(e, now) => effects::perform(&cx, &e, now),
+                    Work::Job { job, conn, id, now } => {
+                        let line = ops::run_job(&cx, &job, &id, now).to_string();
+                        if tx.send(Msg::Reply { conn, line }).is_err() {
+                            return;
+                        }
+                    }
+                }
                 if tx.send(Msg::Settled).is_err() {
                     return;
                 }
@@ -264,6 +289,7 @@ impl AgentState {
         let mut joins = Vec::new();
         let mut answer_now = Vec::new();
         let mut closed = Vec::new();
+        let mut calls = Vec::new();
         for m in msgs {
             match m {
                 Msg::Changed(at) => changed_at = Some(changed_at.map_or(at, |c| c.min(at))),
@@ -282,13 +308,19 @@ impl AgentState {
                         }
                         Op::Subscribe => joins.push(w),
                         Op::Refresh => self.refresh(w, &mut answer_now),
+                        Op::Call(req) => calls.push((w.conn, req)),
                     }
                 }
                 Msg::Closed(conn) => closed.push(conn),
+                Msg::Reply { conn, line } => self.out.send(conn, line, true),
             }
         }
 
         let now = wk_core::now();
+        // Before the tick, so a `mute` or a `pause` counts at once.
+        for (conn, req) in calls {
+            self.call(conn, &req, now);
+        }
         let tick = self.core.tick(now);
         for e in tick.effects {
             let to = match e {
@@ -297,7 +329,7 @@ impl AgentState {
             };
             // A worker that is gone leaves its claim unsettled; the next
             // start retries it.
-            let _ = to.send((e, now));
+            let _ = to.send(Work::Effect(e, now));
         }
         self.plan = tick.plan;
         self.note_changes(tick.watches, changed_at);
@@ -321,6 +353,34 @@ impl AgentState {
             self.ask_poll();
         }
         self.next_wait(now)
+    }
+
+    /// An op from `ops`: answered now, or handed to a worker (`doctor` to
+    /// the logbook worker, the sends to the sender worker). A worker that is
+    /// gone answers `busy`.
+    fn call(&self, conn: u64, req: &Map<String, Value>, now: i64) {
+        let job = match ops::handle(self, req, now) {
+            ops::Handled::Reply(v) => {
+                self.out.send(conn, v.to_string(), true);
+                return;
+            }
+            ops::Handled::Deferred(job) => job,
+        };
+        let to = match job {
+            ops::Job::Doctor(_) => &self.logbook_tx,
+            ops::Job::TestNotify(_) | ops::Job::NotifyNow(_) => &self.sender_tx,
+        };
+        let id = req.get("id").cloned().unwrap_or(Value::Null);
+        let work = Work::Job {
+            job,
+            conn,
+            id: id.clone(),
+            now,
+        };
+        if to.send(work).is_err() {
+            let busy = serde_json::json!({"id": id, "ok": false, "error": "busy"});
+            self.out.send(conn, busy.to_string(), true);
+        }
     }
 
     fn refresh(&mut self, w: Waiting, answer_now: &mut Vec<Waiting>) {

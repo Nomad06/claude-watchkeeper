@@ -184,6 +184,12 @@ impl Conn {
         self.push(v.to_string().into_bytes());
     }
 
+    /// Subject to the idle close: not a subscriber, and no answer pending
+    /// (a `doctor` or a send can take a while).
+    fn idles(&self) -> bool {
+        !self.subscriber && self.awaiting == 0
+    }
+
     fn wants_read(&self) -> bool {
         !(self.eof || self.closing || self.dead)
     }
@@ -316,6 +322,8 @@ impl Listener {
                 if let Some(c) = self.conns.iter_mut().find(|c| c.id == id && !c.dead) {
                     if reply {
                         c.awaiting = c.awaiting.saturating_sub(1);
+                        // The idle clock restarts when an answer is queued.
+                        c.last = Instant::now();
                     }
                     c.push(line.into_bytes());
                 }
@@ -325,7 +333,7 @@ impl Listener {
                 if !c.dead {
                     c.flush();
                 }
-                if !c.subscriber && now.saturating_duration_since(c.last) >= IDLE {
+                if c.idles() && now.saturating_duration_since(c.last) >= IDLE {
                     c.dead = true;
                 }
             }
@@ -341,7 +349,7 @@ impl Listener {
         let now = Instant::now();
         self.conns
             .iter()
-            .filter(|c| !c.subscriber)
+            .filter(|c| c.idles())
             .map(|c| (c.last + IDLE).saturating_duration_since(now))
             .min()
             .map_or(-1, |d| {
@@ -485,13 +493,14 @@ impl Listener {
             "refresh" => Op::Refresh,
             "snapshot" => Op::Snapshot,
             "subscribe" => Op::Subscribe,
+            name if super::ops::is_op(name) => Op::Call(req),
             _ => {
                 c.reply(&json!({"id": id, "ok": false, "error": "unknown_op"}));
                 return;
             }
         };
         c.awaiting += 1;
-        c.subscriber |= op == Op::Subscribe;
+        c.subscriber |= matches!(op, Op::Subscribe);
         let conn = c.id;
         let _ = self.to_loop.send(Msg::Request { conn, id, op });
     }

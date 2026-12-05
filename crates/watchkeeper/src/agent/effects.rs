@@ -109,7 +109,7 @@ fn ping(
 }
 
 /// One line in today's `state/sent-YYYYMMDD`, the daily cap `dispatch.sh` shares.
-fn record_send(root: &Path, now: i64) -> std::io::Result<()> {
+pub(crate) fn record_send(root: &Path, now: i64) -> std::io::Result<()> {
     std::fs::create_dir_all(root.join("state"))?;
     std::fs::OpenOptions::new()
         .append(true)

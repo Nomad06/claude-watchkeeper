@@ -86,13 +86,15 @@ watchkeeper sessions --json # every session, with the last reply and question
 watchkeeper config list     # the 15 settings, with what each is now (--json for scripts)
 watchkeeper config get KEY  # one value, or its default
 watchkeeper config set KEY VALUE # check the value and save it
-watchkeeper doctor [--json] # health checks, each with the command that fixes it
+watchkeeper doctor [--json] # health checks, each with the command that fixes it, and whether the agent runs
 watchkeeper agent           # the background service that sends pings and writes the logbook
 ```
 
 `watchkeeper agent` is the background service that sends the pings and writes the logbook. The installer starts it; without it, the bash timers do both as before.
 
-`config set` checks the value and keeps your comments. Editing the file by hand still works.
+`config set` checks the value and keeps your comments. Editing the file by hand still works. Two changes at once (the command and the agent, say) both land: each write takes a lock first.
+
+`watchkeeper doctor` shows whether the agent runs. When it is installed but stopped, the doctor prints the command that starts it again; until then, pings use the bash timers.
 
 Three settings for the agent (from M2):
 

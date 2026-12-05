@@ -140,11 +140,17 @@ fn set_creates_folder_and_file_and_keeps_mode() {
         std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
         0o600
     );
-    let left: Vec<_> = std::fs::read_dir(fx.data())
-        .unwrap()
-        .map(|e| e.unwrap().file_name())
-        .collect();
-    assert_eq!(left, ["config"]);
+    // No temp file is left; `state/config.lock` serialises the writers.
+    let names = |d: std::path::PathBuf| {
+        let mut v: Vec<_> = std::fs::read_dir(d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(names(fx.data()), ["config", "state"]);
+    assert_eq!(names(fx.data().join("state")), ["config.lock"]);
 }
 
 #[test]
