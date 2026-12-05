@@ -239,6 +239,24 @@ fits() {  # fits PATH: "fits" when PATH has at most 92 bytes, so PATH/agent.sock
   if [ "$n" -le 92 ]; then echo fits; else echo "$n bytes"; fi
 }
 yes_if() { if "$@" >/dev/null 2>&1; then echo yes; else echo no; fi; }
+run_path() {  # run_path DIRS [ARGS...]: run_install with DIRS first on PATH
+  local dirs="$1"
+  shift
+  OUT=$(PATH="$dirs:$PATH" WATCHKEEPER_RELEASE_URL="file://$REL" bash "$REPO_DIR/install.sh" --yes --no-menubar "$@" </dev/null 2>&1)
+  RC=$?
+}
+own_claude() {  # own_claude DIR: the fake claude in a folder of its own, as npm or nvm puts it
+  mkdir -p "$1"
+  ln -sfn "$T/fakebin/claude" "$1/claude"
+}
+own_node() {  # own_node DIR: a node in a folder of its own
+  mkdir -p "$1"
+  printf '#!/bin/sh\nexit 0\n' > "$1/node"
+  chmod 755 "$1/node"
+}
+plist_path() { sed -n 's|.*<key>PATH</key><string>\(.*\)</string>.*|\1|p' "$PLIST" 2>/dev/null; }
+unit_path() { sed -n 's|.*"PATH=\([^"]*\)".*|\1|p' "$UNIT" 2>/dev/null; }
+HOST_NODE=$(command -v node 2>/dev/null || true)   # a node on the test PATH spoils the no-node cases
 
 # Cases 1-9 run on every host, with uname saying the host's OS.
 # ---------------------------------------------------------------- 1 fresh install
@@ -525,6 +543,60 @@ if os_case 20 Linux; then
   contains "93-byte path: agent started" "$OUT" "watchkeeper agent started"
   contains "93-byte path: says why" "$OUT" "too long for the agent's socket"
   contains "93-byte path: jq download tried" "$(cat "$T/net.log" 2>/dev/null)" "$JQ_URL"
+fi
+
+# ---------------------------------------------------------------- 22 macOS: the service PATH finds claude and node (ruling R2-34)
+# launchd starts the agent with a bare PATH, and an npm claude is a `#!/usr/bin/env node` script.
+if os_case 22 Darwin; then
+  MAC_TAIL="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+  fresh
+  own_claude "$T/npm&a/bin"
+  own_node "$T/node&b/bin"
+  run_path "$T/npm&a/bin:$T/node&b/bin"
+  check "macOS service PATH: exit code" "$RC" "0"
+  contains "macOS service PATH: the claude it found" "$(cat "$PLIST" 2>/dev/null)" "<key>WATCHKEEPER_CLAUDE</key><string>$T/npm&amp;a/bin/claude</string>"
+  check "macOS service PATH: claude's and node's folders first, escaped" "$(plist_path)" "$T/npm&amp;a/bin:$T/node&amp;b/bin:$MAC_TAIL"
+  if [ "$HOST_OS" = Darwin ]; then
+    check "macOS service PATH: plutil accepts the plist" "$(yes_if plutil -lint -s "$PLIST")" "yes"
+  fi
+  # nvm keeps node beside claude: that folder once.
+  fresh
+  own_claude "$T/nvm/bin"
+  own_node "$T/nvm/bin"
+  run_path "$T/nvm/bin"
+  check "macOS service PATH, node beside claude: one folder" "$(plist_path)" "$T/nvm/bin:$MAC_TAIL"
+  if [ -z "$HOST_NODE" ]; then
+    fresh
+    own_claude "$T/npm&a/bin"
+    run_path "$T/npm&a/bin"
+    check "macOS service PATH, no node: only claude's folder" "$(plist_path)" "$T/npm&amp;a/bin:$MAC_TAIL"
+  else
+    printf 'skip: case 22 no-node check, node is on the test PATH at %s\n' "$HOST_NODE"
+  fi
+fi
+
+# ---------------------------------------------------------------- 23 Linux: the service PATH finds claude and node (ruling R2-34)
+if os_case 23 Linux; then
+  LINUX_TAIL="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
+  fresh
+  own_claude "$T/npm%a/bin"
+  own_node "$T/node%b/bin"
+  run_path "$T/npm%a/bin:$T/node%b/bin"
+  check "Linux service PATH: exit code" "$RC" "0"
+  check "Linux service PATH: claude's and node's folders first, % doubled" "$(unit_path)" "$T/npm%%a/bin:$T/node%%b/bin:$LINUX_TAIL"
+  if [ -z "$HOST_NODE" ]; then
+    fresh
+    own_claude "$T/npm%a/bin"
+    run_path "$T/npm%a/bin"
+    check "Linux service PATH, no node: only claude's folder" "$(unit_path)" "$T/npm%%a/bin:$LINUX_TAIL"
+    # claude in ~/.local/bin, which the service PATH has anyway: once.
+    fresh
+    own_claude "$HOME/.local/bin"
+    run_path "$HOME/.local/bin"
+    check "Linux service PATH, claude in ~/.local/bin: that folder once" "$(unit_path)" "$LINUX_TAIL"
+  else
+    printf 'skip: case 23 no-node checks, node is on the test PATH at %s\n' "$HOST_NODE"
+  fi
 fi
 
 # ---------------------------------------------------------------- 21 the guard fails closed (every host)

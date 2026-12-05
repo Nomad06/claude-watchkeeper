@@ -220,9 +220,24 @@ remove_binary() {
 xml_esc() { printf '%s' "$1" | LC_ALL=C sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
 unit_esc() { printf '%s' "$1" | LC_ALL=C sed -e 's/%/%%/g'; }   # systemd reads % as a specifier
 
+# launchd and systemd start the agent with a bare PATH, and an npm claude is a
+# `#!/usr/bin/env node` script, so the folders of our claude and of node come first (ruling R2-34).
+service_path() {  # service_path DIR...: claude's folder, node's, then DIR..., each once; absolute folders only
+  local node="" out="" d
+  node=$(command -v node 2>/dev/null || true)
+  if [ -n "$node" ]; then node=$(dirname "$node"); fi
+  for d in "$(dirname "$CLAUDE_BIN")" "$node" "$@"; do
+    case "$d" in /*) ;; *) continue ;; esac
+    case "$d" in *:*) continue ;; esac   # a folder with : can't be in PATH
+    case ":$out:" in *":$d:"*) ;; *) out="${out:+$out:}$d" ;; esac
+  done
+  printf '%s' "$out"
+}
+
 plist_text() {
-  local wk claude home
-  wk=$(xml_esc "$WK_HOME"); claude=$(xml_esc "$CLAUDE_BIN"); home=$(xml_esc "$HOME")
+  local wk claude path
+  wk=$(xml_esc "$WK_HOME"); claude=$(xml_esc "$CLAUDE_BIN")
+  path=$(xml_esc "$(service_path "$HOME/.local/bin" /opt/homebrew/bin /usr/local/bin /usr/bin /bin /usr/sbin /sbin)")
   cat <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -233,7 +248,7 @@ plist_text() {
   <key>EnvironmentVariables</key><dict>
     <key>WATCHKEEPER_DIR</key><string>$wk</string>
     <key>WATCHKEEPER_CLAUDE</key><string>$claude</string>
-    <key>PATH</key><string>$home/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>PATH</key><string>$path</string>
   </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
@@ -246,15 +261,16 @@ EOF
 }
 
 unit_text() {
-  local wk claude home
-  wk=$(unit_esc "$WK_HOME"); claude=$(unit_esc "$CLAUDE_BIN"); home=$(unit_esc "$HOME")
+  local wk claude path
+  wk=$(unit_esc "$WK_HOME"); claude=$(unit_esc "$CLAUDE_BIN")
+  path=$(unit_esc "$(service_path "$HOME/.local/bin" /usr/local/bin /usr/bin /bin)")
   cat <<EOF
 [Unit]
 Description=Claude Watchkeeper agent
 
 [Service]
 ExecStart="$wk/bin/watchkeeper" agent
-Environment="WATCHKEEPER_DIR=$wk" "WATCHKEEPER_CLAUDE=$claude" "PATH=$home/.local/bin:/usr/local/bin:/usr/bin:/bin"
+Environment="WATCHKEEPER_DIR=$wk" "WATCHKEEPER_CLAUDE=$claude" "PATH=$path"
 Restart=on-failure
 RestartSec=2
 StandardOutput=null
