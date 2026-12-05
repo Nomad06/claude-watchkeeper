@@ -100,6 +100,14 @@ new=$(jq -c -n --argjson old "$old" --argjson in "$input" --arg ev "$event" --ar
     else $old end
 ' 2>/dev/null) || exit 0
 
+# Scripted `claude -p` runs carry "sdk": true; any other event clears it (as the native hook does).
+entry="${CLAUDE_CODE_ENTRYPOINT:-cli}"
+if [ "${entry#sdk}" != "$entry" ] && [ -z "${WATCHKEEPER_FORCE:-}" ]; then
+  new=$(jq -c '. + {sdk: true}' <<<"$new" 2>/dev/null) || exit 0
+else
+  new=$(jq -c 'del(.sdk)' <<<"$new" 2>/dev/null) || exit 0
+fi
+
 tmp="$f.$$"
 printf '%s\n' "$new" >"$tmp" && mv -f "$tmp" "$f"
 
@@ -107,7 +115,7 @@ printf '%s\n' "$new" >"$tmp" && mv -f "$tmp" "$f"
 # event really changed the session (Claude Code repeats some notifications).
 case "$event" in
   Stop|Notification|SessionEnd)
-    entry="${CLAUDE_CODE_ENTRYPOINT:-cli}"            # scripted `claude -p` runs: no reminders, no logbook
+    # scripted `claude -p` runs: no reminders, no logbook
     if [ "$new" != "$(jq -c . <<<"$old" 2>/dev/null)" ] && { [ "${entry#sdk}" = "$entry" ] || [ -n "${WATCHKEEPER_FORCE:-}" ]; }; then
       /bin/bash "$(cd "$(dirname "$0")" && pwd)/dispatch.sh" schedule "$sid" "$event" >/dev/null 2>&1 </dev/null
     fi

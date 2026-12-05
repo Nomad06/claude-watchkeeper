@@ -86,9 +86,12 @@ pub fn settle(
     outcome: &str,
 ) -> io::Result<()> {
     let p = path(root, sid, stamp, key);
-    let mut tmp = p.clone().into_os_string();
-    tmp.push(format!(".{}", std::process::id()));
-    let tmp = PathBuf::from(tmp);
+    // Dot-prefixed: `prune` leaves it alone while a settle is under way.
+    let tmp = dir(root).join(format!(
+        ".{sid}@{stamp}@{}.{}",
+        key.name(),
+        std::process::id()
+    ));
     let r =
         std::fs::write(&tmp, format!("{at} {outcome}\n")).and_then(|_| std::fs::rename(&tmp, &p));
     if r.is_err() {
@@ -131,7 +134,12 @@ pub fn records(root: &Path, sid: &str, stamp: i64, now: i64) -> Vec<Record> {
         };
         out.push(Record { key, at, outcome });
     }
-    out.sort_by_key(|r| r.key.name());
+    out.sort_by_key(|r| match r.key {
+        Key::Step(n) => (0, n),
+        Key::CatchUp(n) => (1, n),
+        Key::Logbook => (2, 0),
+        Key::Ended => (3, 0),
+    });
     out
 }
 
@@ -144,17 +152,17 @@ pub fn prune(root: &Path, live: &dyn Fn(&str, i64) -> bool, now_wall: SystemTime
     let mut n = 0;
     for e in rd.flatten() {
         let name = e.file_name();
-        let keep = match name.to_str().and_then(split_name) {
-            Some((sid, stamp, _)) => {
-                live(sid, stamp)
-                    && !e
-                        .metadata()
-                        .and_then(|m| m.modified())
-                        .ok()
-                        .and_then(|t| now_wall.duration_since(t).ok())
-                        .is_some_and(|age| age >= MAX_AGE)
-            }
-            None => false,
+        let name = name.to_str();
+        let old = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| now_wall.duration_since(t).ok())
+            .is_some_and(|age| age >= MAX_AGE);
+        let keep = match name.and_then(split_name) {
+            Some((sid, stamp, _)) => live(sid, stamp) && !old,
+            // A settle's temp file: kept until it is old (a crash left it).
+            None => name.is_some_and(|n| n.starts_with('.')) && !old,
         };
         if !keep && std::fs::remove_file(e.path()).is_ok() {
             n += 1;
@@ -221,12 +229,39 @@ mod tests {
         assert_eq!(
             got,
             vec![
-                (Key::Ended, 555, None),
-                (Key::Logbook, 102, Some("done")),
                 (Key::Step(2), 100, Some("bash")),
                 (Key::CatchUp(2), 101, Some("skipped")),
+                (Key::Logbook, 102, Some("done")),
+                (Key::Ended, 555, None),
             ]
         );
+    }
+
+    #[test]
+    fn records_sort_by_level_not_text() {
+        let d = tempdir();
+        for k in [Key::Step(10), Key::Step(2), Key::CatchUp(2), Key::Step(1)] {
+            claim(d.path(), "a", 7, k, 1).unwrap();
+        }
+        let keys: Vec<_> = records(d.path(), "a", 7, 9).iter().map(|r| r.key).collect();
+        assert_eq!(
+            keys,
+            vec![Key::Step(1), Key::Step(2), Key::Step(10), Key::CatchUp(2)]
+        );
+    }
+
+    #[test]
+    fn prune_leaves_settle_temp_files() {
+        let d = tempdir();
+        claim(d.path(), "a", 7, Key::Step(1), 1).unwrap();
+        let tmp = d.path().join("state/pings/.a@7@n1.123");
+        std::fs::write(&tmp, "5 sent:desktop\n").unwrap();
+        assert_eq!(prune(d.path(), &|_, _| true, SystemTime::now()), 0);
+        assert!(tmp.exists());
+        // not a ledger name for records either
+        assert_eq!(records(d.path(), "a", 7, 9).len(), 1);
+        settle(d.path(), "a", 7, Key::Step(1), 6, "failed").unwrap();
+        assert_eq!(prune(d.path(), &|_, _| true, SystemTime::now()), 0);
     }
 
     #[test]

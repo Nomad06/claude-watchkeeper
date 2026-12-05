@@ -367,6 +367,34 @@ check "logbook step taken once" "$(grep -c 'logbook d-1 idle' "$WATCHKEEPER_SYNC
 run "$D" claim c-9 "$S0" n1; rc1=$?
 run "$D" claim c-9 "$S0" n1; rc2=$?
 check "claim: first takes, second does not" "$rc1$rc2" "01"
+run "$D" claim c-9 "$S0" ../x; rc3=$?
+run "$D" claim c-9 "../$S0" n1; rc4=$?
+run "$D" claim c-9 "$S0" n1x; rc5=$?
+run "$D" claim c-9 "$S0" n; rc6=$?
+check "claim refuses names that are not ledger keys" "$rc3$rc4$rc5$rc6|$(find "$W/state" -name '*x*' | wc -l | tr -d ' ')" "1111|0"
+
+# SessionEnd takes the ended entry once
+reset_out; session d-3 ended; run "$D" schedule d-3 SessionEnd; run "$D" schedule d-3 SessionEnd
+check "SessionEnd: ended entry written once" "$(grep -c 'logbook d-3 ended' "$WATCHKEEPER_SYNC")" "1"
+check "SessionEnd: the e claim is in the ledger" "$(find "$W/state/pings" -name "d-3@$S0@e" | wc -l | tr -d ' ')" "1"
+
+# An unwritable ledger fails open: the ping still goes out
+reset_out; printf 'notify=desktop\n' >"$W/config"; session d-1 needs-you
+mkdir -p "$W/state/pings"; chmod 555 "$W/state/pings"
+if [ -w "$W/state/pings" ]; then echo "skip: ledger unwritable case (running as root)"; else
+  WATCHKEEPER_NOW=$((S0 + 600)) run "$D" check d-1 "$S0" notify 1
+  check "unwritable ledger: ping still sent" "$(desk | grep -c 'Claude needs you')" "1"
+fi
+chmod 755 "$W/state/pings"
+
+# The bash hook marks scripted runs and clears the mark on other events
+if :; then
+  CLAUDE_CODE_ENTRYPOINT=sdk-cli ev Stop '{"stop_hook_active":false,"last_assistant_message":"ok"}' k-1 >/dev/null
+  check "bash hook: sdk run marked" "$(jq -r '.sdk' "$W/sessions/k-1.json")" "true"
+  CLAUDE_CODE_ENTRYPOINT=cli ev UserPromptSubmit '{"prompt":"go"}' k-1 >/dev/null
+  check "bash hook: mark cleared on a cli event" "$(jq -r 'has("sdk")' "$W/sessions/k-1.json")" "false"
+fi
+
 reset_out; session d-1 needs-you
 WATCHKEEPER_NOW=$((S0 + 600)) run "$D" check d-1 "$S0" notify 2
 check "each level has its own claim" "$(find "$W/state/pings" -type f -name "d-1@$S0@n2" | wc -l | tr -d ' ')" "1"

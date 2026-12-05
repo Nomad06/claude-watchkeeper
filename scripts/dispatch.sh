@@ -47,8 +47,12 @@ notify_worthy() {  # notify_worthy STATE
   esac
 }
 
-claim() {  # claim SID STAMP KEY: take a step in the shared ping ledger; 1 when it was taken already
-  mkdir -p "$ROOT/state/pings" && ( set -C; printf '%s bash\n' "$(now)" >"$ROOT/state/pings/$1@$2@$3" ) 2>/dev/null
+claim() {  # claim SID STAMP KEY: take a step in the shared ping ledger. 1 only when it was taken already; a ledger that can't be written fails open (rule 6)
+  local file="$ROOT/state/pings/$1@$2@$3"
+  mkdir -p "$ROOT/state/pings" 2>/dev/null
+  ( set -C; printf '%s bash\n' "$(now)" >"$file" ) 2>/dev/null && return 0
+  [ -e "$file" ] && return 1
+  return 0
 }
 
 schedule() {  # schedule SID EVENT
@@ -185,6 +189,17 @@ check() {  # check SID STAMP KIND LEVEL
   esac
 }
 
+claim_cmd() {  # claim_cmd SID STAMP KEY: refuses anything that is not a ledger name
+  safe_id "$1" || return 1
+  case "$2" in ''|*[!0-9]*) return 1 ;; esac
+  case "$3" in
+    l|e) ;;
+    n*|q*) case "${3#?}" in ''|*[!0-9]*) return 1 ;; esac ;;
+    *) return 1 ;;
+  esac
+  claim "$1" "$2" "$3"
+}
+
 test_notify() {
   local ch rc=0 any=0
   for ch in $(channels); do
@@ -202,7 +217,7 @@ case "${1:-}" in
   schedule)          schedule "${2:-}" "${3:-}" ;;
   watchkeeper-timer) shift; timer "$@" ;;
   check)             shift; check "$@" ;;
-  claim)             safe_id "${2:-}" && claim "${2:-}" "${3:-}" "${4:-}" ;;
+  claim)             claim_cmd "${2:-}" "${3:-}" "${4:-}" ;;
   test-notify)       test_notify ;;
   pause)             mkdir -p "$ROOT/state"; echo $(( $(now) + ${2:-60} * 60 )) >"$ROOT/state/pause_until" ;;
   resume)            rm -f "$ROOT/state/pause_until" ;;
