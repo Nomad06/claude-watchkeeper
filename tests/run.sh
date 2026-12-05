@@ -341,6 +341,14 @@ printf 'https://evil.example.com/hook\n' | bash -c '. scripts/lib.sh; secret_set
 WATCHKEEPER_NOW=$((S0 + 600)) run "$D" check d-1 "$S0" notify 1
 check "only Slack webhook URLs are used" "$([ -e "$FAKE_OUT/curl.args" ] && echo called || echo skipped)" "skipped"
 
+# The Slack payload is built without jq: json_text writes the JSON string
+out=$( . scripts/lib.sh; json_text "$(printf 'a"b\\c\nd\te\001f')" )
+check "json_text escapes" "$out" '"a\"b\\c\nd\tef"'
+check "json_text reads back without the control character" "$(printf '{"t":%s}' "$out" | jq -r .t)" "$(printf 'a"b\\c\nd\tef')"
+out=$( . scripts/lib.sh; json_text "$(printf 'r\r✋ api <x> & é')"$'\n' )
+check "json_text: CR, a last newline and UTF-8" "$out" '"r\r✋ api <x> & é\n"'
+check "json_text: empty" "$( . scripts/lib.sh; json_text '' )" '""'
+
 # Settings with comments after the value
 mkdir -p "$W/secrets"; echo https://hooks.slack.com/services/T000/B000/secretTOKEN >"$W/secrets/slack-webhook"
 reset_out; session c-1 needs-you; printf 'notify=desktop,slack   # desktop, slack\nnotify_detail=minimal   # folder only\n' >"$W/config"
@@ -754,6 +762,38 @@ reset_out; HOME="$H" "$MENU" copy-resume '../x'
 check "menu: unsafe id copies nothing" "$([ -e "$FAKE_OUT/pbcopy.out" ] && echo copied || echo none)" "none"
 HOME="$H" "$MENU" log 'x; rm'
 check "menu: bad day opens nothing" "$([ -e "$FAKE_OUT/open.out" ] && echo opened || echo none)" "none"
+
+# ---------------------------------------------------------------- conf_set goes through the binary (ruling R2-29)
+# With the binary installed for this plugin version, bash writes take its config lock.
+PV=$(jq -r .version .claude-plugin/plugin.json)
+CS="$T/confset"
+cs_set() { ( unset WATCHKEEPER_BIN; WATCHKEEPER_DIR="$CS"; . scripts/lib.sh; conf_set "$@" ); }
+cs_bin() {  # cs_bin VERSION: a binary in $CS/bin that reports VERSION and records the rest
+  mkdir -p "$CS/bin"
+  printf '#!/bin/sh\nif [ "$1" = --version ]; then echo "watchkeeper %s"; exit 0; fi\nprintf "%%s|%%s\\n" "$WATCHKEEPER_DIR" "$*" >>"%s/calls"\n' \
+    "$1" "$CS" >"$CS/bin/watchkeeper"
+  chmod +x "$CS/bin/watchkeeper"
+}
+rm -rf "$CS"; mkdir -p "$CS"; printf 'stale_minutes=20\n' >"$CS/config"; cs_bin "$PV"
+cs_set notify slack
+check "conf_set: hands off to the binary" "$(cat "$CS/calls" 2>/dev/null)" "$CS|config set notify slack"
+check "conf_set: no bash write beside it" "$(cat "$CS/config")" "stale_minutes=20"
+rm -rf "$CS"; mkdir -p "$CS"; printf 'stale_minutes=20\n' >"$CS/config"; cs_bin 0.0.1
+cs_set notify slack
+check "conf_set: another version is not used" "$(cat "$CS/calls" 2>/dev/null)" ""
+check "conf_set: another version, bash writes" "$(cat "$CS/config")" "$(printf 'stale_minutes=20\nnotify=slack')"
+rm -rf "$CS"; mkdir -p "$CS"; printf 'stale_minutes=20\n' >"$CS/config"
+cs_set notify slack
+check "conf_set: no binary, bash writes as before" "$(cat "$CS/config")" "$(printf 'stale_minutes=20\nnotify=slack')"
+check "conf_set: no binary, no lock file" "$([ -e "$CS/state/config.lock" ] && echo lock || echo none)" "none"
+if [ -n "${WATCHKEEPER_BIN:-}" ]; then
+  rm -rf "$CS"; mkdir -p "$CS"; printf 'stale_minutes=20\n' >"$CS/config"
+  ( WATCHKEEPER_DIR="$CS"; . scripts/lib.sh; conf_set notify slack )
+  check "conf_set: WATCHKEEPER_BIN takes the config lock" "$([ -e "$CS/state/config.lock" ] && echo lock || echo none)" "lock"
+  check "conf_set: WATCHKEEPER_BIN writes the value" "$(cat "$CS/config")" "$(printf 'stale_minutes=20\nnotify=slack')"
+else
+  echo "skip: conf_set through the real binary (needs WATCHKEEPER_BIN)"
+fi
 
 # ---------------------------------------------------------------- config get/set parity (native binary only)
 if [ -n "${WATCHKEEPER_BIN:-}" ]; then

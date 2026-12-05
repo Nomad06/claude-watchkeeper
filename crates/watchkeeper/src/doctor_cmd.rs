@@ -17,6 +17,39 @@ use wk_core::style::{BLOCKED, DONE, NEEDS_YOU, TEXT_DIM};
 
 const TIMEOUT: Duration = Duration::from_secs(2);
 const AGENT_BUDGET: Duration = Duration::from_millis(200);
+/// The plugin source's name in Claude Code's `known_marketplaces.json`.
+const MARKETPLACE: &str = "claude-watchkeeper";
+
+/// `watchkeeper plugin-dir` (hidden; the installer's way without jq): prints
+/// the folder Claude Code keeps the plugin source in, when it has
+/// `scripts/setup.sh`. Exits 1 otherwise, printing nothing.
+pub fn plugin_dir(args: &[String]) -> i32 {
+    if !args.is_empty() {
+        eprintln!("usage: watchkeeper plugin-dir");
+        return 1;
+    }
+    let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) else {
+        return 1;
+    };
+    let known = Path::new(&home).join(".claude/plugins/known_marketplaces.json");
+    let loc = std::fs::read(known)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .and_then(|v| {
+            v.get(MARKETPLACE)?
+                .get("installLocation")?
+                .as_str()
+                .map(String::from)
+        })
+        .filter(|d| !d.is_empty() && Path::new(d).join("scripts/setup.sh").is_file());
+    match loc {
+        Some(d) => {
+            println!("{d}");
+            0
+        }
+        None => 1,
+    }
+}
 
 /// An ok check is one line; any other is a `!` line, the detail and the fix.
 fn lines(c: &Check, p: Paint) -> Vec<String> {
