@@ -251,11 +251,28 @@ session() {  # session ID STATE [extra json]
     '{session_id: $id, cwd: "/home/u/api", state: $st, updated_at: $t, turn_ended_at: $t, started_at: ($t - 600),
       mission: "fix flaky test", next: "choose A or B", transcript_path: "/nonexistent"} + $x' >"$W/sessions/$1.json"
 }
-# The guard fails closed, then must pass before the first sender runs.
+# The guard (rulings R2-1, R2-24): from here on a temp HOME and the fake claude.
+# Each check below breaks one thing, with everything else valid, so each can fail.
+mkdir -p "$T/home"
+export HOME="$T/home"
+export WATCHKEEPER_CLAUDE="$T/fake/claude"
 # shellcheck source=tests/guard.sh
 . tests/guard.sh
-check "guard fails closed: real tools on PATH" "$( (PATH=/usr/bin:/bin guard_fakes "$T/fake") 2>/dev/null; echo $?)" "1"
-check "guard fails closed: Keychain backend" "$( (WATCHKEEPER_SECRET_BACKEND='' guard_fakes "$T/fake") 2>/dev/null; echo $?)" "1"
+guard_try() {  # guard_try [PATH]: guard_fakes, the fakes first on PATH by default; prints "EXIT|STDERR"
+  local p="${1:-$T/fake:$PATH}" err code
+  err=$( (PATH="$p"; guard_fakes "$T/fake") 2>&1 )
+  code=$?
+  printf '%s|%s' "$code" "$err"
+}
+guard_fails() {  # guard_fails NAME MESSAGE RESULT: RESULT is exit 1 with MESSAGE
+  check "guard fails closed: $1" "${3%%|*}" "1"
+  contains "guard fails closed: $1, the reason" "$3" "$2"
+}
+check "guard passes with every fake in place" "$(guard_try)" "0|"
+guard_fails "Keychain backend" "guard: WATCHKEEPER_SECRET_BACKEND is not file" "$(unset WATCHKEEPER_SECRET_BACKEND; guard_try)"
+guard_fails "no fake claude" "guard: WATCHKEEPER_CLAUDE is unset" "$(unset WATCHKEEPER_CLAUDE; guard_try)"
+guard_fails "HOME outside the temp folder" "guard: HOME is /, not under" "$(HOME=/; guard_try)"
+guard_fails "real tools on PATH" "guard: osascript resolves to" "$(guard_try /usr/bin:/bin)"
 PATH="$T/fake:$PATH" guard_fakes "$T/fake"
 
 printf 'https://hooks.slack.com/services/T000/B000/secretTOKEN\n' | bash -c '. scripts/lib.sh; secret_set slack-webhook'

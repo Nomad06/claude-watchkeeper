@@ -92,26 +92,30 @@ fn read_epoch(p: &Path) -> Option<i64> {
     t.parse().ok()
 }
 
-/// `state/agent_since`, written once, at the first tick, with `now`. A file
-/// that can't be read counts as `now`: no burst for old sessions.
+/// `state/agent_since`: written with `now` at the first tick, then kept. A
+/// missing, empty or unreadable file is written again with `now` (ruling
+/// R2-23), so that tick drops older stamps like a first start, and the agent
+/// pings from then on. Always a temp file and a rename: never an empty file.
 fn agent_since(root: &Path, now: i64) -> i64 {
     let p = root.join("state/agent_since");
     if let Some(at) = read_epoch(&p) {
         return at;
     }
-    let _ = std::fs::create_dir_all(root.join("state"));
-    match std::fs::OpenOptions::new()
+    let state = root.join("state");
+    let _ = std::fs::create_dir_all(&state);
+    let tmp = state.join(format!(".agent_since.{}", std::process::id()));
+    let written = std::fs::OpenOptions::new()
         .write(true)
-        .create_new(true)
+        .create(true)
+        .truncate(true)
         .mode(0o644)
-        .open(&p)
-    {
-        Ok(mut f) => {
-            let _ = f.write_all(format!("{now}\n").as_bytes());
-            now
-        }
-        Err(_) => read_epoch(&p).unwrap_or(now),
+        .open(&tmp)
+        .and_then(|mut f| f.write_all(format!("{now}\n").as_bytes()))
+        .and_then(|()| std::fs::rename(&tmp, &p));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
     }
+    now
 }
 
 pub(crate) fn sent_path(root: &Path, now: i64) -> PathBuf {
@@ -770,12 +774,21 @@ mod tests {
         let d = tmp("since");
         assert_eq!(agent_since(&d, 50), 50);
         assert_eq!(agent_since(&d, 70), 50);
+        // Damaged (ruling R2-23): written again with `now`, then kept.
+        let read = || std::fs::read_to_string(d.join("state/agent_since")).unwrap();
         std::fs::write(d.join("state/agent_since"), "junk\n").unwrap();
         assert_eq!(agent_since(&d, 90), 90);
-        assert_eq!(
-            std::fs::read_to_string(d.join("state/agent_since")).unwrap(),
-            "junk\n"
-        );
+        assert_eq!(read(), "90\n");
+        assert_eq!(agent_since(&d, 110), 90);
+        std::fs::write(d.join("state/agent_since"), "").unwrap();
+        assert_eq!(agent_since(&d, 130), 130);
+        assert_eq!(read(), "130\n");
+        let names: Vec<_> = std::fs::read_dir(d.join("state"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(names, ["agent_since"], "no temp file left behind");
         std::fs::remove_dir_all(d).unwrap();
     }
 

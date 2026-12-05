@@ -110,6 +110,34 @@ fn keys(v: &Value) -> Vec<&str> {
 }
 
 #[test]
+fn junk_agent_since_recovers() {
+    // Ruling R2-23: a damaged `agent_since` is a first start again, not silence.
+    let (_t, f) = setup("notify=desktop\n");
+    plant(&f, "state/agent_since", "");
+    session(&f, "s-1", json!({}));
+    let t = S0 + 600;
+    once(&f, t);
+    assert_eq!(f.sends(), 0, "the old stamp is dropped once");
+    assert_eq!(
+        std::fs::read_to_string(f.data().join("state/agent_since")).unwrap(),
+        format!("{t}\n")
+    );
+    session(
+        &f,
+        "s-1",
+        json!({"updated_at": t + 60, "turn_ended_at": t + 60}),
+    );
+    let t2 = t + 60 + 600;
+    once(&f, t2);
+    assert_eq!(f.sends(), 1);
+    let sent = of_kind(&f, "ping_sent");
+    assert_eq!(
+        (sent.len(), &sent[0]["stamp"], &sent[0]["level"]),
+        (1, &json!(t + 60), &json!(1))
+    );
+}
+
+#[test]
 fn once_twice_sends_once() {
     let (_t, f) = setup("notify=desktop\n");
     session(&f, "s-1", json!({}));
