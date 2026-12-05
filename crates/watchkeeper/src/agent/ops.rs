@@ -65,7 +65,20 @@ pub(crate) enum Job {
     /// The last poll's result, if there was one.
     Doctor(Option<Result<Vec<Agent>, Problem>>),
     TestNotify(Channel),
-    NotifyNow(String),
+    NotifyNow(Claimed),
+}
+
+/// A `notify_now` that passed its checks on the loop thread and holds its
+/// `q{k}` claim; the worker sends, then settles or releases it.
+pub(crate) struct Claimed {
+    sid: String,
+    stamp: i64,
+    k: u32,
+    folder: String,
+    state: String,
+    minutes: u64,
+    channels: Vec<Channel>,
+    file: Map<String, Value>,
 }
 
 pub(crate) enum Handled {
@@ -205,8 +218,10 @@ pub(crate) fn handle(st: &AgentState, req: &Map<String, Value>, now: i64) -> Han
             Some("slack") => return Handled::Deferred(Job::TestNotify(Channel::Slack)),
             _ => Err(bad()),
         },
-        "notify_now" => match sid(req) {
-            Ok(s) => return Handled::Deferred(Job::NotifyNow(s.to_string())),
+        "notify_now" => match notify_now_claim(root, req, now) {
+            Ok(Some(c)) => return Handled::Deferred(Job::NotifyNow(c)),
+            // Taken already, like a catch-up that went out: nothing more.
+            Ok(None) => ok(),
             Err(f) => Err(f),
         },
         "doctor" => return Handled::Deferred(Job::Doctor(st.agents.clone())),
@@ -245,7 +260,7 @@ pub(crate) fn run_job(cx: &EffectCtx, job: &Job, id: &Value, now: i64) -> Value 
     let out = match job {
         Job::Doctor(agents) => doctor(cx, agents.as_ref(), now),
         Job::TestNotify(ch) => test_notify(cx, *ch, now),
-        Job::NotifyNow(sid) => notify_now(cx, sid, now),
+        Job::NotifyNow(c) => notify_now_send(cx, c, now),
     };
     answer(id, out)
 }
@@ -588,10 +603,22 @@ fn test_notify(cx: &EffectCtx, ch: Channel, now: i64) -> Out {
     }
 }
 
-/// Decision 24: everything but quiet hours still holds. The send takes the
-/// pending catch-up `q{k}`, so the end of quiet hours doesn't send it again.
-fn notify_now(cx: &EffectCtx, sid: &str, now: i64) -> Out {
-    let root = cx.root;
+/// Gives back a deferred job's claim when it can't run (the worker is gone).
+pub(crate) fn undo(root: &Path, job: &Job) {
+    if let Job::NotifyNow(c) = job {
+        let _ = ledger::release(root, &c.sid, c.stamp, Key::CatchUp(c.k));
+    }
+}
+
+/// Decision 24, on the loop thread: every gate but quiet hours still holds.
+/// Then it takes `q{k}` before anything is sent (spec §6.7, ruling R2-30), so
+/// a tick in the same pass can't send the catch-up too. `None`: already taken.
+fn notify_now_claim(
+    root: &Path,
+    req: &Map<String, Value>,
+    now: i64,
+) -> Result<Option<Claimed>, Fail> {
+    let sid = sid(req)?;
     let file = read_session(&session_path(root, sid)).ok_or_else(not_found)?;
     let w = Watch::from_file(sid, &file)
         .filter(|w| !w.sdk && matches!(w.state.as_str(), "needs-you" | "blocked"))
@@ -616,28 +643,49 @@ fn notify_now(cx: &EffectCtx, sid: &str, now: i64) -> Out {
     let Some(step) = list.get((k.max(1) as usize - 1).min(list.len().saturating_sub(1))) else {
         return Err(Fail("failed", None));
     };
-    let msg = notify::message(&file, now, cfg.get("notify_detail") == Some("minimal"));
-    let sent: Vec<Channel> = notify::send(&send_ctx(cx), &step.channels, &msg)
+    // A ledger that can't be written fails open, as the tick's `take` does.
+    let taken = match ledger::claim(root, sid, w.stamp, Key::CatchUp(k), now) {
+        Ok(t) => t,
+        Err(_) => !ledger::path(root, sid, w.stamp, Key::CatchUp(k)).exists(),
+    };
+    Ok(taken.then(|| Claimed {
+        sid: sid.to_string(),
+        stamp: w.stamp,
+        k,
+        folder: w.folder.clone(),
+        state: w.state.clone(),
+        minutes: step.minutes,
+        channels: step.channels.clone(),
+        file,
+    }))
+}
+
+/// On the sender worker, holding `q{k}`: send, then settle `sent:…` and log,
+/// or release the claim so the end of quiet hours can still send it.
+fn notify_now_send(cx: &EffectCtx, c: &Claimed, now: i64) -> Out {
+    let root = cx.root;
+    let key = Key::CatchUp(c.k);
+    let cfg = Config::load(root);
+    let msg = notify::message(&c.file, now, cfg.get("notify_detail") == Some("minimal"));
+    let sent: Vec<Channel> = notify::send(&send_ctx(cx), &c.channels, &msg)
         .into_iter()
         .filter(|(_, ok)| *ok)
-        .map(|(c, _)| c)
+        .map(|(ch, _)| ch)
         .collect();
     if sent.is_empty() {
+        let _ = ledger::release(root, &c.sid, c.stamp, key);
         return Err(Fail("failed", None));
     }
     let _ = record_send(root, now);
-    let key = Key::CatchUp(k);
-    if ledger::claim(root, sid, w.stamp, key, now).unwrap_or(false) {
-        let outcome = format!("sent:{}", steps::join(&sent));
-        let _ = ledger::settle(root, sid, w.stamp, key, now, &outcome);
-    }
-    let mut f = core::ping_fields(sid, &w.folder, w.stamp, k);
-    f.insert("minutes".into(), step.minutes.into());
-    f.insert("state".into(), w.state.as_str().into());
-    f.insert("wait".into(), now.saturating_sub(w.stamp).into());
+    let outcome = format!("sent:{}", steps::join(&sent));
+    let _ = ledger::settle(root, &c.sid, c.stamp, key, now, &outcome);
+    let mut f = core::ping_fields(&c.sid, &c.folder, c.stamp, c.k);
+    f.insert("minutes".into(), c.minutes.into());
+    f.insert("state".into(), c.state.as_str().into());
+    f.insert("wait".into(), now.saturating_sub(c.stamp).into());
     f.insert(
         "channels".into(),
-        sent.iter().map(|c| Value::from(c.word())).collect(),
+        sent.iter().map(|ch| Value::from(ch.word())).collect(),
     );
     f.insert("catch_up".into(), true.into());
     f.insert("notify_now".into(), true.into());

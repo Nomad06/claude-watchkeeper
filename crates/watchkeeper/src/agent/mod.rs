@@ -377,7 +377,10 @@ impl AgentState {
             id: id.clone(),
             now,
         };
-        if to.send(work).is_err() {
+        if let Err(mpsc::SendError(work)) = to.send(work) {
+            if let Work::Job { job, .. } = &work {
+                ops::undo(&self.root, job);
+            }
             let busy = serde_json::json!({"id": id, "ok": false, "error": "busy"});
             self.out.send(conn, busy.to_string(), true);
         }

@@ -517,6 +517,87 @@ fn notify_now_before_any_step() {
 }
 
 #[test]
+fn notify_now_claims_before_send() {
+    // `q0` is taken already (settled, so a restart keeps it): nothing sends.
+    let a = AgentProc::start_with(Some(NOW), true, |f| {
+        session(f, "s-1", "needs-you", NOW);
+        plant(
+            f,
+            &format!("state/pings/s-1@{NOW}@q0"),
+            &format!("{NOW} sent:desktop\n"),
+        );
+    });
+    assert_eq!(
+        a.request(&json!({"op": "notify_now", "id": 1, "sid": "s-1"})),
+        json!({"id": 1, "ok": true})
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(a.fakes().sends(), 0);
+    assert!(!called(a.fakes())
+        .iter()
+        .any(|c| c == "osascript" || c == "curl"));
+    assert!(!events(&a.data(), TODAY)
+        .iter()
+        .any(|e| e["kind"] == "ping_sent"));
+}
+
+#[test]
+fn notify_now_failure_releases_claim() {
+    // Slack only, and no link yet: the send fails without running anything.
+    let stamp = NOW - 600;
+    let mut a = AgentProc::start_with(Some(NOW), true, |f| {
+        plant(
+            f,
+            "config",
+            "quiet_hours=11-12\nnotify=slack\nnotify_steps=10:slack\n",
+        );
+        session(f, "s-1", "needs-you", stamp);
+    });
+    let data = a.data();
+    let ledger = |key: &str| data.join(format!("state/pings/s-1@{stamp}@{key}"));
+    assert!(
+        wait_until(Duration::from_secs(5), || {
+            std::fs::read_to_string(ledger("n1")).is_ok_and(|t| t.contains("quiet_hours"))
+        }),
+        "step 1 skipped for quiet hours"
+    );
+    assert_eq!(
+        a.request(&json!({"op": "notify_now", "id": 1, "sid": "s-1"})),
+        json!({"id": 1, "ok": false, "error": "failed"})
+    );
+    assert!(!ledger("q1").exists(), "the claim is released");
+    assert!(!a.fakes().calls().join("curl").exists());
+    assert!(!events(&data, TODAY)
+        .iter()
+        .any(|e| e["kind"] == "ping_sent"));
+
+    // With a link, the end of quiet hours (12:00) still sends the catch-up.
+    a.kill9();
+    plant(
+        a.fakes(),
+        "secrets/slack-webhook",
+        "https://hooks.slack.com/services/T0/B0/token\n",
+    );
+    let o = a
+        .fakes()
+        .cmd(&["agent", "--once"])
+        .env("WATCHKEEPER_NOW", (NOW + 28 * 60).to_string())
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    let curl = std::fs::read_to_string(a.fakes().calls().join("curl")).unwrap();
+    assert_eq!(
+        curl.lines().filter(|l| l.starts_with("-sS")).count(),
+        1,
+        "{curl}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(ledger("q1")).unwrap(),
+        format!("{} sent:slack\n", NOW + 28 * 60)
+    );
+}
+
+#[test]
 fn notify_now_refusals() {
     let a = AgentProc::start_with(Some(NOW), true, |f| {
         session(f, "s-1", "needs-you", NOW);

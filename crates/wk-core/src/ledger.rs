@@ -76,6 +76,15 @@ pub fn claim(root: &Path, sid: &str, stamp: i64, key: Key, at: i64) -> io::Resul
     }
 }
 
+/// Gives a claimed step back, so it can be taken again: removes that one
+/// ledger file. Only the claimer calls this. A missing file is fine.
+pub fn release(root: &Path, sid: &str, stamp: i64, key: Key) -> io::Result<()> {
+    match std::fs::remove_file(path(root, sid, stamp, key)) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        r => r,
+    }
+}
+
 /// Records how a claimed step ended. Only the claimer calls this.
 pub fn settle(
     root: &Path,
@@ -183,6 +192,21 @@ mod tests {
         assert!(!claim(d.path(), "s-1", 1000000, Key::Step(1), 1000700).unwrap());
         let text = std::fs::read_to_string(path(d.path(), "s-1", 1000000, Key::Step(1))).unwrap();
         assert_eq!(text, "1000600\n");
+    }
+
+    #[test]
+    fn release_removes_only_that_claim() {
+        let d = tempdir();
+        assert!(claim(d.path(), "s-1", 5, Key::CatchUp(1), 10).unwrap());
+        assert!(claim(d.path(), "s-1", 5, Key::Step(1), 10).unwrap());
+        release(d.path(), "s-1", 5, Key::CatchUp(1)).unwrap();
+        assert!(!path(d.path(), "s-1", 5, Key::CatchUp(1)).exists());
+        assert!(path(d.path(), "s-1", 5, Key::Step(1)).exists());
+        // Released: the step can be taken again.
+        assert!(claim(d.path(), "s-1", 5, Key::CatchUp(1), 11).unwrap());
+        // Nothing to release is fine, and so is no ledger folder at all.
+        release(d.path(), "s-1", 5, Key::CatchUp(2)).unwrap();
+        release(&d.path().join("none"), "s-1", 5, Key::CatchUp(1)).unwrap();
     }
 
     #[test]
