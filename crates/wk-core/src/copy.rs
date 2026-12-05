@@ -70,3 +70,18 @@ pub fn doctor_binary_mismatch(version: &str, plugin_version: &str) -> String {
 pub fn doctor_chmod_fix(path: &str) -> String {
     format!("chmod 600 {path}")
 }
+
+// `config set` refusals and `config list` descriptions for the M2 keys (spec settings.md §2, §3).
+pub const NOTIFY_ON_REFUSED: &str = "Use question, permission or blocked, separated by commas";
+pub const NOTIFY_STEPS_REFUSED: &str = "Use steps like 10:desktop,30:desktop+slack";
+pub const QUIET_ALL_DAY_REFUSED: &str = "Use days like sat,sun";
+pub const RULE_REFUSED: &str =
+    "Use a folder name or pattern, then now or never, then optional channels like desktop,slack";
+pub const NOTIFY_ON_DESCRIPTION: &str = "what pings: question, permission, blocked";
+pub const NOTIFY_STEPS_UNSET: &str = "built from notify_after and notify_repeat";
+pub const NOTIFY_STEPS_SET: &str = "minutes:channels for each ping";
+pub const QUIET_ALL_DAY_UNSET: &str = "no quiet days (e.g. sat,sun)";
+
+pub fn quiet_all_day_set(days: &str) -> String {
+    format!("no pings all day on {days}")
+}

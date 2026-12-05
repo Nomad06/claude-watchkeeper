@@ -1,6 +1,9 @@
-//! The twelve settings: defaults, what each accepts, how a value reads, and
+//! The fifteen settings: defaults, what each accepts, how a value reads, and
 //! how a `set` edits the config text in place. The scripts read the same
 //! file, so a value is only ever written in a form they read the same way.
+
+use crate::copy;
+use crate::steps;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rule {
@@ -12,6 +15,9 @@ pub enum Rule {
     OneOf(&'static [&'static str]),
     Channels,
     QuietHours,
+    Triggers,
+    Steps,
+    Weekdays,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -32,12 +38,19 @@ const fn s(key: &'static str, default: &'static str, group: &'static str, rule: 
 }
 
 /// In the order of the settings screen.
-pub static ALL: [Setting; 12] = [
+pub static ALL: [Setting; 15] = [
     s("stale_minutes", "15", "watch", Rule::Minutes),
     s("enforce_footer", "0", "watch", Rule::Bool),
     s("notify", "desktop", "signals", Rule::Channels),
+    s(
+        "notify_on",
+        "question,permission,blocked",
+        "signals",
+        Rule::Triggers,
+    ),
     s("notify_after", "10", "signals", Rule::Minutes),
     s("notify_repeat", "30,90", "signals", Rule::MinutesList),
+    s("notify_steps", "", "signals", Rule::Steps),
     s("notify_done", "0", "signals", Rule::Bool),
     s(
         "notify_detail",
@@ -47,6 +60,7 @@ pub static ALL: [Setting; 12] = [
     ),
     s("notify_daily_max", "20", "signals", Rule::Count),
     s("quiet_hours", "", "signals", Rule::QuietHours),
+    s("quiet_all_day", "", "signals", Rule::Weekdays),
     s("logbook_after", "60", "logbook", Rule::Minutes),
     s("logbook_days", "30", "logbook", Rule::Days),
     s(
@@ -63,15 +77,28 @@ pub fn find(key: &str) -> Option<&'static Setting> {
 
 const NO_QUIET: &str = "no quiet hours (e.g. 22-8)";
 
-/// The `H-H` the way `dispatch.sh` reads it: two runs of digits, `from` not `to`.
-fn quiet_window(value: &str) -> Option<(u32, u32)> {
-    let (a, b) = value.split_once('-')?;
-    let digits = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
-    if !(digits(a) && digits(b)) {
+/// `H-H` or `HH:00-HH:00`, hours 0-24 (`0-24` is all day, as `dispatch.sh` reads
+/// it), `from` not `to`.
+pub fn parse_quiet(v: &str) -> Option<(u32, u32)> {
+    let (a, b) = v.split_once('-')?;
+    let colons = a.ends_with(":00") && b.ends_with(":00");
+    let plain_form = !a.contains(':') && !b.contains(':');
+    if !(colons || plain_form) {
         return None;
     }
-    let (from, to) = (a.parse().ok()?, b.parse().ok()?);
+    let hours = |t: &str| hour(t.strip_suffix(":00").unwrap_or(t));
+    let (from, to) = (hours(a)?, hours(b)?);
     (from != to).then_some((from, to))
+}
+
+/// A comma list of `mon`...`sun`; index 0 is Sunday. `None` when any part is invalid.
+pub fn parse_weekdays(v: &str) -> Option<[bool; 7]> {
+    const DAYS: [&str; 7] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+    let mut out = [false; 7];
+    for part in v.split(',') {
+        out[DAYS.iter().position(|d| *d == part)?] = true;
+    }
+    Some(out)
 }
 
 /// What the setting does at `value`, as the bash scripts read it.
@@ -85,7 +112,14 @@ pub fn describe(s: &Setting, value: &str) -> String {
         "notify_done" => "1 = also ping when a session finishes".into(),
         "notify_detail" => "mission, or minimal = folder only".into(),
         "notify_daily_max" => "at most this many pings a day".into(),
-        "quiet_hours" => match quiet_window(value) {
+        "notify_on" => copy::NOTIFY_ON_DESCRIPTION.into(),
+        "notify_steps" if value.is_empty() => copy::NOTIFY_STEPS_UNSET.into(),
+        "notify_steps" => copy::NOTIFY_STEPS_SET.into(),
+        "quiet_all_day" if parse_weekdays(value).is_some() => {
+            copy::quiet_all_day_set(&value.split(',').collect::<Vec<_>>().join(", "))
+        }
+        "quiet_all_day" => copy::QUIET_ALL_DAY_UNSET.into(),
+        "quiet_hours" => match parse_quiet(value) {
             Some((from, to)) => format!("no pings from {from:02}:00 to {to:02}:00"),
             None => NO_QUIET.into(),
         },
@@ -118,17 +152,6 @@ fn hour(v: &str) -> Option<u32> {
         return None;
     }
     v.parse().ok().filter(|h| *h <= 24)
-}
-
-fn quiet(v: &str) -> Option<String> {
-    let (a, b) = v.split_once('-')?;
-    let hours = |t: &str| hour(t.strip_suffix(":00").unwrap_or(t));
-    let colons = a.ends_with(":00") && b.ends_with(":00");
-    let plain_form = !a.contains(':') && !b.contains(':');
-    if !(colons || plain_form) {
-        return None;
-    }
-    Some(format!("{}-{}", hours(a)?, hours(b)?))
 }
 
 /// `Ok` is the value to store; `Err` is what to tell the user.
@@ -184,18 +207,52 @@ pub fn validate(key: &str, value: &str) -> Result<String, String> {
                 Err("Use desktop, slack, desktop,slack or none".into())
             }
         }
-        Rule::QuietHours => {
-            quiet(value).ok_or_else(|| "Use whole hours, like 22-8 or 22:00-08:00".to_string())
+        Rule::QuietHours => parse_quiet(value)
+            .map(|(from, to)| format!("{from}-{to}"))
+            .ok_or_else(|| "Use whole hours, like 22-8 or 22:00-08:00".to_string()),
+        Rule::Triggers => {
+            if value
+                .split(',')
+                .all(|t| matches!(t, "question" | "permission" | "blocked"))
+            {
+                Ok(value.into())
+            } else {
+                Err(copy::NOTIFY_ON_REFUSED.into())
+            }
+        }
+        Rule::Steps => {
+            if steps::parse_steps(value).is_none() {
+                return Err(copy::NOTIFY_STEPS_REFUSED.into());
+            }
+            // Minutes without leading zeros; the channels as given.
+            let parts: Vec<String> = value
+                .split(',')
+                .filter_map(|p| p.split_once(':'))
+                .map(|(m, chs)| format!("{}:{chs}", plain(m)))
+                .collect();
+            Ok(parts.join(","))
+        }
+        Rule::Weekdays => {
+            if parse_weekdays(value).is_some() {
+                Ok(value.into())
+            } else {
+                Err(copy::QUIET_ALL_DAY_REFUSED.into())
+            }
         }
     }
+}
+
+/// `[[:space:]]` in the C locale, as `conf` reads it.
+fn is_space(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\x0b' | '\x0c' | '\r')
 }
 
 /// Does `line` hold `key=` the way `conf` finds it (`^[[:space:]]*KEY[[:space:]]*=`)?
 /// Returns the text after the `=`.
 fn after_key<'a>(line: &'a str, key: &str) -> Option<&'a str> {
-    let rest = line.trim_start_matches(char::is_whitespace);
+    let rest = line.trim_start_matches(is_space);
     let rest = rest.strip_prefix(key)?;
-    let rest = rest.trim_start_matches(char::is_whitespace);
+    let rest = rest.trim_start_matches(is_space);
     rest.strip_prefix('=')
 }
 
@@ -214,11 +271,11 @@ pub fn set_in_text(text: &str, key: &str, value: &str) -> String {
             Some(b) => (b, "\r"),
             None => (seg, ""),
         };
-        let indent_len = body.len() - body.trim_start_matches(char::is_whitespace).len();
+        let indent_len = body.len() - body.trim_start_matches(is_space).len();
         let after = after_key(body, key).unwrap_or("");
-        let after = after.trim_start_matches(char::is_whitespace);
+        let after = after.trim_start_matches(is_space);
         let tail = match after.find('#') {
-            Some(h) => &after[after[..h].trim_end_matches(char::is_whitespace).len()..],
+            Some(h) => &after[after[..h].trim_end_matches(is_space).len()..],
             None => "",
         };
         let line = format!("{}{key}={value}{tail}{ending}", &body[..indent_len]);
@@ -335,7 +392,7 @@ mod tests {
             Err("Use whole numbers of minutes, separated by commas".to_string())
         );
         let q = "Use whole hours, like 22-8 or 22:00-08:00";
-        for v in ["22:30-08:00", "22", "25-8", "22:00-8", "a-b"] {
+        for v in ["22:30-08:00", "22", "25-8", "22:00-8", "a-b", "8-8"] {
             assert_eq!(validate("quiet_hours", v), Err(q.to_string()), "{v:?}");
         }
         assert_eq!(
@@ -352,7 +409,7 @@ mod tests {
             ("notify", "slack,desktop"),
             ("notify", "desktop,desktop"),
             ("notify_repeat", "90,30,30"),
-            ("quiet_hours", "8-8"),
+            ("quiet_hours", "8-9"),
         ] {
             assert_eq!(validate(k, v), Ok(v.to_string()), "{k}={v}");
         }
@@ -379,7 +436,6 @@ mod tests {
         assert_eq!(d("quiet_hours", "0-7"), "no pings from 00:00 to 07:00");
         assert_eq!(d("quiet_hours", ""), NO_QUIET);
         assert_eq!(d("quiet_hours", "8-8"), NO_QUIET);
-        assert_eq!(d("quiet_hours", "22:00-08:00"), NO_QUIET);
         assert_eq!(
             d("logbook_summary", "ai"),
             "Haiku writes a 4-line summary (uses your plan)"
@@ -390,6 +446,89 @@ mod tests {
             d("notify", "macos"),
             "desktop, slack, desktop,slack or none"
         );
+    }
+
+    #[test]
+    fn m2_keys_validate() {
+        assert_eq!(
+            validate("notify_on", "blocked,question,question"),
+            Ok("blocked,question,question".into())
+        );
+        assert_eq!(
+            validate("notify_steps", "010:desktop"),
+            Ok("10:desktop".into())
+        );
+        assert_eq!(
+            validate("notify_steps", "10:desktop,30:desktop+slack+focus"),
+            Ok("10:desktop,30:desktop+slack+focus".into())
+        );
+        assert_eq!(validate("quiet_all_day", "sat,sun"), Ok("sat,sun".into()));
+        let on = "Use question, permission or blocked, separated by commas";
+        assert_eq!(validate("notify_on", "email"), Err(on.to_string()));
+        let st = "Use steps like 10:desktop,30:desktop+slack";
+        for v in [
+            "10:email",
+            "10:focus",
+            "10:desktop,10:slack",
+            "10:desktop,010:slack",
+            "x:desktop",
+            "10",
+            "10:",
+            ",10:desktop",
+        ] {
+            assert_eq!(validate("notify_steps", v), Err(st.to_string()), "{v:?}");
+        }
+        assert_eq!(
+            validate("quiet_all_day", "weekend"),
+            Err("Use days like sat,sun".to_string())
+        );
+    }
+
+    #[test]
+    fn m2_keys_describe() {
+        let d = |k: &str, v: &str| describe(find(k).unwrap(), v);
+        assert_eq!(
+            d("notify_on", ""),
+            "what pings: question, permission, blocked"
+        );
+        assert_eq!(
+            d("notify_on", "blocked"),
+            "what pings: question, permission, blocked"
+        );
+        assert_eq!(
+            d("notify_steps", ""),
+            "built from notify_after and notify_repeat"
+        );
+        assert_eq!(
+            d("notify_steps", "10:desktop"),
+            "minutes:channels for each ping"
+        );
+        assert_eq!(d("quiet_all_day", ""), "no quiet days (e.g. sat,sun)");
+        assert_eq!(
+            d("quiet_all_day", "sat,sun"),
+            "no pings all day on sat, sun"
+        );
+    }
+
+    #[test]
+    fn describe_quiet_hours_both_forms() {
+        let d = |v: &str| describe(find("quiet_hours").unwrap(), v);
+        assert_eq!(d("22-8"), "no pings from 22:00 to 08:00");
+        assert_eq!(d("22:00-08:00"), "no pings from 22:00 to 08:00");
+        assert!(validate("quiet_hours", "22:30-8").is_err());
+        assert_eq!(parse_quiet("22:30-8"), None);
+        assert_eq!(parse_quiet("22-8"), Some((22, 8)));
+        assert_eq!(parse_quiet("8-8"), None);
+    }
+
+    #[test]
+    fn parse_weekdays_table() {
+        let w = parse_weekdays("sat,sun").unwrap();
+        assert_eq!(w, [true, false, false, false, false, false, true]);
+        let w = parse_weekdays("mon,mon").unwrap();
+        assert_eq!(w, [false, true, false, false, false, false, false]);
+        assert_eq!(parse_weekdays("weekend"), None);
+        assert_eq!(parse_weekdays(""), None);
     }
 
     #[test]

@@ -10,8 +10,10 @@ mod jq;
 pub mod paths;
 pub mod problems;
 pub mod proc;
+pub mod rules;
 pub mod sessions;
 pub mod settings;
+pub mod steps;
 pub mod style;
 pub mod terminal;
 #[cfg(test)]

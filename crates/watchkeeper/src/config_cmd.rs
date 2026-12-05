@@ -157,6 +157,16 @@ fn list(json: bool) -> i32 {
     0
 }
 
+/// A value longer than the 15-character column: its first 14 characters and `…`.
+fn clip(v: &str) -> String {
+    if v.chars().count() > 15 {
+        let head: String = v.chars().take(14).collect();
+        format!("{head}…")
+    } else {
+        v.to_string()
+    }
+}
+
 /// The settings grid of `tui/07`: `2ch 18ch 15ch 1fr`, 1ch gaps.
 fn grid(rows: &[Row], p: Paint) -> Vec<String> {
     let dim = |t: &str| render::color(p, style::TEXT_DIM, t);
@@ -178,7 +188,7 @@ fn grid(rows: &[Row], p: Paint) -> Vec<String> {
         lines.push(format!(
             "{mark} {} {} {}",
             fmt::pad(r.st.key, 18),
-            fmt::pad(&r.value, 15),
+            fmt::pad(&clip(&r.value), 15),
             dim(&r.description)
         ));
     }

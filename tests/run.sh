@@ -460,12 +460,15 @@ if [ -n "${WATCHKEEPER_BIN:-}" ]; then
 stale_minutes|15
 enforce_footer|0
 notify|desktop
+notify_on|question,permission,blocked
 notify_after|10
 notify_repeat|30,90
+notify_steps|
 notify_done|0
 notify_detail|mission
 notify_daily_max|20
 quiet_hours|
+quiet_all_day|
 logbook_after|60
 logbook_days|30
 logbook_summary|basic

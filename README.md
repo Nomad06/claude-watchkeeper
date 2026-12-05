@@ -83,13 +83,19 @@ watchkeeper status --all    # every session
 watchkeeper status --json   # {"sessions": [...], "problems": [...]} for scripts
 watchkeeper next            # the session that has waited longest: → infra · nightly backup job — waited 41m
 watchkeeper sessions --json # every session, with the last reply and question
-watchkeeper config list     # the 12 settings, with what each is now (--json for scripts)
+watchkeeper config list     # the 15 settings, with what each is now (--json for scripts)
 watchkeeper config get KEY  # one value, or its default
 watchkeeper config set KEY VALUE # check the value and save it
 watchkeeper doctor [--json] # health checks, each with the command that fixes it
 ```
 
 `config set` checks the value and keeps your comments. Editing the file by hand still works.
+
+Three settings for the agent (from M2):
+
+- `notify_on`: what pings, any of `question`, `permission`, `blocked` (default: all three).
+- `notify_steps`: a ping for each step, like `10:desktop,30:desktop+slack`. Empty means built from `notify_after` and `notify_repeat`.
+- `quiet_all_day`: days with no pings at all, like `sat,sun`.
 
 Something looks wrong? Run `watchkeeper doctor`.
 

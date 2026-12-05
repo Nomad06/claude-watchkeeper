@@ -7,6 +7,7 @@ use crate::copy;
 use crate::problems::Problem;
 use crate::proc::RunError;
 use crate::sessions::List;
+use crate::steps::{self, Channel};
 use serde_json::{Map, Value};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -82,16 +83,11 @@ fn check(id: &'static str, level: Level, title: &str, detail: &str) -> Check {
 
 /// `notify` read like `channels()` in `scripts/lib.sh`: `(desktop, slack)`.
 fn channels(cfg: &Config) -> (bool, bool) {
-    let notify = cfg.get("notify").unwrap_or("desktop");
-    let (mut desktop, mut slack) = (false, false);
-    for c in notify.split(',') {
-        match c {
-            "desktop" | "macos" => desktop = true,
-            "slack" => slack = true,
-            _ => {}
-        }
-    }
-    (desktop, slack)
+    let chs = steps::channels(cfg);
+    (
+        chs.contains(&Channel::Desktop),
+        chs.contains(&Channel::Slack),
+    )
 }
 
 /// `$PATH` entries followed by `extra`, each joined with `name`.
