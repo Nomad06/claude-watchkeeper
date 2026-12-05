@@ -423,6 +423,27 @@ fn signals_shape() {
 }
 
 #[test]
+fn unsafe_ids_are_skipped_like_dispatch_sh() {
+    // Ruling R2-22: the bash `safe_id` allowlist; the session next to it still pings.
+    let (_t, f) = setup("notify=desktop\n");
+    session(&f, "bad id", json!({"state": "ended"}));
+    session(&f, "s-1", json!({}));
+    let sig = once(&f, S0 + 600);
+    assert_eq!(f.sends(), 1);
+    assert!(
+        events(&f).iter().all(|e| e["sid"] == "s-1"),
+        "{:?}",
+        events(&f)
+    );
+    assert!(sig["scheduled"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["sid"] == "s-1"));
+    assert!(!f.data().join("logbook").exists());
+}
+
+#[test]
 fn disabled_does_nothing() {
     let (_t, f) = setup("notify=desktop\n");
     plant(&f, "disabled", "");
