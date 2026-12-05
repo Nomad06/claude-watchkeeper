@@ -208,10 +208,7 @@ impl Fakes {
         }
         for name in GUARDED {
             let calls = f.calls().join(name);
-            let mut s = format!(
-                "#!/bin/sh\nprintf '%s\\n' \"$*\" >>'{}'\n",
-                calls.display()
-            );
+            let mut s = format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >>'{}'\n", calls.display());
             match name {
                 "osascript" | "notify-send" => s.push_str(&format!(
                     "printf '%s\\n' \"$*\" >>'{}'\n",
@@ -280,7 +277,10 @@ impl Fakes {
             ),
             ("HOME".into(), s(self.home())),
             ("WATCHKEEPER_SECRET_BACKEND".into(), "file".into()),
-            ("WATCHKEEPER_CLAUDE".into(), s(self.fakebin().join("claude"))),
+            (
+                "WATCHKEEPER_CLAUDE".into(),
+                s(self.fakebin().join("claude")),
+            ),
         ]
     }
 
@@ -300,7 +300,10 @@ impl Fakes {
             }
         }
         let claude = PathBuf::from(get("WATCHKEEPER_CLAUDE").unwrap_or(""));
-        assert!(claude.starts_with(&bin), "guard: WATCHKEEPER_CLAUDE is not a fake");
+        assert!(
+            claude.starts_with(&bin),
+            "guard: WATCHKEEPER_CLAUDE is not a fake"
+        );
     }
 
     /// The binary with only `env()` and `TZ=UTC`, after `check()`.

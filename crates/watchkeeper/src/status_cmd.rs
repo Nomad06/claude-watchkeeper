@@ -33,13 +33,7 @@ pub fn load_list(read_tail: bool) -> Loaded {
     let claude_home = paths::claude_home();
     let cfg = Config::load(&root);
     let stale_minutes = sessions::stale_minutes(&env, &cfg);
-    let claude = resolve_claude(
-        &agents::claude_program(&env),
-        env("HOME").as_deref(),
-        env("PATH").as_deref(),
-        &SYSTEM_DIRS,
-    );
-    let agents = agents::fetch(&claude, agents::TIMEOUT);
+    let agents = agents::fetch(&claude_program(), agents::TIMEOUT);
     let inputs = Inputs {
         root: &root,
         claude_home: claude_home.as_deref(),
@@ -258,6 +252,17 @@ fn print_cached(render: &dyn Fn(&Cache) -> String) -> i32 {
         }
     }
     0
+}
+
+/// `claude` for this process: `WATCHKEEPER_CLAUDE`, else found like the menu finds it.
+pub(crate) fn claude_program() -> String {
+    let env = |k: &str| std::env::var(k).ok();
+    resolve_claude(
+        &agents::claude_program(&env),
+        env("HOME").as_deref(),
+        env("PATH").as_deref(),
+        &SYSTEM_DIRS,
+    )
 }
 
 /// Finds a bare program name the way the menu script does (line 15): in the

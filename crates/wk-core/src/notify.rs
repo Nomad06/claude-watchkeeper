@@ -120,6 +120,31 @@ pub fn secret(cx: &SendCtx, name: &str) -> Option<String> {
     (!v.is_empty()).then(|| v.to_string())
 }
 
+/// Whether the Slack link exists, without reading it: `security` without `-w`
+/// (the Keychain), or the secret file.
+pub fn slack_linked(run: Runner, root: &Path, keychain: bool) -> bool {
+    if !keychain {
+        return root.join("secrets").join(SLACK_SECRET).is_file();
+    }
+    run(
+        &Spec {
+            program: "security",
+            args: &[
+                "find-generic-password",
+                "-s",
+                KEYCHAIN_SERVICE,
+                "-a",
+                SLACK_SECRET,
+            ],
+            stdin: None,
+            cwd: None,
+            env: &[],
+        },
+        Duration::from_secs(2),
+    )
+    .is_ok()
+}
+
 /// `^https://hooks\.slack\.com/(services|workflows|triggers)/[A-Za-z0-9/_-]+$`.
 pub fn valid_slack_url(u: &str) -> bool {
     let Some(rest) = u.strip_prefix("https://hooks.slack.com/") else {
@@ -491,6 +516,36 @@ mod tests {
         );
         assert!(rec.calls.borrow().is_empty());
         assert_eq!(secret(&ctx(&run, d.path(), true, kc), "absent"), None);
+    }
+
+    #[test]
+    fn slack_link_checked_without_reading_it() {
+        let d = with_secret(URL);
+        let none = Rec::new(|_| Ok(vec![]));
+        let run = |s: &Spec, t| none.run(s, t);
+        assert!(slack_linked(&run, d.path(), false));
+        assert!(!slack_linked(&run, tempdir().path(), false));
+        assert!(none.calls.borrow().is_empty());
+
+        let found = Rec::new(|_| Ok(b"attributes".to_vec()));
+        let run = |s: &Spec, t| found.run(s, t);
+        assert!(slack_linked(&run, tempdir().path(), true));
+        let c = found.calls.borrow();
+        assert_eq!(c[0].0, "security");
+        assert_eq!(
+            c[0].1,
+            [
+                "find-generic-password",
+                "-s",
+                "claude-watchkeeper",
+                "-a",
+                "slack-webhook"
+            ]
+        );
+        assert!(!c[0].1.iter().any(|a| a == "-w" || a == "-g"));
+        let missing = Rec::new(|_| Err(RunError::Failed));
+        let run = |s: &Spec, t| missing.run(s, t);
+        assert!(!slack_linked(&run, d.path(), true));
     }
 
     #[test]
