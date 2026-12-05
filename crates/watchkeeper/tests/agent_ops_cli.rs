@@ -723,6 +723,54 @@ fn logbook_ops_shapes() {
     );
 }
 
+/// Ruling R2-33: a list op over 1 MiB leaves out its oldest items, counts the
+/// request's `id` (60 KB here), and says `truncated: true`.
+#[test]
+fn list_op_over_cap_truncated() {
+    let mission = "m".repeat(4000);
+    let a = AgentProc::start_with(Some(LOGNOW), true, |f| {
+        // 300 entries of about 4.2 KB: `e-000` started first.
+        for i in 0..300_i64 {
+            let at = LOGNOW - 40_000 + i * 100;
+            let e = json!({"session_id": format!("e-{i:03}"), "cwd": "/home/u/api",
+                "mission": mission, "state": "done", "reason": "idle",
+                "started_at": at, "ended_at": at + 50});
+            plant(
+                f,
+                &format!("logbook/data/{LOGDAY}/e-{i:03}.json"),
+                &e.to_string(),
+            );
+        }
+        let one = json!({"session_id": "d-1", "cwd": "/home/u/api", "mission": "one",
+            "state": "done", "reason": "idle", "started_at": LOGNOW - 86_400});
+        plant(f, "logbook/data/2026-12-03/d-1.json", &one.to_string());
+    });
+    let id = "i".repeat(60_000);
+    let r = a.request(&json!({"op": "logbook", "id": id, "date": LOGDAY}));
+    assert_eq!(
+        (r["id"].as_str(), r["ok"].clone()),
+        (Some(id.as_str()), json!(true))
+    );
+    assert!(r.to_string().len() <= wk_core::client::REPLY_MAX);
+    assert_eq!(r["truncated"], true);
+    let kept: Vec<&str> = r["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["sid"].as_str().unwrap())
+        .collect();
+    assert!(!kept.is_empty() && kept.len() < 300, "{} kept", kept.len());
+    let newest: Vec<String> = (300 - kept.len()..300)
+        .map(|i| format!("e-{i:03}"))
+        .collect();
+    assert_eq!(kept, newest, "the oldest go first");
+
+    // A reply that fits says nothing.
+    let r = a.request(&json!({"op": "logbook", "id": 2, "date": "2026-12-03"}));
+    assert_eq!(r["entries"].as_array().unwrap().len(), 1, "{r}");
+    assert!(r.get("truncated").is_none(), "{r}");
+}
+
 #[test]
 fn history_segments() {
     let a = AgentProc::start_with(Some(NOW), true, |f| {

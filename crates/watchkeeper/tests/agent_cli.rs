@@ -336,6 +336,115 @@ fn snapshot_matches_spec_shape() {
     assert!(snap["problems"].is_array());
 }
 
+/// A session `claude agents` lists, with a file and a transcript whose last
+/// reply is `reply`; an `ended` one says so in its file. No `updated_at`, so
+/// the agent schedules nothing for it. Returns its `claude agents` row.
+fn talker(f: &Fakes, sid: &str, ended: bool, at: i64, reply: &str) -> Value {
+    let t = f.data().parent().unwrap().join(format!("t/{sid}.jsonl"));
+    std::fs::create_dir_all(t.parent().unwrap()).unwrap();
+    let line = json!({"type": "assistant", "timestamp": "2025-12-04T11:00:00.000Z",
+        "message": {"content": [{"type": "text", "text": reply}]}});
+    std::fs::write(&t, format!("{line}\n")).unwrap();
+    let v = json!({"session_id": sid, "cwd": format!("/home/u/{sid}"),
+        "state": if ended { "ended" } else { "working" }, "turn_ended_at": at,
+        "started_at": at - 600, "mission": "fix flaky test", "transcript_path": t});
+    plant(f, &format!("sessions/{sid}.json"), &v.to_string());
+    json!({"sessionId": sid, "status": if ended { "idle" } else { "busy" }})
+}
+
+fn sids(sessions: &Value) -> Vec<String> {
+    sessions
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["sid"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// Ruling R2-33: 40 sessions with 2000-char replies pass 64 KiB, and the
+/// snapshot still comes whole through `client::request`.
+#[test]
+fn snapshot_over_64k_read_whole() {
+    let reply: String = (0..2000).map(|i| (b'a' + (i % 26) as u8) as char).collect();
+    let a = AgentProc::start_with(Some(NOW), true, |f| {
+        let rows: Vec<Value> = (0..40)
+            .map(|i| talker(f, &format!("s-{i:02}"), false, NOW - 60, &reply))
+            .collect();
+        f.set_agents(&Value::Array(rows));
+    });
+    assert_eq!(
+        a.request(&json!({"op": "refresh", "id": 1})),
+        json!({"id": 1, "ok": true})
+    );
+    let snap = a.request(&json!({"op": "snapshot", "id": 2}));
+    let n = snap.to_string().len();
+    assert!(n > client::LINE_MAX && n <= client::REPLY_MAX, "{n} bytes");
+    assert!(snap.get("truncated").is_none(), "nothing was cut");
+    let sessions = snap["sessions"].as_array().unwrap();
+    assert_eq!(sessions.len(), 40);
+    assert!(sessions.iter().all(|s| s["last_reply"] == reply.as_str()));
+}
+
+/// Ruling R2-33: over 1 MiB, the snapshot and the `sessions` event leave out
+/// ended sessions, oldest first, keep every other session whole, and say
+/// `truncated: true`.
+#[test]
+fn crowded_view_drops_ended_first() {
+    // 4-byte chars: about 8.4 KB a session, so 140 sessions pass 1 MiB.
+    let reply = "\u{1D11E}".repeat(2000);
+    let a = AgentProc::start_with(Some(NOW), true, |f| {
+        let mut rows = Vec::new();
+        for i in 0..60 {
+            rows.push(talker(f, &format!("l-{i:02}"), false, NOW - 60, &reply));
+        }
+        // `e-00` ended first, `e-79` last.
+        for i in 0..80_i64 {
+            let at = NOW - 86_400 + i * 600;
+            rows.push(talker(f, &format!("e-{i:02}"), true, at, &reply));
+        }
+        f.set_agents(&Value::Array(rows));
+    });
+    assert_eq!(
+        a.request(&json!({"op": "refresh", "id": 1})),
+        json!({"id": 1, "ok": true})
+    );
+    // Every live session, whole; the newest ended ones that fit.
+    let check = |line: &Value, what: &str| -> usize {
+        assert!(line.to_string().len() <= client::REPLY_MAX, "{what}");
+        assert_eq!(line["truncated"], true, "{what}");
+        let all = sids(&line["sessions"]);
+        let live = all.iter().filter(|s| s.starts_with("l-")).count();
+        assert_eq!(live, 60, "{what}: every live session stays");
+        let mut ended: Vec<&String> = all.iter().filter(|s| s.starts_with("e-")).collect();
+        ended.sort();
+        let kept = ended.len();
+        assert!(kept > 0 && kept < 80, "{what}: {kept} ended kept");
+        let newest: Vec<String> = (80 - kept..80).map(|i| format!("e-{i:02}")).collect();
+        assert_eq!(ended, newest.iter().collect::<Vec<_>>(), "{what}");
+        let sessions = line["sessions"].as_array().unwrap();
+        assert!(
+            sessions.iter().all(|s| s["last_reply"] == reply.as_str()),
+            "{what}: dropping ended sessions was enough, nothing clipped"
+        );
+        kept
+    };
+    let snap = a.request(&json!({"op": "snapshot", "id": 2}));
+    assert_eq!(
+        (snap["id"].clone(), snap["ok"].clone()),
+        (json!(2), json!(true))
+    );
+    let in_snapshot = check(&snap, "snapshot");
+
+    let mut c = Conn::open(&a.data());
+    c.send(&json!({"op": "subscribe", "id": 3}));
+    let t = Duration::from_secs(5);
+    assert_eq!(c.read(t), Some(json!({"id": 3, "ok": true})));
+    let e = c.read(t).unwrap();
+    assert_eq!(e["event"], "sessions");
+    // The event line has no `signals` or `problems`, so it keeps as many or more.
+    assert!(check(&e, "sessions event") >= in_snapshot);
+}
+
 #[test]
 fn unsettled_claim_retried_at_start() {
     let stamp = NOW - 600;

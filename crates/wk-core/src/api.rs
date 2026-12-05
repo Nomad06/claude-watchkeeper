@@ -353,6 +353,7 @@ mod tests {
             stamp,
             terminal: None,
             has_file: true,
+            ended: false,
             tail: Tail::default(),
         }
     }

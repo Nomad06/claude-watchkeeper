@@ -1,8 +1,8 @@
 //! The socket side of the agent: one agent per data folder (`flock` on
 //! `state/agent.lock`), a private `agent.sock`, and one listener thread that
 //! serves every connection with `poll` (Decision 21): at most 16 connections,
-//! lines of at most 64 KiB, 30 s idle unless subscribed, 64 queued lines,
-//! and peers with our uid only. It answers `version`, `changed` and errors
+//! request lines of at most 64 KiB (replies are fitted to 1 MiB in `fit`),
+//! 30 s idle unless subscribed, 64 queued lines, and peers with our uid only. It answers `version`, `changed` and errors
 //! itself, so a busy loop never delays the hook; the loop answers the rest.
 
 use super::{Msg, Op, STACK};

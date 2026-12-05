@@ -6,6 +6,7 @@
 
 pub mod core;
 pub mod effects;
+mod fit;
 mod ops;
 mod poll;
 mod server;
@@ -166,7 +167,7 @@ pub(crate) struct AgentState {
     /// `(sid, stamp, state)` of the last tick's session files.
     seen: Option<Vec<(String, i64, String)>>,
     subscribers: Vec<u64>,
-    /// The JSON last pushed for each of `EVENTS`.
+    /// The line last pushed for each of `EVENTS`.
     pushed: [String; 3],
     refreshes: Vec<Waiting>,
 }
@@ -257,10 +258,15 @@ fn reply(id: Value, fields: Map<String, Value>) -> String {
     Value::Object(m).to_string()
 }
 
-fn event(kind: &str, v: &Value) -> String {
+/// An event line, `{event, <kind>: …}`; a `sessions` line is fitted to
+/// `REPLY_MAX` (`fit::sessions`, with `ended` from `fit::ended_order`).
+fn event(kind: &str, v: &Value, ended: &[usize]) -> String {
     let mut m = Map::new();
     m.insert("event".into(), kind.into());
     m.insert(kind.into(), v.clone());
+    if kind == "sessions" {
+        return fit::sessions(m, ended);
+    }
     Value::Object(m).to_string()
 }
 
@@ -528,29 +534,40 @@ impl AgentState {
         joins: Vec<Waiting>,
     ) -> Vec<u64> {
         let view = self.view(now, list);
+        let ages: Vec<(bool, Option<i64>)> = list
+            .sessions
+            .iter()
+            .map(|s| (s.ended, s.since.or(s.started_at)))
+            .collect();
+        let ended = fit::ended_order(&ages);
         for w in snapshots {
             let mut m = Map::new();
+            m.insert("id".into(), w.id);
+            m.insert("ok".into(), true.into());
             for (k, v) in EVENTS.iter().zip(&view) {
                 m.insert((*k).into(), v.clone());
             }
-            self.out.send(w.conn, reply(w.id, m), true);
+            self.out.send(w.conn, fit::sessions(m, &ended), true);
         }
-        for (i, v) in view.iter().enumerate() {
-            let text = v.to_string();
-            if text != self.pushed[i] {
-                let line = event(EVENTS[i], v);
+        let lines: Vec<String> = EVENTS
+            .iter()
+            .zip(&view)
+            .map(|(k, v)| event(k, v, &ended))
+            .collect();
+        for (i, line) in lines.iter().enumerate() {
+            if *line != self.pushed[i] {
                 for sub in &self.subscribers {
                     self.out.send(*sub, line.clone(), false);
                 }
-                self.pushed[i] = text;
+                self.pushed[i] = line.clone();
             }
         }
         joins
             .into_iter()
             .map(|w| {
                 self.out.send(w.conn, reply(w.id, Map::new()), true);
-                for (k, v) in EVENTS.iter().zip(&view) {
-                    self.out.send(w.conn, event(k, v), false);
+                for line in &lines {
+                    self.out.send(w.conn, line.clone(), false);
                 }
                 w.conn
             })

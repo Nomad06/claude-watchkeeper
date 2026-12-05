@@ -6,13 +6,13 @@
 
 use super::core::{self, read_session};
 use super::effects::{record_send, EffectCtx};
+use super::fit;
 use super::AgentState;
 use serde_json::{json, Map, Value};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use wk_core::agents::{self, Agent};
-use wk_core::client::LINE_MAX;
 use wk_core::config::Config;
 use wk_core::ledger::{self, Key};
 use wk_core::notify::{self, SendCtx};
@@ -49,6 +49,15 @@ const OPS: [&str; 26] = [
     "ack",
     "reply",
     "answer",
+];
+
+/// The list ops: the array each answers, and whether its oldest items come
+/// first. Over `REPLY_MAX` the oldest go (`fit::list`).
+const LISTS: [(&str, &str, bool); 4] = [
+    ("logbook", "entries", true),
+    ("logbook_search", "entries", false),
+    ("history", "segments", true),
+    ("transcript_tail", "turns", true),
 ];
 
 /// `logbook_range` covers at most this many days.
@@ -178,26 +187,6 @@ fn session_path(root: &Path, sid: &str) -> PathBuf {
     root.join("sessions").join(format!("{sid}.json"))
 }
 
-/// Drops items from `key`'s array (the first ones when `oldest_first`, else
-/// the last) until the reply line fits the 64 KiB transport limit.
-fn fit(m: &mut Map<String, Value>, key: &str, oldest_first: bool) {
-    // `{"id":…,"ok":true,` and the newline: room to spare.
-    let room = LINE_MAX - 256;
-    while Value::Object(m.clone()).to_string().len() > room {
-        let Some(Value::Array(a)) = m.get_mut(key) else {
-            return;
-        };
-        if a.is_empty() {
-            return;
-        }
-        if oldest_first {
-            a.remove(0);
-        } else {
-            a.pop();
-        }
-    }
-}
-
 /// Answers `req` on the loop, or hands it to a worker. The caller ticks right
 /// after, so `mute`, `pause` and `resume` take effect at once.
 pub(crate) fn handle(st: &AgentState, req: &Map<String, Value>, now: i64) -> Handled {
@@ -238,7 +227,6 @@ pub(crate) fn handle(st: &AgentState, req: &Map<String, Value>, now: i64) -> Han
         "logbook" => date(req, "date", now).map(|d| {
             let mut m = Map::new();
             m.insert("entries".into(), logbook::entries(root, &d).into());
-            fit(&mut m, "entries", true);
             m
         }),
         "logbook_range" => logbook_range(root, req),
@@ -252,7 +240,13 @@ pub(crate) fn handle(st: &AgentState, req: &Map<String, Value>, now: i64) -> Han
         "data_stats" => Ok(data_stats(root)),
         _ => Err(Fail("unknown_op", None)),
     };
-    Handled::Reply(answer(&id, out))
+    let mut reply = answer(&id, out);
+    if let (Some(&(_, key, oldest_first)), Value::Object(m)) =
+        (LISTS.iter().find(|l| l.0 == op), &mut reply)
+    {
+        fit::list(m, key, oldest_first);
+    }
+    Handled::Reply(reply)
 }
 
 /// Runs a deferred op on a worker; the reply for request `id`.
@@ -440,7 +434,6 @@ fn logbook_search(root: &Path, req: &Map<String, Value>, now: i64) -> Out {
     let mut m = Map::new();
     let found = logbook::search(root, &from, &core::day(now), q, SEARCH_MAX);
     m.insert("entries".into(), found.into());
-    fit(&mut m, "entries", false);
     Ok(m)
 }
 
@@ -477,7 +470,6 @@ fn history(root: &Path, req: &Map<String, Value>, now: i64) -> Out {
         .collect();
     let mut m = Map::new();
     m.insert("segments".into(), segments.into());
-    fit(&mut m, "segments", true);
     Ok(m)
 }
 
@@ -503,7 +495,6 @@ fn transcript_tail(root: &Path, req: &Map<String, Value>) -> Out {
         .collect();
     let mut m = Map::new();
     m.insert("turns".into(), turns.into());
-    fit(&mut m, "turns", true);
     Ok(m)
 }
 
@@ -696,52 +687,6 @@ fn notify_now_send(cx: &EffectCtx, c: &Claimed, now: i64) -> Out {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn items(n: usize) -> Map<String, Value> {
-        let list: Vec<Value> = (0..n)
-            .map(|i| json!(format!("{i:04}{}", "x".repeat(996))))
-            .collect();
-        let mut m = Map::new();
-        m.insert("items".into(), list.into());
-        m
-    }
-
-    fn kept(m: &Map<String, Value>) -> Vec<String> {
-        m["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|v| v.as_str().unwrap()[..4].to_string())
-            .collect()
-    }
-
-    #[test]
-    fn fit_drops_items_until_the_line_fits() {
-        let size = |m: &Map<String, Value>| Value::Object(m.clone()).to_string().len();
-        // Small enough already: nothing goes.
-        let mut m = items(10);
-        fit(&mut m, "items", true);
-        assert_eq!(kept(&m).len(), 10);
-        // The oldest go first: what is left is the newest, in order.
-        let mut m = items(100);
-        fit(&mut m, "items", true);
-        let k = kept(&m);
-        assert!(size(&m) <= LINE_MAX - 256 && k.len() < 100 && !k.is_empty());
-        assert_eq!(k.last().unwrap(), "0099");
-        assert_eq!(k[0], format!("{:04}", 100 - k.len()));
-        // Or the last go first.
-        let mut m = items(100);
-        fit(&mut m, "items", false);
-        let k = kept(&m);
-        assert_eq!((k[0].as_str(), k.len() < 100), ("0000", true));
-        assert_eq!(k.last().unwrap(), &format!("{:04}", k.len() - 1));
-        // An empty list, or no list, stops it: the reply goes as it is.
-        let mut m = items(0);
-        m.insert("other".into(), "y".repeat(LINE_MAX).into());
-        fit(&mut m, "items", true);
-        fit(&mut m, "missing", true);
-        assert_eq!(m["items"], json!([]));
-    }
 
     #[test]
     fn answers_echo_the_id() {

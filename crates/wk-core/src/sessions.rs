@@ -106,6 +106,9 @@ pub struct Session {
     pub stamp: Option<i64>,
     pub terminal: Option<Terminal>,
     pub has_file: bool,
+    /// The session file says `ended` (the hook saw `SessionEnd`). Not in the
+    /// JSON; a crowded agent view leaves these out first (ruling R2-33).
+    pub ended: bool,
     pub tail: Tail,
 }
 
@@ -388,6 +391,7 @@ fn session(inp: &Inputs, base: Base, file: Option<Map<String, Value>>) -> Sessio
         since,
         terminal,
         has_file,
+        ended: file_state == "ended",
         tail,
     }
 }
@@ -697,6 +701,25 @@ mod tests {
         // Needs you beats busy, and is stale.
         assert_eq!(got("n3"), (NeedsYou, Some(NOW - 1200), true));
         assert_eq!(list.counts().stale, 2);
+    }
+
+    /// `ended` comes from the session file alone; it is not in the JSON.
+    #[test]
+    fn ended_marks_an_ended_file() {
+        let fx = Fx::new();
+        fx.file("e", json!({"state": "ended", "cwd": "/w/e"}));
+        fx.file("w", json!({"state": "working", "cwd": "/w/w"}));
+        let list = build(
+            &fx.inputs(),
+            Ok(agents(json!([
+                {"sessionId": "e", "status": "idle"},
+                {"sessionId": "w", "status": "busy"},
+                {"sessionId": "x", "status": "idle"}
+            ]))),
+        );
+        let ended = |sid| by_sid(&list, sid).ended;
+        assert_eq!((ended("e"), ended("w"), ended("x")), (true, false, false));
+        assert!(by_sid(&list, "e").to_json().get("ended").is_none());
     }
 
     #[test]

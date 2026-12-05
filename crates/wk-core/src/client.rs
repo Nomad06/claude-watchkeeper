@@ -11,14 +11,18 @@ use std::time::{Duration, Instant};
 /// The longest `agent.sock` path that fits `sun_path` everywhere (104 bytes
 /// with its NUL on macOS).
 pub const SOCK_MAX: usize = 103;
-/// The longest line either side reads, without its newline.
+/// The longest request line the agent reads, without its newline.
 pub const LINE_MAX: usize = 65536;
+/// The longest reply or event line the agent writes and `request` reads,
+/// without its newline (ruling R2-33).
+pub const REPLY_MAX: usize = 1 << 20;
 
 pub fn sock_path(root: &Path) -> PathBuf {
     root.join("agent.sock")
 }
 
-/// Sends `req` as one line and reads one reply line, within `budget`.
+/// Sends `req` as one line and reads one reply line of at most `REPLY_MAX`
+/// bytes, within `budget`.
 /// `None` at once when the path is longer than `SOCK_MAX`, or when there is
 /// no socket or nobody accepts (`ENOENT`, `ECONNREFUSED`, `EAGAIN`).
 pub fn request(root: &Path, req: &Value, budget: Duration) -> Option<Value> {
@@ -159,7 +163,7 @@ fn write_all(fd: RawFd, mut buf: &[u8], deadline: Instant) -> Option<()> {
     Some(())
 }
 
-/// One line, without its newline; `None` past `LINE_MAX` or at EOF first.
+/// One line, without its newline; `None` past `REPLY_MAX` or at EOF first.
 fn read_line(fd: RawFd, deadline: Instant) -> Option<Vec<u8>> {
     let mut line = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -170,10 +174,10 @@ fn read_line(fd: RawFd, deadline: Instant) -> Option<Vec<u8>> {
             let got = &chunk[..n as usize];
             if let Some(i) = got.iter().position(|b| *b == b'\n') {
                 line.extend_from_slice(&got[..i]);
-                return (line.len() <= LINE_MAX).then_some(line);
+                return (line.len() <= REPLY_MAX).then_some(line);
             }
             line.extend_from_slice(got);
-            if line.len() > LINE_MAX {
+            if line.len() > REPLY_MAX {
                 return None;
             }
             continue;
@@ -290,9 +294,22 @@ mod tests {
     }
 
     #[test]
+    fn a_reply_over_the_request_limit_is_read_whole() {
+        let d = tempdir();
+        let text = "y".repeat(LINE_MAX * 3);
+        let mut line = serde_json::to_vec(&json!({"id": 1, "ok": true, "text": text})).unwrap();
+        assert!(line.len() > LINE_MAX && line.len() <= REPLY_MAX);
+        line.push(b'\n');
+        let h = serve(d.path(), line);
+        let got = request(d.path(), &json!({"op": "snapshot"}), Duration::from_secs(2));
+        assert_eq!(got, Some(json!({"id": 1, "ok": true, "text": text})));
+        h.join().unwrap();
+    }
+
+    #[test]
     fn a_reply_too_long_or_not_json_is_none() {
         let d = tempdir();
-        let h = serve(d.path(), vec![b'x'; LINE_MAX + 10]);
+        let h = serve(d.path(), vec![b'x'; REPLY_MAX + 10]);
         assert_eq!(request(d.path(), &json!({}), Duration::from_secs(2)), None);
         h.join().unwrap();
         std::fs::remove_file(sock_path(d.path())).unwrap();
