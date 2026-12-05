@@ -1,13 +1,16 @@
 //! `watchkeeper hook <Event>`: port of `scripts/watchkeeper.sh`. Never fails the caller.
 
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 use wk_core::proc::{self, RunError};
-use wk_core::{config::Config, events, hook, paths, terminal};
+use wk_core::{client, config::Config, events, hook, paths, terminal};
 
-const PROBE: std::time::Duration = std::time::Duration::from_millis(250);
+const PROBE: Duration = Duration::from_millis(250);
+/// How long the hook waits for the agent: connect, write and read together.
+pub const POKE_BUDGET: Duration = Duration::from_millis(50);
 const MAX_STDIN: u64 = 16 << 20;
 const FOOTER_RULE: &str = include_str!("footer_rule.txt");
 const BLOCK: &str = "{\"decision\":\"block\",\"reason\":\"Add the session status footer line (⟦mission: …⟧ ⟦state: …⟧ ⟦next: …⟧) and nothing else.\"}\n";
@@ -221,9 +224,11 @@ fn run_inner(event: &str) -> Option<()> {
         let _ = std::fs::remove_file(paths::mute_path(&root, &sid));
     }
 
+    // A change goes to the running agent; without an `ok` from it in time,
+    // `dispatch.sh` sets its timers as before.
     if matches!(event, "Stop" | "Notification" | "SessionEnd") && (!sdk || forced) {
         let old_json = serde_json::to_string(&old).ok()?;
-        if new_json != old_json {
+        if new_json != old_json && !poke(&root, &sid, event) {
             if let Some(scripts) = env_nonempty("WATCHKEEPER_SCRIPTS") {
                 let _ = Command::new("/bin/bash")
                     .arg(Path::new(&scripts).join("dispatch.sh"))
@@ -280,12 +285,21 @@ fn run_inner(event: &str) -> Option<()> {
     Some(())
 }
 
+/// Hands the change to the agent: true only when it answers `ok: true`
+/// within `POKE_BUDGET`. Anything else (no agent, a dead socket, a hung
+/// agent, another answer) leaves the change to `dispatch.sh`.
+fn poke(root: &Path, sid: &str, event: &str) -> bool {
+    let req = json!({"op": "changed", "id": 1, "sid": sid, "event": event});
+    client::request(root, &req, POKE_BUDGET)
+        .is_some_and(|r| r.get("ok") == Some(&Value::Bool(true)))
+}
+
 /// Bash `find -name '*.json' -mtime +7 -delete`: age of 8 days or more.
 fn prune_old(dir: &Path) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return;
     };
-    let limit = std::time::Duration::from_secs(8 * 86400);
+    let limit = Duration::from_secs(8 * 86400);
     for e in rd.flatten() {
         let p = e.path();
         if p.extension().and_then(|x| x.to_str()) != Some("json") {
