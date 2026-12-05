@@ -20,7 +20,7 @@ impl Drop for Fixture {
     }
 }
 
-fn copy_dir(from: &Path, to: &Path) {
+pub fn copy_dir(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for e in std::fs::read_dir(from).unwrap() {
         let e = e.unwrap();
@@ -159,6 +159,202 @@ pub fn tempdir() -> TempDir {
     TempDir(dir)
 }
 
+/// A folder under `/tmp` (`/tmp/wkt-{pid}-{n}`), removed on drop: short
+/// enough that `{tmp}/data/agent.sock` fits a socket address.
+pub fn short_tempdir() -> TempDir {
+    let dir = PathBuf::from(format!(
+        "/tmp/wkt-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    TempDir(dir)
+}
+
+/// A child process killed (SIGKILL) and reaped on drop.
+pub struct KillOnDrop(pub std::process::Child);
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// `watchkeeper agent` under the fail-closed guard (ruling R2-1): a short
+/// `/tmp` root, the `Fakes` env (temp `HOME`, file secrets, fakes first on
+/// `PATH`, the fake `claude`), `check()` before every spawn, and killed and
+/// reaped on drop. Layout: `{tmp}/data` is the data folder; `fakebin`,
+/// `home`, `calls`, `sent.log` and `agent.err` sit beside it.
+pub struct AgentProc {
+    child: Option<std::process::Child>,
+    fakes: Fakes,
+    _tmp: TempDir,
+}
+
+impl AgentProc {
+    /// An agent on a new short root, with `state/agent_since` at `0`.
+    pub fn start(now: Option<i64>) -> AgentProc {
+        AgentProc::start_with(now, true, |_| {})
+    }
+
+    /// The same without `state/agent_since` (a first start).
+    pub fn start_fresh(now: Option<i64>) -> AgentProc {
+        AgentProc::start_with(now, false, |_| {})
+    }
+
+    /// `prepare` runs on the fakes before the agent starts: plant files,
+    /// set the agent list, break a fake.
+    pub fn start_with(now: Option<i64>, since: bool, prepare: impl FnOnce(&Fakes)) -> AgentProc {
+        let t = short_tempdir();
+        let tmp = t.path().to_path_buf();
+        AgentProc::start_in(t, &tmp, now, since, prepare)
+    }
+
+    /// The same with the fakes under `tmp`, a folder inside `owner`.
+    pub fn start_in(
+        owner: TempDir,
+        tmp: &Path,
+        now: Option<i64>,
+        since: bool,
+        prepare: impl FnOnce(&Fakes),
+    ) -> AgentProc {
+        let fakes = Fakes::new(tmp);
+        if since {
+            let state = fakes.data().join("state");
+            std::fs::create_dir_all(&state).unwrap();
+            std::fs::write(state.join("agent_since"), "0\n").unwrap();
+        }
+        prepare(&fakes);
+        let mut a = AgentProc {
+            child: None,
+            fakes,
+            _tmp: owner,
+        };
+        a.spawn(now);
+        a
+    }
+
+    fn spawn(&mut self, now: Option<i64>) {
+        self.fakes.check();
+        let n = wk_core::client::sock_path(&self.fakes.data())
+            .as_os_str()
+            .len();
+        assert!(
+            n <= wk_core::client::SOCK_MAX,
+            "socket path too long: {n} bytes"
+        );
+        let err = self.err_path();
+        let mut c = self.fakes.cmd(&["agent"]);
+        if let Some(t) = now {
+            c.env("WATCHKEEPER_NOW", t.to_string());
+        }
+        c.stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::fs::File::create(&err).unwrap());
+        self.child = Some(c.spawn().unwrap());
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let version = serde_json::json!({"op": "version", "id": 0});
+        loop {
+            let reply = wk_core::client::request(
+                &self.fakes.data(),
+                &version,
+                std::time::Duration::from_millis(200),
+            );
+            if reply.is_some_and(|r| r["pid"] == self.pid()) {
+                return;
+            }
+            let exited = self.child.as_mut().unwrap().try_wait().unwrap();
+            if let Some(st) = exited {
+                self.child = None;
+                panic!(
+                    "agent exited ({st}): {}",
+                    std::fs::read_to_string(&err).unwrap_or_default()
+                );
+            }
+            assert!(
+                std::time::Instant::now() < end,
+                "agent did not answer version"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    fn err_path(&self) -> PathBuf {
+        self.fakes.data().parent().unwrap().join("agent.err")
+    }
+
+    pub fn fakes(&self) -> &Fakes {
+        &self.fakes
+    }
+
+    pub fn data(&self) -> PathBuf {
+        self.fakes.data()
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.child.as_ref().map_or(0, |c| c.id())
+    }
+
+    /// One request and its reply line, within 10 s; panics without a reply.
+    pub fn request(&self, req: &serde_json::Value) -> serde_json::Value {
+        wk_core::client::request(&self.data(), req, std::time::Duration::from_secs(10))
+            .unwrap_or_else(|| panic!("no reply to {req}"))
+    }
+
+    /// SIGKILL, then reap.
+    pub fn kill9(&mut self) {
+        if let Some(mut c) = self.child.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+
+    /// A new agent on the same folders (any running one is killed first).
+    pub fn restart(&mut self, now: Option<i64>) {
+        self.kill9();
+        self.spawn(now);
+    }
+
+    /// Another `watchkeeper agent` on the same folders, after `check()`,
+    /// killed if it runs past `limit`: its exit code (`None` when killed),
+    /// its stderr and how long it ran.
+    pub fn another(
+        &self,
+        limit: std::time::Duration,
+    ) -> (Option<i32>, String, std::time::Duration) {
+        let mut c = self.fakes.cmd(&["agent"]);
+        c.stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped());
+        let t = std::time::Instant::now();
+        let mut k = KillOnDrop(c.spawn().unwrap());
+        let code = loop {
+            if let Some(st) = k.0.try_wait().unwrap() {
+                break st.code();
+            }
+            if t.elapsed() > limit {
+                break None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        let took = t.elapsed();
+        let mut err = String::new();
+        if code.is_some() {
+            use std::io::Read;
+            let _ = k.0.stderr.take().unwrap().read_to_string(&mut err);
+        }
+        (code, err, took)
+    }
+}
+
+impl Drop for AgentProc {
+    fn drop(&mut self) {
+        self.kill9();
+    }
+}
+
 /// Every tool a sender, the agent or the installer may start by bare name.
 pub const GUARDED: [&str; 7] = [
     "osascript",
@@ -255,6 +451,12 @@ impl Fakes {
     /// How many desktop notifications the fakes have shown.
     pub fn sends(&self) -> usize {
         std::fs::read_to_string(self.sent_log()).map_or(0, |t| t.lines().count())
+    }
+
+    /// How many times the fake `claude agents --json` ran (not `claude -p`).
+    pub fn polls(&self) -> usize {
+        std::fs::read_to_string(self.calls().join("claude"))
+            .map_or(0, |t| t.lines().filter(|l| *l == "agents --json").count())
     }
 
     /// What the fake `claude agents` prints.

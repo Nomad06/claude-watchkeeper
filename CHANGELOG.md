@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `watchkeeper agent` runs as a background service: it sends pings and writes the logbook as files change, and answers on `agent.sock`, a socket only you can use. One agent runs per data folder.
 - The watchkeeper agent schedules pings like the bash timers, plus steps, folder rules, quiet days and a catch-up after quiet hours.
 - Reminders show waits as `1h 6m`. A reminder is never sent twice, even when two timers race.
 - New settings `notify_on` (what pings), `notify_steps` (a ping for each step, like `10:desktop,30:desktop+slack`) and `quiet_all_day` (days with no pings). The agent reads them, and a per-folder `rules` file; the bash timers don't. `config list` clips a long value to fit its column.

@@ -44,8 +44,7 @@ pub struct Tick {
     pub plan: Plan,
     /// The steps this tick took, to perform now.
     pub effects: Vec<Effect>,
-    /// The session files read; `--once` has no use for them, the service does.
-    #[allow(dead_code)]
+    /// The session files read: the service's poll decides on them.
     pub watches: Vec<Watch>,
 }
 
@@ -289,6 +288,30 @@ fn records(root: &Path, now: i64, seen: &Seen, sid: &str, stamp: i64) -> Vec<Rec
         }
     }
     v
+}
+
+/// At service start, holding the lock (Decision 2): removes the agent's own
+/// claims that never settled (content `{at}` alone) for live sessions, so the
+/// first tick takes those steps again. `dispatch.sh`'s (`{at} bash`) and
+/// settled claims stay. Returns how many went.
+pub(crate) fn drop_unsettled(root: &Path, now: i64) -> usize {
+    let mut n = 0;
+    for w in read_watches(root) {
+        for r in ledger::records(root, &w.sid, w.stamp, now) {
+            if r.outcome.is_some() {
+                continue;
+            }
+            let p = ledger::path(root, &w.sid, w.stamp, r.key);
+            let alone = std::fs::read_to_string(&p).is_ok_and(|t| {
+                let t = t.trim();
+                !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit())
+            });
+            if alone && std::fs::remove_file(&p).is_ok() {
+                n += 1;
+            }
+        }
+    }
+    n
 }
 
 /// Takes a step. A ledger that can't be written fails open, as in
@@ -789,6 +812,48 @@ mod tests {
             .map(|e| e.file_name().into_string().unwrap())
             .collect();
         assert_eq!(names, ["agent_since"], "no temp file left behind");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn only_unsettled_claims_of_live_sessions_go() {
+        let d = tmp("unsettled");
+        std::fs::create_dir_all(d.join("sessions")).unwrap();
+        std::fs::write(
+            d.join("sessions/s-1.json"),
+            json!({"session_id": "s-1", "state": "needs-you", "updated_at": 500}).to_string(),
+        )
+        .unwrap();
+        let pings = d.join("state/pings");
+        std::fs::create_dir_all(&pings).unwrap();
+        for (name, text) in [
+            ("s-1@500@n1", "495\n"),
+            ("s-1@500@q1", "495"),
+            ("s-1@500@n2", "495 bash\n"),
+            ("s-1@500@l", "495 done\n"),
+            ("s-1@500@e", "junk\n"),
+            ("s-1@400@n1", "395\n"),
+            ("s-2@500@n1", "495\n"),
+        ] {
+            std::fs::write(pings.join(name), text).unwrap();
+        }
+        assert_eq!(drop_unsettled(&d, 600), 2);
+        let mut left: Vec<String> = std::fs::read_dir(&pings)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(
+            left,
+            [
+                "s-1@400@n1",
+                "s-1@500@e",
+                "s-1@500@l",
+                "s-1@500@n2",
+                "s-2@500@n1"
+            ]
+        );
         std::fs::remove_dir_all(d).unwrap();
     }
 

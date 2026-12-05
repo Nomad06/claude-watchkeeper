@@ -87,7 +87,10 @@ watchkeeper config list     # the 15 settings, with what each is now (--json for
 watchkeeper config get KEY  # one value, or its default
 watchkeeper config set KEY VALUE # check the value and save it
 watchkeeper doctor [--json] # health checks, each with the command that fixes it
+watchkeeper agent           # the background service that sends pings and writes the logbook
 ```
+
+`watchkeeper agent` is the background service that sends the pings and writes the logbook. The installer starts it; without it, the bash timers do both as before.
 
 `config set` checks the value and keeps your comments. Editing the file by hand still works.
 
@@ -160,6 +163,7 @@ Want a short summary of each session too? Add `logbook_summary=ai` to the settin
 - **The AI summary** (off unless you turn it on) sends the last part of the session transcript to Claude, the same service the session itself already uses, with session saving turned off.
 - It keeps one small file per session in `~/.claude/watchkeeper/sessions/`: the mission, state and next step from the status line, the session's folder and transcript paths, timestamps, and the first 60 characters of your first prompt. Files older than 7 days are deleted automatically. The logbook keeps entries for 30 days.
 - The menu and notifications show what your sessions are about. Keep that in mind when sharing your screen.
+- The agent answers only on `agent.sock`, a local socket in `~/.claude/watchkeeper/` that only you can read or write. It answers no other user and no network, and it writes no log file.
 - The installer downloads only from official sources: this repository, the `watchkeeper` binary from this project's GitHub releases (checked against the published SHA-256; if the check fails nothing is installed), SwiftBar (via Homebrew, or its official GitHub release, checked against GitHub's SHA-256 checksum when one is published) and, only if your Mac has no `jq`, the official jq release, checked against its published SHA-256 checksum.
 
 ## Settings
