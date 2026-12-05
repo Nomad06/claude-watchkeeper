@@ -19,6 +19,8 @@ pub struct Loaded {
     pub cfg: Config,
     pub agents: Result<Vec<Agent>, Problem>,
     pub list: List,
+    /// This run wrote `state/status.cache`.
+    pub cache_written: bool,
 }
 
 /// Where the menu looks for a bare program name after the user's own folders.
@@ -47,13 +49,14 @@ pub fn load_list(read_tail: bool) -> Loaded {
         counts: list.counts(),
         error: list.problems.iter().any(|p| p.severity == Severity::Error),
     };
-    let _ = write_cache(&root, &cache);
+    let cache_written = write_cache(&root, &cache).is_ok();
     Loaded {
         now,
         root,
         cfg,
         agents,
         list,
+        cache_written,
     }
 }
 
@@ -227,13 +230,19 @@ fn refresh_cache() -> i32 {
         let _ = std::fs::remove_file(&lock);
         return 0;
     }
-    let loaded = load_list(false);
-    // When the cache can't be written the lock stays: its 30 s age is then
-    // the shortest time between two refreshes.
-    if read_cache(&root).is_some_and(|c| c.at == loaded.now) {
-        let _ = std::fs::remove_file(&lock);
-    }
+    end_refresh(&root, load_list(false).cache_written);
     0
+}
+
+/// Frees the refresh lock when this refresh wrote the cache, whatever the
+/// file holds now: the agent rewrites it after its own polls, and both
+/// writers use a temp file and a rename, so the file is always whole. When
+/// the write failed the lock stays: its 30 s age is then the shortest time
+/// between two refreshes.
+fn end_refresh(root: &Path, wrote: bool) {
+    if wrote {
+        let _ = std::fs::remove_file(lock_path(root));
+    }
 }
 
 /// `status --tmux` and `status --prompt`: print the cache, refresh behind
@@ -475,6 +484,33 @@ mod tests {
         assert!(lock.exists());
         let n = std::fs::read_dir(d.join("state")).unwrap().count();
         assert_eq!(n, 1, "no moved-aside file is left");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_refresh_frees_its_lock_after_an_agent_write() {
+        let d = tmp("end-refresh");
+        let cache = |at| Cache {
+            at,
+            counts: Counts::default(),
+            error: false,
+        };
+        assert!(take_lock(&d));
+        write_cache(&d, &cache(100)).unwrap();
+        // The agent writes its own cache before the refresh reads back.
+        write_cache(&d, &cache(101)).unwrap();
+        end_refresh(&d, true);
+        assert!(!lock_path(&d).exists(), "no lock is left for 30 s");
+        assert_eq!(read_cache(&d).map(|c| c.at), Some(101));
+        let names: Vec<_> = std::fs::read_dir(d.join("state"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(names, ["status.cache"], "no temp file left");
+        assert!(take_lock(&d));
+        end_refresh(&d, false);
+        assert!(lock_path(&d).exists(), "a failed write keeps the lock");
         std::fs::remove_dir_all(d).unwrap();
     }
 
