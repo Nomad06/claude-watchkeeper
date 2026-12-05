@@ -109,4 +109,22 @@ mod tests {
             Some(1765180800)
         );
     }
+
+    #[test]
+    fn end_after_across_a_daylight_saving_shift() {
+        // A zone that is UTC-5 until 2026-03-08 07:00 UTC, then UTC-4.
+        let shift = 1_772_953_200;
+        let local = |t: i64| utc(t - if t < shift { 5 } else { 4 } * 3600);
+        let night = q("quiet_hours=22-8");
+        let eight_edt = 1_772_971_200; // 08:00 local (12:00 UTC), after the shift
+                                       // 01:30 local before the shift (06:30 UTC) and 03:30 after it (07:30 UTC).
+        assert_eq!(night.end_after(shift - 1800, &local), Some(eight_edt));
+        assert_eq!(night.end_after(shift + 1800, &local), Some(eight_edt));
+        // 21:00 local the evening before is not quiet; 22:30 is, and ends at 08:00.
+        assert_eq!(night.end_after(shift - 5 * 3600, &local), None);
+        assert_eq!(night.end_after(shift - 12600, &local), Some(eight_edt));
+        // The hour after the shift is 03:00 local, then 08:00 is 5 hours later.
+        assert_eq!(local(eight_edt).hour, 8);
+        assert_eq!(local(eight_edt - 3600).hour, 7);
+    }
 }

@@ -169,6 +169,8 @@ struct Ctx<'a, 'b> {
     quiet_now: bool,
     max: u64,
     planned: u64,
+    /// Due times of muted and `never` sessions: they wake the agent, nothing more.
+    wake: Vec<i64>,
 }
 
 impl Ctx<'_, '_> {
@@ -198,6 +200,11 @@ fn step_level(r: &Record) -> Option<u32> {
     }
 }
 
+/// What to do now and what comes next, from the inputs alone.
+///
+/// The catch-up after quiet hours rests on the settled `quiet_hours` outcome of
+/// the latest step record, so a caller that plans again after taking claims must
+/// re-read the ledger, with skips settled, and not just add `{at}` records.
 pub fn plan(inp: &Inputs, watches: &[Watch]) -> Plan {
     let mut p = Plan::default();
     if inp.disabled {
@@ -213,11 +220,12 @@ pub fn plan(inp: &Inputs, watches: &[Watch]) -> Plan {
         quiet_now,
         max: inp.cfg.num("notify_daily_max", 20),
         planned: 0,
+        wake: Vec::new(),
     };
     let mut ws: Vec<&Watch> = watches.iter().collect();
     ws.sort_by(|a, b| a.sid.cmp(&b.sid));
     for w in ws {
-        if w.sdk || w.stamp < inp.agent_since || inp.now - w.stamp > WEEK {
+        if w.sdk || w.stamp < inp.agent_since || inp.now.saturating_sub(w.stamp) > WEEK {
             continue;
         }
         let recs = (inp.records)(&w.sid, w.stamp);
@@ -229,6 +237,7 @@ pub fn plan(inp: &Inputs, watches: &[Watch]) -> Plan {
         .iter()
         .chain(p.catchups.iter())
         .map(|s| s.at)
+        .chain(cx.wake.iter().copied())
         .filter(|at| *at > inp.now)
         .min();
     p
@@ -243,6 +252,32 @@ fn trigger_of(cfg: &Config, w: &Watch) -> Option<Trigger> {
         "done" => (cfg.get("notify_done") == Some("1")).then_some(Trigger::Finishes),
         _ => None,
     }
+}
+
+/// `minutes` as seconds; saturates instead of overflowing.
+fn secs(minutes: u64) -> i64 {
+    i64::try_from(minutes)
+        .unwrap_or(i64::MAX)
+        .saturating_mul(60)
+}
+
+/// The channels a settled step really used: `sent:desktop+slack`, or `[]` for
+/// `bash` (`dispatch.sh`). `None` for any other outcome or none yet.
+fn sent_channels(r: &Record) -> Option<Vec<Channel>> {
+    let o = r.outcome.as_deref()?;
+    if o == "bash" {
+        return Some(vec![]);
+    }
+    Some(
+        o.strip_prefix("sent:")?
+            .split('+')
+            .filter_map(|c| match c {
+                "desktop" => Some(Channel::Desktop),
+                "slack" => Some(Channel::Slack),
+                _ => None,
+            })
+            .collect(),
+    )
 }
 
 fn plan_ping(cx: &mut Ctx, p: &mut Plan, w: &Watch, recs: &[Record]) {
@@ -260,22 +295,29 @@ fn plan_ping(cx: &mut Ctx, p: &mut Plan, w: &Watch, recs: &[Record]) {
     if list.is_empty() {
         return;
     }
-    let due_of = |level: u32| w.stamp + list[level as usize - 1].minutes as i64 * 60;
-    let taken: Vec<&Record> = recs.iter().filter(|r| step_level(r).is_some()).collect();
+    // A level comes from the ledger and may be past the current list (the
+    // settings changed since): look it up, never index with it.
+    let step = |level: u32| -> Option<&Step> { list.get((level as usize).checked_sub(1)?) };
+    let due_of =
+        |level: u32| -> Option<i64> { Some(w.stamp.saturating_add(secs(step(level)?.minutes))) };
+    let taken: Vec<&Record> = recs
+        .iter()
+        .filter(|r| step_level(r).is_some_and(|n| n >= 1))
+        .collect();
     let last = taken.iter().max_by_key(|r| (step_level(r), r.at)).copied();
     let last_level = last.and_then(step_level);
     let next: Option<u32> = match last {
         None => Some(1),
-        Some(l) => (last_level.unwrap_or(0) + 1..=list.len() as u32).find(|j| due_of(*j) > l.at),
+        Some(l) => {
+            let k = last_level.unwrap_or(0);
+            (k.saturating_add(1)..=list.len() as u32).find(|j| due_of(*j).is_some_and(|d| d > l.at))
+        }
     };
+    let next_due = next.and_then(due_of);
 
     let mut sent: Vec<(u32, i64, Vec<Channel>)> = taken
         .iter()
-        .filter_map(|r| {
-            let n = step_level(r)?;
-            let chs = list.get(n as usize - 1).map(|s| s.channels.clone());
-            Some((n, r.at, chs.unwrap_or_default()))
-        })
+        .filter_map(|r| Some((step_level(r)?, r.at, sent_channels(r)?)))
         .collect();
     sent.sort_by_key(|s| s.0);
     let muted_or_never = (inp.muted)(&w.sid) || rule.is_some_and(|r| r.when == When::Never);
@@ -290,11 +332,11 @@ fn plan_ping(cx: &mut Ctx, p: &mut Plan, w: &Watch, recs: &[Record]) {
                     ChainStep {
                         level,
                         minutes: s.minutes,
-                        due: due_of(level),
+                        due: due_of(level).unwrap_or(w.stamp),
                         channels: s.channels.clone(),
                         sent_at: taken
                             .iter()
-                            .find(|r| step_level(r) == Some(level))
+                            .find(|r| step_level(r) == Some(level) && sent_channels(r).is_some())
                             .map(|r| r.at),
                     }
                 })
@@ -302,20 +344,23 @@ fn plan_ping(cx: &mut Ctx, p: &mut Plan, w: &Watch, recs: &[Record]) {
             next: if muted_or_never {
                 None
             } else {
-                next.map(|n| (n, due_of(n)))
+                next.zip(next_due)
             },
             sent,
         },
     );
 
-    let ping = |key: Key, level: u32, trigger: Trigger| Action::Ping {
-        sid: w.sid.clone(),
-        stamp: w.stamp,
-        key,
-        level,
-        minutes: list[level as usize - 1].minutes,
-        trigger,
-        channels: list[level as usize - 1].channels.clone(),
+    let ping = |key: Key, level: u32, trigger: Trigger| {
+        let s = step(level)?;
+        Some(Action::Ping {
+            sid: w.sid.clone(),
+            stamp: w.stamp,
+            key,
+            level,
+            minutes: s.minutes,
+            trigger,
+            channels: s.channels.clone(),
+        })
     };
     let skip = |key: Key, level: u32, why: SkipWhy| Action::Skip {
         sid: w.sid.clone(),
@@ -327,30 +372,43 @@ fn plan_ping(cx: &mut Ctx, p: &mut Plan, w: &Watch, recs: &[Record]) {
 
     let quiet_skipped = last.filter(|l| l.outcome.as_deref() == Some("quiet_hours"));
     let caught_up = |k: u32| recs.iter().any(|r| r.key == Key::CatchUp(k));
+    // The level a catch-up would be for: one the current list still has.
+    let catch_level = quiet_skipped
+        .and(last_level)
+        .filter(|k| step(*k).is_some() && !caught_up(*k));
 
-    if let Some(n) = next.filter(|n| due_of(*n) <= inp.now) {
+    if let Some((n, _)) = next.zip(next_due).filter(|(_, d)| *d <= inp.now) {
         match cx.gate(w, rule, true) {
             Some(why) => p.actions.push(skip(Key::Step(n), n, why)),
             None => {
-                cx.planned += 1;
-                p.actions.push(ping(Key::Step(n), n, trigger));
+                if let Some(a) = ping(Key::Step(n), n, trigger) {
+                    cx.planned += 1;
+                    p.actions.push(a);
+                }
             }
         }
         return;
     }
-    if let (Some(_), Some(k)) = (quiet_skipped, last_level) {
-        if !caught_up(k) && !cx.quiet_now {
-            match cx.gate(w, rule, false) {
-                Some(why) => p.actions.push(skip(Key::CatchUp(k), k, why)),
-                None => {
+    if let Some(k) = catch_level.filter(|_| !cx.quiet_now) {
+        match cx.gate(w, rule, false) {
+            Some(why) => p.actions.push(skip(Key::CatchUp(k), k, why)),
+            None => {
+                if let Some(a) = ping(Key::CatchUp(k), k, Trigger::CatchUp) {
                     cx.planned += 1;
-                    p.actions.push(ping(Key::CatchUp(k), k, Trigger::CatchUp));
+                    p.actions.push(a);
                 }
             }
-            return;
         }
+        return;
     }
+    // Waiting for quiet to end; a step due by then takes the catch-up's place.
+    let pending = catch_level
+        .zip(p.quiet_until)
+        .filter(|(_, at)| cx.quiet_now && next_due.is_none_or(|d| d > *at));
     if muted_or_never {
+        // Not listed, but the agent still wakes to skip and log the step.
+        cx.wake.extend(next_due);
+        cx.wake.extend(pending.map(|(_, at)| at));
         return;
     }
     let entry = |at: i64, level: u32, why: &'static str| Scheduled {
@@ -359,18 +417,16 @@ fn plan_ping(cx: &mut Ctx, p: &mut Plan, w: &Watch, recs: &[Record]) {
         folder: w.folder.clone(),
         kind: "ping",
         level,
-        minutes: list[level as usize - 1].minutes,
+        minutes: step(level).map_or(0, |s| s.minutes),
         why,
     };
-    if let Some(n) = next {
-        p.scheduled.push(entry(due_of(n), n, trigger.word()));
+    if let Some((n, d)) = next.zip(next_due) {
+        p.scheduled.push(entry(d, n, trigger.word()));
     }
-    if let (Some(_), Some(k), Some(at)) = (quiet_skipped, last_level, p.quiet_until) {
-        if !caught_up(k) && cx.quiet_now {
-            let c = entry(at, k, "catch_up");
-            p.scheduled.push(c.clone());
-            p.catchups.push(c);
-        }
+    if let Some((k, at)) = pending {
+        let c = entry(at, k, "catch_up");
+        p.scheduled.push(c.clone());
+        p.catchups.push(c);
     }
 }
 
@@ -390,7 +446,7 @@ fn plan_logbook(inp: &Inputs, p: &mut Plan, w: &Watch, recs: &[Record]) {
         return;
     }
     let minutes = inp.cfg.num("logbook_after", 60);
-    let due = w.stamp + minutes as i64 * 60;
+    let due = w.stamp.saturating_add(secs(minutes));
     if due <= inp.now {
         p.actions.push(Action::Logbook {
             sid: w.sid.clone(),
@@ -431,6 +487,8 @@ mod tests {
         since: i64,
         muted: bool,
         recs: Vec<Record>,
+        /// The stamp the records belong to; the watch's own when `None`.
+        rec_stamp: Option<i64>,
         file: Value,
     }
 
@@ -445,6 +503,7 @@ mod tests {
             since: 0,
             muted: false,
             recs: vec![],
+            rec_stamp: None,
             file: json!({"state":"needs-you","cwd":"/home/u/api","updated_at":S0,"turn_ended_at":S0}),
         }
     }
@@ -479,6 +538,8 @@ mod tests {
             let cfg = Config::parse(&self.cfg);
             let recs = self.recs.clone();
             let muted = self.muted;
+            let own = self.file["updated_at"].as_i64().unwrap_or(0);
+            let rec_stamp = self.rec_stamp.unwrap_or(own);
             plan(
                 &Inputs {
                     now: self.now,
@@ -489,8 +550,14 @@ mod tests {
                     sent_today: self.sent_today,
                     agent_since: self.since,
                     local: &utc,
-                    muted: &move |_| muted,
-                    records: &move |_, _| recs.clone(),
+                    muted: &move |sid| muted && sid == "s1",
+                    records: &move |sid, stamp| {
+                        if sid == "s1" && stamp == rec_stamp {
+                            recs.clone()
+                        } else {
+                            vec![]
+                        }
+                    },
                 },
                 ws,
             )
@@ -559,7 +626,9 @@ mod tests {
         assert_eq!(pings(&p), [(S0 + 1800, 2, "question")]);
         assert_eq!(p.wake_at, Some(S0 + 1800));
         assert_eq!(p.chains["s1"].next, Some((2, S0 + 1800)));
-        assert_eq!(p.chains["s1"].sent, [(1, due, vec![Desktop, Slack])]);
+        // An unsettled claim is not "sent" (spec states-and-data §4).
+        assert!(p.chains["s1"].sent.is_empty());
+        assert_eq!(p.chains["s1"].steps[0].sent_at, None);
 
         // a later event: this stamp is not a stop
         let p = fx(due).file("updated_at", json!(S0 + 500)).plan();
@@ -634,6 +703,7 @@ mod tests {
     #[test]
     fn disabled_is_empty() {
         let mut f = fx(S0 + 600);
+        assert_eq!(f.plan().actions.len(), 1);
         f.disabled = true;
         let p = f.plan();
         assert!(p.actions.is_empty() && p.scheduled.is_empty() && p.wake_at.is_none());
@@ -809,7 +879,10 @@ mod tests {
         // 06:00 Monday, quiet until 08:00; step 1 was skipped for quiet at 05:55.
         let now = MON_8 - 7200;
         let st = now - 600;
-        let mut f = mon(st).rec(Key::Step(1), now - 300, Some("quiet_hours"));
+        // Level 2 is far past the end of quiet.
+        let mut f = mon(st)
+            .cfg("notify_steps=10:desktop,300:desktop\nlogbook_after=9999")
+            .rec(Key::Step(1), now - 300, Some("quiet_hours"));
         f.now = now;
         let w = Watch::from_file("s1", f.file.as_object().unwrap()).unwrap();
         let p = f.plan_for(&[w]);
@@ -818,7 +891,7 @@ mod tests {
         assert_eq!((p.catchups[0].at, p.catchups[0].why), (MON_8, "catch_up"));
         assert!(p.scheduled.iter().any(|s| s.why == "catch_up"));
         assert_eq!(p.quiet_until, Some(MON_8));
-        assert_eq!(p.wake_at, Some(st + 1800));
+        assert_eq!(p.wake_at, Some(MON_8));
     }
 
     #[test]
@@ -848,15 +921,22 @@ mod tests {
 
     #[test]
     fn second_wait_same_day() {
-        // The caller's `records` is keyed by (sid, stamp): the old stamp's
-        // records don't reach a watch with a new stamp, which starts at level 1.
-        let f = fx(S0 + 5000 + 600)
+        // Records are looked up by (sid, stamp): those of stamp S0 don't reach
+        // a watch with stamp S0 + 5000, which starts at level 1.
+        let mut f = fx(S0 + 5000 + 600)
             .file("updated_at", json!(S0 + 5000))
-            .file("turn_ended_at", json!(S0 + 5000));
+            .file("turn_ended_at", json!(S0 + 5000))
+            .rec(Key::Step(1), S0 + 600, Some("sent:desktop"))
+            .rec(Key::Step(2), S0 + 1800, Some("sent:desktop"))
+            .rec(Key::Step(3), S0 + 5400, Some("sent:desktop"));
+        f.rec_stamp = Some(S0);
         assert!(matches!(
             &f.plan().actions[..],
             [Action::Ping { level: 1, .. }]
         ));
+        // Control: the same records on the watch's own stamp are taken.
+        f.rec_stamp = None;
+        assert!(f.plan().actions.is_empty());
     }
 
     #[test]
@@ -879,16 +959,17 @@ mod tests {
 
     #[test]
     fn sdk_never_pings() {
-        let p = fx(S0 + 7200)
-            .cfg("logbook_after=9999")
-            .file("sdk", json!(true))
-            .plan();
+        assert_eq!(fx(S0 + 7200).plan().actions.len(), 2); // ping + logbook
+        let p = fx(S0 + 7200).file("sdk", json!(true)).plan();
         assert!(p.actions.is_empty() && p.scheduled.is_empty() && p.logbook_due.is_empty());
     }
 
     #[test]
     fn agent_since_baseline() {
         let mut f = fx(S0 + 7200);
+        assert_eq!(f.plan().actions.len(), 2); // ping + logbook
+        f.since = S0;
+        assert_eq!(f.plan().actions.len(), 2); // a stamp equal to the baseline counts
         f.since = S0 + 1;
         let p = f.plan();
         assert!(p.actions.is_empty() && p.scheduled.is_empty());
@@ -977,8 +1058,189 @@ mod tests {
     fn plan_is_pure() {
         let f = fx(S0 + 600);
         let (a, b) = (f.plan(), f.plan());
+        assert_eq!(a.actions.len(), 1);
         assert_eq!(a.actions, b.actions);
         assert_eq!(a.scheduled, b.scheduled);
+        assert_eq!(a.wake_at, b.wake_at);
+    }
+
+    #[test]
+    fn sent_means_sent() {
+        let due = S0 + 600;
+        let chain = |outcome: Option<&str>| {
+            fx(due + 60)
+                .rec(Key::Step(1), due, outcome)
+                .plan()
+                .chains
+                .remove("s1")
+                .unwrap()
+        };
+        let c = chain(Some("sent:desktop"));
+        assert_eq!(c.sent, [(1, due, vec![Desktop])]);
+        assert_eq!(c.steps[0].sent_at, Some(due));
+        let c = chain(Some("sent:desktop+slack"));
+        assert_eq!(c.sent, [(1, due, vec![Desktop, Slack])]);
+        let c = chain(Some("bash"));
+        assert_eq!(c.sent, [(1, due, vec![])]);
+        assert_eq!(c.steps[0].sent_at, Some(due));
+        for o in [
+            None,
+            Some("daily_cap"),
+            Some("quiet_hours"),
+            Some("failed"),
+            Some("skipped"),
+            Some("muted"),
+        ] {
+            let c = chain(o);
+            assert!(c.sent.is_empty() && c.steps[0].sent_at.is_none(), "{o:?}");
+            // The chain still moves on after a taken step.
+            assert_eq!(c.next, Some((2, S0 + 1800)));
+        }
+    }
+
+    #[test]
+    fn third_level_from_notify_repeat() {
+        // tests/run.sh: notify_repeat=30,60, two steps taken, now S0 + 4000.
+        let f = || {
+            fx(S0 + 4000)
+                .cfg("notify_repeat=30,60\nlogbook_after=9999")
+                .rec(Key::Step(1), S0 + 600, Some("sent:desktop"))
+                .rec(Key::Step(2), S0 + 1800, Some("sent:desktop"))
+        };
+        assert_eq!(
+            f().plan().actions,
+            [ping(
+                Key::Step(3),
+                Trigger::Question,
+                3,
+                60,
+                &[Desktop, Slack]
+            )]
+        );
+        let p = f().rec(Key::Step(3), S0 + 4000, None).plan();
+        assert!(p.actions.is_empty() && pings(&p).is_empty());
+        assert_eq!(p.chains["s1"].next, None);
+    }
+
+    #[test]
+    fn catch_up_uses_the_step_channels() {
+        let st = 1_765_179_900;
+        let f = mon(st)
+            .cfg("notify_steps=10:desktop,30:desktop+slack,90:slack")
+            .rec(Key::Step(1), 1_765_180_500, Some("quiet_hours"));
+        let acts = mon_actions(&f, st);
+        assert!(matches!(
+            &acts[..],
+            [Action::Ping { key: Key::CatchUp(1), channels, minutes: 10, .. }] if channels == &[Desktop]
+        ));
+    }
+
+    #[test]
+    fn catch_up_under_mute_rule_and_cap() {
+        let st = 1_765_179_900;
+        let base = || mon(st).rec(Key::Step(1), 1_765_180_500, Some("quiet_hours"));
+        let why = |f: &Fx| match &mon_actions(f, st)[..] {
+            [Action::Skip {
+                key: Key::CatchUp(1),
+                why,
+                ..
+            }] => *why,
+            other => panic!("{other:?}"),
+        };
+        let mut f = base();
+        f.muted = true;
+        assert_eq!(why(&f), SkipWhy::Muted);
+        let mut f = base();
+        f.rules = rules::parse("api never\n");
+        assert_eq!(why(&f), SkipWhy::Rule);
+        let mut f = base();
+        f.sent_today = 20;
+        assert_eq!(why(&f), SkipWhy::DailyCap);
+    }
+
+    fn shrunk(now: i64, extra: &str) -> Plan {
+        // Steps 1 and 2 were skipped for quiet; the list now has one step.
+        let st = now - 3000;
+        let mut f = mon(st)
+            .cfg(extra)
+            .rec(Key::Step(1), st + 600, Some("quiet_hours"))
+            .rec(Key::Step(2), st + 1800, Some("quiet_hours"))
+            .rec(Key::Step(0), st, Some("quiet_hours"));
+        f.now = now;
+        let w = Watch::from_file("s1", f.file.as_object().unwrap()).unwrap();
+        f.plan_for(&[w])
+    }
+
+    #[test]
+    fn shrinking_step_list_never_panics() {
+        for extra in ["notify_steps=10:desktop", "logbook_after=9999"] {
+            // Outside quiet hours (08:00): no catch-up for a level that is gone.
+            let mut f = extra.to_string();
+            if extra.starts_with("logbook") {
+                f.push_str("\nnotify_steps=10:desktop");
+            }
+            let p = shrunk(MON_8, &f);
+            assert!(p.actions.is_empty(), "{extra}: {:?}", p.actions);
+            assert!(p.catchups.is_empty() && pings(&p).is_empty());
+            assert_eq!(p.chains["s1"].next, None);
+            // Inside quiet hours (06:00): nothing pending for it either.
+            let p = shrunk(MON_8 - 7200, &f);
+            assert!(p.actions.is_empty() && p.catchups.is_empty() && pings(&p).is_empty());
+        }
+        // A `now` rule leaves one step with no channel filter trouble.
+        let mut f = fx(MON_8).cfg("quiet_hours=22-8");
+        f.rules = rules::parse("api now\n");
+        f.file["updated_at"] = json!(MON_8 - 3000);
+        f.file["turn_ended_at"] = json!(MON_8 - 3000);
+        f.recs = vec![
+            rec(Key::Step(1), MON_8 - 2000, Some("quiet_hours")),
+            rec(Key::Step(2), MON_8 - 1000, Some("quiet_hours")),
+        ];
+        assert!(f
+            .plan()
+            .actions
+            .iter()
+            .all(|a| matches!(a, Action::Logbook { .. })));
+    }
+
+    #[test]
+    fn muted_and_never_still_wake_the_agent() {
+        let recs = |f: Fx| {
+            f.cfg("logbook_after=9999")
+                .rec(Key::Step(1), S0 + 600, Some("muted"))
+                .rec(Key::Step(2), S0 + 1800, Some("muted"))
+        };
+        // Step 3 (90 min) is due at S0 + 5400.
+        let mut f = recs(fx(S0 + 4000));
+        f.muted = true;
+        let p = f.plan();
+        assert!(p.actions.is_empty() && pings(&p).is_empty());
+        assert_eq!(p.chains["s1"].next, None);
+        assert_eq!(p.wake_at, Some(S0 + 5400));
+        let mut f = recs(fx(S0 + 4000));
+        f.rules = rules::parse("api never\n");
+        let p = f.plan();
+        assert!(pings(&p).is_empty());
+        assert_eq!(p.wake_at, Some(S0 + 5400));
+        // At the due time the step is skipped and logged.
+        let mut f = recs(fx(S0 + 5400));
+        f.muted = true;
+        assert_eq!(f.plan().actions, [skip(Key::Step(3), 3, SkipWhy::Muted)]);
+    }
+
+    #[test]
+    fn pending_catch_up_not_listed_when_a_step_takes_its_place() {
+        // 06:00 Monday, quiet until 08:00. Level 2 is due 06:10: before quiet
+        // ends, so the stale level-1 catch-up is not listed.
+        let now = MON_8 - 7200;
+        let st = now - 1200;
+        let mut f = mon(st).rec(Key::Step(1), st + 600, Some("quiet_hours"));
+        f.now = now;
+        let w = Watch::from_file("s1", f.file.as_object().unwrap()).unwrap();
+        let p = f.plan_for(&[w]);
+        assert!(p.catchups.is_empty());
+        assert!(!p.scheduled.iter().any(|s| s.why == "catch_up"));
+        assert_eq!(pings(&p), [(st + 1800, 2, "question")]);
     }
 
     #[test]
