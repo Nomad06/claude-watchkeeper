@@ -224,13 +224,19 @@ cat >"$T/fake/curl" <<'EOF'
 # records argv and the --config text from stdin; answers like Slack
 printf '%s\n' "$@" >"$FAKE_OUT/curl.args"; cat >"$FAKE_OUT/curl.config"
 prev=""; for a in "$@"; do [ "$prev" = "--data-binary" ] && printf '%s' "$a" >"$FAKE_OUT/slack.json"; prev="$a"; done
+echo slack >>"$FAKE_OUT/sends"
 printf '%s' "${FAKE_CODE:-200}"
 EOF
 cat >"$T/fake/osascript" <<'EOF'
 #!/bin/bash
 printf '%s\n' "$@" >"$FAKE_OUT/osascript.args"
+echo desktop >>"$FAKE_OUT/sends"
 EOF
 cp "$T/fake/osascript" "$T/fake/notify-send"
+# The test guard's other fakes (tests/guard.sh): they record their arguments and exit 0.
+for name in security claude launchctl systemctl; do
+  printf '#!/bin/bash\nprintf "%%s\\n" "$*" >>"$FAKE_OUT/%s.calls"\n' "$name" >"$T/fake/$name"
+done
 chmod +x "$T/fake/"*
 export FAKE_OUT="$T/out"; mkdir -p "$FAKE_OUT"
 run() { PATH="$T/fake:$PATH" "$@"; }
@@ -245,6 +251,13 @@ session() {  # session ID STATE [extra json]
     '{session_id: $id, cwd: "/home/u/api", state: $st, updated_at: $t, turn_ended_at: $t, started_at: ($t - 600),
       mission: "fix flaky test", next: "choose A or B", transcript_path: "/nonexistent"} + $x' >"$W/sessions/$1.json"
 }
+# The guard fails closed, then must pass before the first sender runs.
+# shellcheck source=tests/guard.sh
+. tests/guard.sh
+check "guard fails closed: real tools on PATH" "$( (PATH=/usr/bin:/bin guard_fakes "$T/fake") 2>/dev/null; echo $?)" "1"
+check "guard fails closed: Keychain backend" "$( (WATCHKEEPER_SECRET_BACKEND='' guard_fakes "$T/fake") 2>/dev/null; echo $?)" "1"
+PATH="$T/fake:$PATH" guard_fakes "$T/fake"
+
 printf 'https://hooks.slack.com/services/T000/B000/secretTOKEN\n' | bash -c '. scripts/lib.sh; secret_set slack-webhook'
 printf 'notify=desktop,slack\n' >"$W/config"
 
