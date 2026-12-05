@@ -23,22 +23,11 @@ conf_num() {  # conf_num KEY DEFAULT: a whole number, else DEFAULT
   printf '%s' "$v"
 }
 
-wk_bin() {  # the watchkeeper binary, when it is installed for this plugin's version
-  local bin src want have
-  bin="${WATCHKEEPER_BIN:-$ROOT/bin/watchkeeper}"
-  if [ ! -f "$bin" ] || [ ! -x "$bin" ]; then return 1; fi
-  src="${BASH_SOURCE[0]}"
-  case "$src" in */*) src="${src%/*}" ;; *) src=. ;; esac
-  want=$(sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$src/../.claude-plugin/plugin.json" 2>/dev/null | head -n 1)
-  have=$("$bin" --version </dev/null 2>/dev/null | awk 'NR == 1 {print $2}')
-  if [ -z "$want" ] || [ "$want" != "$have" ]; then return 1; fi
-  printf '%s' "$bin"
-}
-
 conf_set() {  # conf_set KEY VALUE: replace or add one line, keep the rest
-  local bin
-  # The binary takes the config lock the agent uses; without it there is no agent to race.
-  if bin=$(wk_bin); then
+  # An installed binary (the hook's rule: a regular executable file) takes the config lock the
+  # agent uses; its refusal is returned. Without it there is no agent to race, so bash writes.
+  local bin="${WATCHKEEPER_BIN:-$ROOT/bin/watchkeeper}"
+  if [ -f "$bin" ] && [ -x "$bin" ]; then
     WATCHKEEPER_DIR="$ROOT" "$bin" config set "$1" "$2" </dev/null
     return
   fi

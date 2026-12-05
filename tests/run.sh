@@ -764,31 +764,37 @@ HOME="$H" "$MENU" log 'x; rm'
 check "menu: bad day opens nothing" "$([ -e "$FAKE_OUT/open.out" ] && echo opened || echo none)" "none"
 
 # ---------------------------------------------------------------- conf_set goes through the binary (ruling R2-29)
-# With the binary installed for this plugin version, bash writes take its config lock.
+# Whenever the binary is installed (a regular executable file, whatever its version, the same
+# rule as the hook's handover), bash writes go through it and take its config lock.
 PV=$(jq -r .version .claude-plugin/plugin.json)
 CS="$T/confset"
 cs_set() { ( unset WATCHKEEPER_BIN; WATCHKEEPER_DIR="$CS"; . scripts/lib.sh; conf_set "$@" ); }
-cs_bin() {  # cs_bin VERSION: a binary in $CS/bin that reports VERSION and records the rest
+cs_bin() {  # cs_bin VERSION: a binary in $CS/bin that records every call and reports VERSION
   mkdir -p "$CS/bin"
-  printf '#!/bin/sh\nif [ "$1" = --version ]; then echo "watchkeeper %s"; exit 0; fi\nprintf "%%s|%%s\\n" "$WATCHKEEPER_DIR" "$*" >>"%s/calls"\n' \
-    "$1" "$CS" >"$CS/bin/watchkeeper"
+  printf '#!/bin/sh\nprintf "%%s|%%s\\n" "$WATCHKEEPER_DIR" "$*" >>"%s/calls"\nif [ "$1" = --version ]; then echo "watchkeeper %s"; fi\n' \
+    "$CS" "$1" >"$CS/bin/watchkeeper"
   chmod +x "$CS/bin/watchkeeper"
 }
 cs_lock() { if [ -e "$CS/state/config.lock" ]; then echo lock; else echo none; fi; }
-rm -rf "$CS"; mkdir -p "$CS"; printf 'stale_minutes=20\n' >"$CS/config"; cs_bin "$PV"
+cs_fresh() { rm -rf "$CS"; mkdir -p "$CS"; printf 'stale_minutes=20\n' >"$CS/config"; }
+cs_fresh; cs_bin "$PV"
 cs_set notify slack
-check "conf_set: hands off to the binary" "$(cat "$CS/calls" 2>/dev/null)" "$CS|config set notify slack"
+check "conf_set: hands off to the binary, no version asked" "$(cat "$CS/calls" 2>/dev/null)" "$CS|config set notify slack"
 check "conf_set: no bash write beside it" "$(cat "$CS/config")" "stale_minutes=20"
-rm -rf "$CS"; mkdir -p "$CS"; printf 'stale_minutes=20\n' >"$CS/config"; cs_bin 0.0.1
+cs_fresh; cs_bin 0.0.1
 cs_set notify slack
-check "conf_set: another version is not used" "$(cat "$CS/calls" 2>/dev/null)" ""
-check "conf_set: another version, bash writes" "$(cat "$CS/config")" "$(printf 'stale_minutes=20\nnotify=slack')"
-rm -rf "$CS"; mkdir -p "$CS"; printf 'stale_minutes=20\n' >"$CS/config"
+check "conf_set: a binary of another version gets the write" "$(cat "$CS/calls" 2>/dev/null)" "$CS|config set notify slack"
+check "conf_set: another version, no bash write beside it" "$(cat "$CS/config")" "stale_minutes=20"
+cs_fresh; mkdir -p "$CS/bin"; printf '#!/bin/sh\necho ran >>"%s/calls"\n' "$CS" >"$CS/bin/watchkeeper"; chmod -x "$CS/bin/watchkeeper"
+cs_set notify slack
+check "conf_set: a binary that can't run is not used" "$(cat "$CS/calls" 2>/dev/null)" ""
+check "conf_set: a binary that can't run, bash writes" "$(cat "$CS/config")" "$(printf 'stale_minutes=20\nnotify=slack')"
+cs_fresh
 cs_set notify slack
 check "conf_set: no binary, bash writes as before" "$(cat "$CS/config")" "$(printf 'stale_minutes=20\nnotify=slack')"
 check "conf_set: no binary, no lock file" "$(cs_lock)" "none"
 if [ -n "${WATCHKEEPER_BIN:-}" ]; then
-  rm -rf "$CS"; mkdir -p "$CS"; printf 'stale_minutes=20\n' >"$CS/config"
+  cs_fresh
   ( WATCHKEEPER_DIR="$CS"; . scripts/lib.sh; conf_set notify slack )
   check "conf_set: WATCHKEEPER_BIN takes the config lock" "$(cs_lock)" "lock"
   check "conf_set: WATCHKEEPER_BIN writes the value" "$(cat "$CS/config")" "$(printf 'stale_minutes=20\nnotify=slack')"
