@@ -42,7 +42,7 @@ fn sent_text(f: &Fakes) -> String {
     std::fs::read_to_string(f.sent_log()).unwrap_or_default()
 }
 
-/// The two timers `dispatch.sh schedule` sets for a needs-you `Stop`.
+/// The two timers `dispatch.sh schedule` sets for a `Stop` that needs you.
 fn timers(sid: &str, stamp: i64) -> String {
     format!(
         "timer {sid} {stamp} notify 1 {}\ntimer {sid} {stamp} logbook 0 {}\n",

@@ -92,6 +92,8 @@ watchkeeper agent           # the background service that sends pings and writes
 
 `watchkeeper agent` is the background service that sends the pings and writes the logbook. The installer starts it; without it, the bash timers do both as before.
 
+When the agent runs, the hook hands each change to it; when it doesn't, the bash timers work as before.
+
 `config set` checks the value and keeps your comments. Editing the file by hand still works. Two changes at once (the command and the agent, say) both land: each write takes a lock first.
 
 `watchkeeper doctor` shows whether the agent runs. When it is installed but stopped, the doctor prints the command that starts it again; until then, pings use the bash timers.
