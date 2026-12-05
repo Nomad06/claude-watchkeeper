@@ -77,7 +77,7 @@ while [ "$now" -le "$end" ]; do
     595) put docs working "" "$now" "$(hm 9 10)" ;;              # 09:55 a reply, no Stop
     630) put docs ended "" "$now" "$(hm 9 10)" ;;                # 10:30 the session ends
     660) put infra blocked blocked "$now" "$now" ;;              # 11:00 blocked all day
-    900) put site done "" "$now" "$now" ;;                       # 15:00 done
+    900) put site "done" "" "$now" "$now" ;;                     # 15:00 done
   esac
   if ! WATCHKEEPER_NOW="$now" "$WATCHKEEPER_BIN" agent --once >"$T/signals.json"; then
     echo "FAIL agent --once at $now" >&2
