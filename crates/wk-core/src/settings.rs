@@ -521,7 +521,7 @@ mod tests {
         assert_eq!(parse_quiet("8-8"), None);
         assert_eq!(validate("quiet_hours", "8-8"), Ok("8-8".into()));
         assert_eq!(
-            validate("quiet_hours", "08:00-8:00"),
+            validate("quiet_hours", "22:00-8"),
             Err(copy::QUIET_HOURS_REFUSED.into())
         );
     }
