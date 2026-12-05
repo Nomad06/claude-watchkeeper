@@ -71,6 +71,31 @@ pub fn doctor_chmod_fix(path: &str) -> String {
     format!("chmod 600 {path}")
 }
 
+// The `agent` doctor check (M2).
+pub const DOCTOR_AGENT_RUNNING: &str = "running";
+pub const DOCTOR_AGENT_DOWN_TITLE: &str = "agent is not running";
+pub const DOCTOR_AGENT_DOWN_DETAIL: &str = "Pings use the bash timers until it starts again.";
+pub const DOCTOR_AGENT_MISSING_TITLE: &str = "agent not installed";
+pub const DOCTOR_AGENT_MISSING_DETAIL: &str =
+    "Pings use the bash timers. Run the watchkeeper installer again to add it.";
+/// The LaunchAgent label (`IMPLEMENTATION.md` §4 M2).
+pub const SERVICE_LABEL: &str = "io.github.nomad06.watchkeeper";
+/// The systemd user unit.
+pub const SYSTEMD_UNIT: &str = "watchkeeper-agent.service";
+
+pub fn doctor_agent_title(version: &str) -> String {
+    format!("agent {version}")
+}
+
+/// Text to copy; nothing runs it. `$(id -u)` stays as written.
+pub fn doctor_agent_fix(mac: bool) -> String {
+    if mac {
+        format!("launchctl kickstart gui/$(id -u)/{SERVICE_LABEL}")
+    } else {
+        format!("systemctl --user start {SYSTEMD_UNIT}")
+    }
+}
+
 // `config set` refusals and `config list` descriptions for the M2 keys (spec settings.md §2, §3).
 pub const QUIET_HOURS_REFUSED: &str = "Use whole hours, like 22-8 or 22:00-08:00";
 pub const NOTIFY_ON_REFUSED: &str = "Use question, permission or blocked, separated by commas";
@@ -86,6 +111,10 @@ pub const QUIET_ALL_DAY_UNSET: &str = "no quiet days (e.g. sat,sun)";
 pub fn quiet_all_day_set(days: &str) -> String {
     format!("no pings all day on {days}")
 }
+
+/// An agent op that couldn't write its file (`mute`, `pause`, `resume`).
+pub const OP_CANT_SAVE: &str =
+    "Can't save the change. Check that the watchkeeper folder can be written.";
 
 // The test ping (`dispatch.sh test-notify`).
 pub const TEST_TITLE: &str = "⚓ Watchkeeper";

@@ -1,6 +1,6 @@
 use crate::localtime;
 use serde_json::{Map, Value};
-use std::io::{self, Write};
+use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
@@ -52,21 +52,66 @@ pub fn prune(root: &Path, now: i64, keep_days: u64) -> usize {
         let Some(date) = name.to_str().and_then(|s| s.strip_suffix(".jsonl")) else {
             continue;
         };
-        let b = date.as_bytes();
-        let shaped = b.len() == 10
-            && b.iter().enumerate().all(|(i, c)| {
-                if i == 4 || i == 7 {
-                    *c == b'-'
-                } else {
-                    c.is_ascii_digit()
-                }
-            });
         // Same-shape dates compare correctly as text.
-        if shaped && date < cutoff.as_str() && std::fs::remove_file(e.path()).is_ok() {
+        if is_day(date) && date < cutoff.as_str() && std::fs::remove_file(e.path()).is_ok() {
             n += 1;
         }
     }
     n
+}
+
+/// Is `date` shaped `YYYY-MM-DD`?
+pub fn is_day(date: &str) -> bool {
+    let b = date.as_bytes();
+    b.len() == 10
+        && b.iter().enumerate().all(|(i, c)| {
+            if i == 4 || i == 7 {
+                *c == b'-'
+            } else {
+                c.is_ascii_digit()
+            }
+        })
+}
+
+/// The `state` events of `sid` in the day files `from_day..=to_day`, as
+/// `(state, at)` sorted by time. Lines that don't parse are skipped.
+pub fn history(root: &Path, sid: &str, from_day: &str, to_day: &str) -> Vec<(String, i64)> {
+    let Ok(rd) = std::fs::read_dir(root.join("events")) else {
+        return Vec::new();
+    };
+    let mut days: Vec<String> = rd
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let date = name.strip_suffix(".jsonl")?;
+            (is_day(date) && date >= from_day && date <= to_day).then(|| date.to_string())
+        })
+        .collect();
+    days.sort();
+    let mut out = Vec::new();
+    for day in days {
+        let Ok(f) = std::fs::File::open(root.join("events").join(format!("{day}.jsonl"))) else {
+            continue;
+        };
+        for line in BufReader::new(f).split(b'\n').map_while(Result::ok) {
+            let Ok(v) = serde_json::from_slice::<Value>(&line) else {
+                continue;
+            };
+            if v.get("kind").and_then(Value::as_str) != Some("state")
+                || v.get("sid").and_then(Value::as_str) != Some(sid)
+            {
+                continue;
+            }
+            if let (Some(state), Some(at)) = (
+                v.get("state").and_then(Value::as_str),
+                v.get("at").and_then(Value::as_i64),
+            ) {
+                out.push((state.to_string(), at));
+            }
+        }
+    }
+    out.sort_by_key(|(_, at)| *at);
+    out
 }
 
 fn local_date(at: i64) -> String {
@@ -140,6 +185,41 @@ mod tests {
             assert!(ev.join(&kept).exists(), "{kept}");
         }
         assert_eq!(prune(d.path(), now, 30), 0);
+    }
+
+    #[test]
+    fn history_reads_state_events_in_range() {
+        let d = tempdir();
+        let ev = d.path().join("events");
+        std::fs::create_dir_all(&ev).unwrap();
+        let st = |at: i64, sid: &str, state: &str| {
+            json!({"at": at, "kind": "state", "sid": sid, "state": state, "reason": ""}).to_string()
+        };
+        std::fs::write(ev.join("2025-12-03.jsonl"), st(10, "s-1", "blocked") + "\n").unwrap();
+        let day = [
+            st(130, "s-1", "working"),
+            json!({"at": 110, "kind": "ping_sent", "sid": "s-1", "state": "needs-you"}).to_string(),
+            st(120, "s-10", "working"),
+            "not json \"state\" s-1".to_string(),
+            json!({"at": 140, "kind": "state", "sid": "s-1"}).to_string(),
+            st(100, "s-1", "needs-you"),
+        ];
+        std::fs::write(ev.join("2025-12-04.jsonl"), day.join("\n") + "\n").unwrap();
+        std::fs::write(ev.join("2025-12-05.jsonl"), st(200, "s-1", "done") + "\n").unwrap();
+        std::fs::write(ev.join("notes.jsonl"), st(300, "s-1", "idle") + "\n").unwrap();
+        let s = |v: &[(&str, i64)]| -> Vec<(String, i64)> {
+            v.iter().map(|(a, b)| (a.to_string(), *b)).collect()
+        };
+        assert_eq!(
+            history(d.path(), "s-1", "2025-12-04", "2025-12-05"),
+            s(&[("needs-you", 100), ("working", 130), ("done", 200)])
+        );
+        assert_eq!(
+            history(d.path(), "s-1", "2025-12-03", "2025-12-03"),
+            s(&[("blocked", 10)])
+        );
+        assert!(history(d.path(), "s-2", "2025-12-01", "2025-12-09").is_empty());
+        assert!(history(&d.path().join("none"), "s-1", "2025-12-01", "2025-12-09").is_empty());
     }
 
     #[test]

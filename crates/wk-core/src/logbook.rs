@@ -406,48 +406,101 @@ fn parse_summary(s: &str) -> Value {
 
 /// The day's entries in the §8 shape, from files written by `logbook.sh` or by `write`.
 pub fn entries(root: &Path, day: &str) -> Vec<Value> {
-    stored(root, day)
-        .iter()
-        .map(|e| {
-            let get = |k: &str| e.get(k).cloned().unwrap_or(Value::Null);
-            let sid = alt_value(e.get("sid"), e.get("session_id"));
-            let cwd = e.get("cwd").and_then(Value::as_str).unwrap_or("");
-            let folder = match e.get("folder") {
-                Some(Value::String(f)) => f.clone(),
-                _ => folder_name(cwd).unwrap_or("session").to_string(),
-            };
-            let resume = match e.get("resume_cmd") {
-                Some(Value::String(r)) => r.clone(),
-                _ => resume_cmd(cwd, &tostring(&sid)),
-            };
-            let mut m = Map::new();
-            m.insert("sid".into(), sid);
-            m.insert("folder".into(), json!(folder));
-            m.insert("cwd".into(), get("cwd"));
-            m.insert(
-                "mission".into(),
-                alt_value(e.get("mission"), e.get("mission_guess")),
-            );
-            m.insert("state".into(), get("state"));
-            m.insert("reason".into(), get("reason"));
-            m.insert("started_at".into(), get("started_at"));
-            m.insert("ended_at".into(), get("ended_at"));
-            m.insert("resume_cmd".into(), json!(resume));
-            match e.get("summary") {
-                Some(Value::String(s)) if !s.is_empty() => {
-                    m.insert("summary".into(), parse_summary(s));
-                }
-                Some(o @ Value::Object(_)) => {
-                    m.insert("summary".into(), o.clone());
-                }
-                _ => {}
+    stored(root, day).iter().map(shape).collect()
+}
+
+/// Entries whose folder, mission, next step or summary holds `q` (any case),
+/// from the days `from_day..=to_day`: newest day first, newest start first
+/// within a day, at most `max`.
+pub fn search(root: &Path, from_day: &str, to_day: &str, q: &str, max: usize) -> Vec<Value> {
+    let q = q.to_lowercase();
+    let holds = |v: Option<&Value>| match v {
+        Some(Value::String(s)) => s.to_lowercase().contains(&q),
+        Some(Value::Object(o)) => o
+            .values()
+            .any(|x| x.as_str().is_some_and(|s| s.to_lowercase().contains(&q))),
+        _ => false,
+    };
+    let mut out = Vec::new();
+    for day in days(root).iter().rev() {
+        if day.as_str() < from_day || day.as_str() > to_day {
+            continue;
+        }
+        for e in stored(root, day).iter().rev() {
+            if out.len() >= max {
+                return out;
             }
-            if let Some(model) = e.get("summary_model").filter(|v| !v.is_null()) {
-                m.insert("summary_model".into(), model.clone());
+            let entry = shape(e);
+            if holds(entry.get("folder"))
+                || holds(entry.get("mission"))
+                || holds(e.get("next"))
+                || holds(e.get("summary"))
+            {
+                out.push(entry);
             }
-            Value::Object(m)
-        })
-        .collect()
+        }
+    }
+    out
+}
+
+/// `<root>/logbook/<day>.md`.
+pub fn day_path(root: &Path, day: &str) -> PathBuf {
+    log_dir(root).join(format!("{day}.md"))
+}
+
+/// The newest stored entry of `sid`, by day name.
+pub fn latest(root: &Path, sid: &str) -> Option<Value> {
+    if !safe_id(sid) {
+        return None;
+    }
+    days(root).iter().rev().find_map(|day| {
+        let p = log_dir(root)
+            .join("data")
+            .join(day)
+            .join(format!("{sid}.json"));
+        serde_json::from_slice(&std::fs::read(p).ok()?).ok()
+    })
+}
+
+/// One stored entry in the §8 shape.
+fn shape(e: &Value) -> Value {
+    let get = |k: &str| e.get(k).cloned().unwrap_or(Value::Null);
+    let sid = alt_value(e.get("sid"), e.get("session_id"));
+    let cwd = e.get("cwd").and_then(Value::as_str).unwrap_or("");
+    let folder = match e.get("folder") {
+        Some(Value::String(f)) => f.clone(),
+        _ => folder_name(cwd).unwrap_or("session").to_string(),
+    };
+    let resume = match e.get("resume_cmd") {
+        Some(Value::String(r)) => r.clone(),
+        _ => resume_cmd(cwd, &tostring(&sid)),
+    };
+    let mut m = Map::new();
+    m.insert("sid".into(), sid);
+    m.insert("folder".into(), json!(folder));
+    m.insert("cwd".into(), get("cwd"));
+    m.insert(
+        "mission".into(),
+        alt_value(e.get("mission"), e.get("mission_guess")),
+    );
+    m.insert("state".into(), get("state"));
+    m.insert("reason".into(), get("reason"));
+    m.insert("started_at".into(), get("started_at"));
+    m.insert("ended_at".into(), get("ended_at"));
+    m.insert("resume_cmd".into(), json!(resume));
+    match e.get("summary") {
+        Some(Value::String(s)) if !s.is_empty() => {
+            m.insert("summary".into(), parse_summary(s));
+        }
+        Some(o @ Value::Object(_)) => {
+            m.insert("summary".into(), o.clone());
+        }
+        _ => {}
+    }
+    if let Some(model) = e.get("summary_model").filter(|v| !v.is_null()) {
+        m.insert("summary_model".into(), model.clone());
+    }
+    Value::Object(m)
 }
 
 /// The dates that have a folder under `logbook/data/`, sorted.
@@ -829,6 +882,67 @@ mod tests {
         assert_eq!(got[1]["summary_model"], "Haiku");
         assert_eq!(got[1]["ended_at"], D1);
         assert_eq!(entries(d.path(), "1999-01-01"), Vec::<Value>::new());
+    }
+
+    #[test]
+    fn search_folder_mission_next_summary() {
+        let d = tempdir();
+        let put = |day: &str, sid: &str, v: Value| {
+            let dir = d.path().join("logbook/data").join(day);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(format!("{sid}.json")), v.to_string()).unwrap();
+        };
+        put(
+            "2025-12-03",
+            "a",
+            json!({"session_id": "a", "cwd": "/x/Billing", "folder": "Billing",
+                "state": "done", "started_at": 10}),
+        );
+        put(
+            "2025-12-04",
+            "b",
+            json!({"session_id": "b", "cwd": "/x/api", "folder": "api", "mission": "fix the bill",
+                "state": "done", "started_at": 30}),
+        );
+        put(
+            "2025-12-04",
+            "c",
+            json!({"session_id": "c", "cwd": "/x/web", "folder": "web", "next": "BILL them",
+                "state": "done", "started_at": 40}),
+        );
+        put(
+            "2025-12-04",
+            "e",
+            json!({"session_id": "e", "cwd": "/x/web", "folder": "web",
+                "summary": "Goal: a\nDone: the billing page", "state": "done", "started_at": 20}),
+        );
+        put(
+            "2025-12-05",
+            "f",
+            json!({"session_id": "f", "cwd": "/x/bill", "state": "done", "started_at": 50}),
+        );
+        let sids = |v: Vec<Value>| -> Vec<String> {
+            v.iter()
+                .map(|e| e["sid"].as_str().unwrap().to_string())
+                .collect()
+        };
+        // Newest day first, and newest start first within a day.
+        assert_eq!(
+            sids(search(d.path(), "2025-12-03", "2025-12-04", "bill", 100)),
+            ["c", "b", "e", "a"]
+        );
+        assert_eq!(
+            sids(search(d.path(), "2025-12-03", "2025-12-04", "bill", 2)),
+            ["c", "b"]
+        );
+        assert_eq!(
+            sids(search(d.path(), "2025-12-04", "2025-12-05", "BILL", 100)),
+            ["f", "c", "b", "e"]
+        );
+        assert!(search(d.path(), "2025-12-03", "2025-12-05", "nothing", 100).is_empty());
+        // The §8 shape, as `entries` gives it.
+        let got = search(d.path(), "2025-12-04", "2025-12-04", "billing", 100);
+        assert_eq!(got, [entries(d.path(), "2025-12-04")[0].clone()]);
     }
 
     #[test]

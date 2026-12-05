@@ -197,13 +197,21 @@ pub fn desktop(cx: &SendCtx, title: &str, body: &str) -> bool {
     r.is_ok()
 }
 
+/// The stored Slack link when it is a valid webhook URL. Never log it or
+/// pass it in arguments: `curl` reads it from stdin.
+pub fn slack_link(cx: &SendCtx) -> Option<String> {
+    secret(cx, SLACK_SECRET).filter(|u| valid_slack_url(u))
+}
+
 pub fn slack(cx: &SendCtx, text: &str) -> bool {
-    let Some(url) = secret(cx, SLACK_SECRET) else {
-        return false;
-    };
-    if !valid_slack_url(&url) {
-        return false;
+    match slack_link(cx) {
+        Some(url) => slack_to(cx, &url, text),
+        None => false,
     }
+}
+
+/// Posts `text` to `url` (a valid link from `slack_link`) through `curl`.
+pub fn slack_to(cx: &SendCtx, url: &str, text: &str) -> bool {
     let payload = format!(
         "{{\"text\":{},\"unfurl_links\":false,\"unfurl_media\":false}}",
         Value::String(text.to_string())

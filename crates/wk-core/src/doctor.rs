@@ -65,6 +65,8 @@ pub struct Probe<'a> {
     pub exists: &'a dyn Fn(&Path) -> bool,
     /// An executable regular file.
     pub executable: &'a dyn Fn(&Path) -> bool,
+    /// The running agent's `version`, asked over `agent.sock` within 200 ms.
+    pub agent: &'a dyn Fn() -> Option<String>,
     pub mac: bool,
     pub root: &'a Path,
     pub home: &'a Path,
@@ -247,13 +249,68 @@ fn binary_check(p: &Probe, plugin: &Option<Plugin>) -> Check {
             );
         }
     }
-    let installed = (p.executable)(&p.root.join("bin/watchkeeper"));
-    let detail = if installed {
+    let detail = if installed(p) {
         copy::DOCTOR_BINARY_HOOKS
     } else {
         copy::DOCTOR_BASH_HOOKS
     };
     check("binary", Level::Ok, &title, detail)
+}
+
+/// `{home}/Library/LaunchAgents/{label}.plist` on macOS, else the systemd
+/// user unit. No home, no service file.
+fn service_file(p: &Probe) -> Option<PathBuf> {
+    if p.home.as_os_str().is_empty() {
+        return None;
+    }
+    Some(if p.mac {
+        p.home
+            .join("Library/LaunchAgents")
+            .join(format!("{}.plist", copy::SERVICE_LABEL))
+    } else {
+        p.home.join(".config/systemd/user").join(copy::SYSTEMD_UNIT)
+    })
+}
+
+fn installed(p: &Probe) -> bool {
+    (p.executable)(&p.root.join("bin/watchkeeper"))
+}
+
+/// Runs only when the binary is installed; the fix is text, never run.
+fn agent_check(p: &Probe) -> Option<Check> {
+    if !installed(p) {
+        return None;
+    }
+    if let Some(v) = (p.agent)() {
+        return Some(check(
+            "agent",
+            Level::Ok,
+            &copy::doctor_agent_title(&v),
+            copy::DOCTOR_AGENT_RUNNING,
+        ));
+    }
+    Some(match service_file(p).filter(|f| (p.exists)(f)) {
+        Some(_) => Check {
+            fix_command: Some(copy::doctor_agent_fix(p.mac)),
+            ..check(
+                "agent",
+                Level::Warn,
+                copy::DOCTOR_AGENT_DOWN_TITLE,
+                copy::DOCTOR_AGENT_DOWN_DETAIL,
+            )
+        },
+        None => check(
+            "agent",
+            Level::Info,
+            copy::DOCTOR_AGENT_MISSING_TITLE,
+            copy::DOCTOR_AGENT_MISSING_DETAIL,
+        ),
+    })
+}
+
+/// (M2) On Linux, the binary and its systemd unit mean nothing needs jq.
+fn jq_needed(p: &Probe) -> bool {
+    p.mac || !installed(p) || !service_file(p).is_some_and(|f| (p.exists)(&f))
 }
 
 fn menu_bar_check(p: &Probe) -> Option<Check> {
@@ -376,12 +433,13 @@ pub fn checks(
 ) -> Vec<Check> {
     let (desktop, slack) = channels(cfg);
     let plugin = read_plugin(p.home);
-    let mut out = vec![
-        claude_check(agents),
-        jq_check(p),
-        plugin_check(&plugin),
-        binary_check(p, &plugin),
-    ];
+    let mut out = vec![claude_check(agents)];
+    if jq_needed(p) {
+        out.push(jq_check(p));
+    }
+    out.push(plugin_check(&plugin));
+    out.push(binary_check(p, &plugin));
+    out.extend(agent_check(p));
     out.extend(menu_bar_check(p));
     out.push(desktop_check(p, desktop));
     if slack {
@@ -414,6 +472,9 @@ mod tests {
         home_unset: bool,
         run_ok: bool,
         version: &'static str,
+        /// What the running agent answers to `version`.
+        agent: Option<String>,
+        agent_asked: std::cell::Cell<usize>,
     }
 
     impl World {
@@ -432,6 +493,8 @@ mod tests {
                 home_unset: false,
                 run_ok: true,
                 version: "1.2.3",
+                agent: None,
+                agent_asked: std::cell::Cell::new(0),
             };
             let plug = w.dir.path().join("plugin");
             std::fs::create_dir_all(plug.join(".claude-plugin")).unwrap();
@@ -492,6 +555,10 @@ mod tests {
             };
             let exists = |p: &Path| self.existing.iter().any(|e| e == p);
             let executable = |p: &Path| self.executables.iter().any(|e| e == p);
+            let agent = || {
+                self.agent_asked.set(self.agent_asked.get() + 1);
+                self.agent.clone()
+            };
             let root = self.root();
             let home = if self.home_unset {
                 PathBuf::new()
@@ -503,12 +570,27 @@ mod tests {
                 run: &run,
                 exists: &exists,
                 executable: &executable,
+                agent: &agent,
                 mac: self.mac,
                 root: &root,
                 home: &home,
                 version: self.version,
             };
             checks(&probe, &agents, list, &Config::parse(cfg))
+        }
+
+        fn install_binary(&mut self) {
+            let bin = self.root().join("bin/watchkeeper");
+            self.executables.push(bin);
+        }
+
+        fn service_file(&self, mac: bool) -> PathBuf {
+            let home = self.dir.path().join("home");
+            if mac {
+                home.join("Library/LaunchAgents/io.github.nomad06.watchkeeper.plist")
+            } else {
+                home.join(".config/systemd/user/watchkeeper-agent.service")
+            }
         }
     }
 
@@ -826,6 +908,105 @@ mod tests {
         assert_eq!(x.detail, pr.detail);
         assert_eq!(x.title, "3 sessions started before install");
         assert_eq!(x.level, Level::Info);
+    }
+
+    #[test]
+    fn agent_running() {
+        let mut w = World::new();
+        w.install_binary();
+        w.agent = Some("1.2.4".into());
+        let c = w.go(Ok(Vec::new()), &no_list(), "");
+        assert_eq!(
+            ids(&c)[..6],
+            ["claude", "jq", "plugin", "binary", "agent", "menu_bar"]
+        );
+        let x = find(&c, "agent");
+        assert_eq!(
+            (x.level, x.title.as_str(), x.detail.as_str()),
+            (Level::Ok, "agent 1.2.4", "running")
+        );
+        assert!(x.fix_command.is_none());
+        assert_eq!(w.agent_asked.get(), 1);
+    }
+
+    #[test]
+    fn agent_down_with_service() {
+        for (mac, fix) in [
+            (
+                true,
+                "launchctl kickstart gui/$(id -u)/io.github.nomad06.watchkeeper",
+            ),
+            (false, "systemctl --user start watchkeeper-agent.service"),
+        ] {
+            let mut w = World::new();
+            w.mac = mac;
+            w.install_binary();
+            w.existing.push(w.service_file(mac));
+            let c = w.go(Ok(Vec::new()), &no_list(), "");
+            let x = find(&c, "agent");
+            assert_eq!(x.level, Level::Warn, "{mac}");
+            assert_eq!(x.title, "agent is not running");
+            assert_eq!(x.detail, "Pings use the bash timers until it starts again.");
+            assert_eq!(x.fix_command.as_deref(), Some(fix));
+            // The fix is text only: nothing ran it.
+            assert!(w
+                .calls
+                .borrow()
+                .iter()
+                .all(|c| !c.contains("kickstart") && !c.starts_with("systemctl")));
+        }
+    }
+
+    #[test]
+    fn agent_not_installed() {
+        let mut w = World::new();
+        w.install_binary();
+        // The other platform's service file doesn't count.
+        w.existing.push(w.service_file(false));
+        let c = w.go(Ok(Vec::new()), &no_list(), "");
+        let x = find(&c, "agent");
+        assert_eq!(x.level, Level::Info);
+        assert_eq!(x.title, "agent not installed");
+        assert_eq!(
+            x.detail,
+            "Pings use the bash timers. Run the watchkeeper installer again to add it."
+        );
+        assert!(x.fix_command.is_none());
+    }
+
+    #[test]
+    fn no_agent_check_without_binary() {
+        let mut w = World::new();
+        w.agent = Some("1.2.3".into());
+        w.existing.push(w.service_file(true));
+        let c = w.go(Ok(Vec::new()), &no_list(), "");
+        assert!(!ids(&c).contains(&"agent"));
+        assert_eq!(w.agent_asked.get(), 0, "no socket asked");
+    }
+
+    #[test]
+    fn jq_skipped_on_linux_with_agent() {
+        let mut w = World::new();
+        w.mac = false;
+        w.existing.push(PathBuf::from("/usr/bin/notify-send"));
+        w.install_binary();
+        // The binary without the unit: jq is still checked.
+        let c = w.go(Ok(Vec::new()), &no_list(), "");
+        assert!(ids(&c).contains(&"jq"));
+        w.existing.push(w.service_file(false));
+        let c = w.go(Ok(Vec::new()), &no_list(), "");
+        assert_eq!(ids(&c), ["claude", "plugin", "binary", "agent", "desktop"]);
+        // The unit without the binary: jq is checked.
+        w.executables.clear();
+        let c = w.go(Ok(Vec::new()), &no_list(), "");
+        assert!(ids(&c).contains(&"jq"));
+        // macOS always checks jq.
+        let mut m = World::new();
+        m.install_binary();
+        m.existing.push(m.service_file(true));
+        m.existing.push(m.service_file(false));
+        let c = m.go(Ok(Vec::new()), &no_list(), "");
+        assert!(ids(&c).contains(&"jq"));
     }
 
     #[test]

@@ -6,11 +6,17 @@ use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::Duration;
+use wk_core::agents::Agent;
+use wk_core::client;
+use wk_core::config::Config;
 use wk_core::doctor::{self, Check, Level, Probe};
+use wk_core::problems::Problem;
 use wk_core::proc;
+use wk_core::sessions::List;
 use wk_core::style::{BLOCKED, DONE, NEEDS_YOU, TEXT_DIM};
 
 const TIMEOUT: Duration = Duration::from_secs(2);
+const AGENT_BUDGET: Duration = Duration::from_millis(200);
 
 /// An ok check is one line; any other is a `!` line, the detail and the fix.
 fn lines(c: &Check, p: Paint) -> Vec<String> {
@@ -37,16 +43,14 @@ fn lines(c: &Check, p: Paint) -> Vec<String> {
     out
 }
 
-pub fn run(args: &[String]) -> i32 {
-    let json = match args {
-        [] => false,
-        [a] if a == "--json" => true,
-        _ => {
-            eprintln!("usage: watchkeeper doctor [--json]");
-            return 1;
-        }
-    };
-    let loaded = load_list(false);
+/// The checks with this machine's probe; `agent` gives the running agent's version.
+pub fn checks_here(
+    root: &Path,
+    agents: &Result<Vec<Agent>, Problem>,
+    list: &List,
+    cfg: &Config,
+    agent: &dyn Fn() -> Option<String>,
+) -> Vec<Check> {
     let env = |k: &str| std::env::var(k).ok();
     let run = |prog: &str, args: &[&str]| proc::run(prog, args, TIMEOUT);
     let exists = |p: &Path| p.exists();
@@ -60,12 +64,38 @@ pub fn run(args: &[String]) -> i32 {
         run: &run,
         exists: &exists,
         executable: &executable,
+        agent,
         mac: cfg!(target_os = "macos"),
-        root: &loaded.root,
+        root,
         home: &home,
         version: env!("CARGO_PKG_VERSION"),
     };
-    let checks = doctor::checks(&probe, &loaded.agents, &loaded.list, &loaded.cfg);
+    doctor::checks(&probe, agents, list, cfg)
+}
+
+pub fn run(args: &[String]) -> i32 {
+    let json = match args {
+        [] => false,
+        [a] if a == "--json" => true,
+        _ => {
+            eprintln!("usage: watchkeeper doctor [--json]");
+            return 1;
+        }
+    };
+    let loaded = load_list(false);
+    // The agent answers `version` within 200 ms, or it counts as not running.
+    let agent = || {
+        let req = serde_json::json!({"op": "version", "id": 0});
+        let v = client::request(&loaded.root, &req, AGENT_BUDGET)?;
+        v.get("version").and_then(|v| v.as_str()).map(String::from)
+    };
+    let checks = checks_here(
+        &loaded.root,
+        &loaded.agents,
+        &loaded.list,
+        &loaded.cfg,
+        &agent,
+    );
     let mut out = std::io::stdout().lock();
     if json {
         let v = serde_json::json!({
