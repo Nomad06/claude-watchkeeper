@@ -38,23 +38,25 @@ pub fn read_tail(path: &Path) -> Tail {
     }
 }
 
-pub fn read_tail_from<R: Read + Seek>(mut r: R) -> Tail {
+/// The last `TAIL_BYTES` of `r`, starting after the first newline when the
+/// read starts mid-file. `None` on a read error or a tail with no line start.
+fn tail_bytes<R: Read + Seek>(mut r: R) -> Option<Vec<u8>> {
     let mut buf = Vec::new();
-    let Ok(len) = r.seek(SeekFrom::End(0)) else {
+    let len = r.seek(SeekFrom::End(0)).ok()?;
+    let start = len.saturating_sub(TAIL_BYTES);
+    r.seek(SeekFrom::Start(start)).ok()?;
+    r.take(TAIL_BYTES).read_to_end(&mut buf).ok()?;
+    if start > 0 {
+        let i = buf.iter().position(|&b| b == b'\n')?;
+        buf.drain(..=i);
+    }
+    Some(buf)
+}
+
+pub fn read_tail_from<R: Read + Seek>(r: R) -> Tail {
+    let Some(data) = tail_bytes(r) else {
         return Tail::default();
     };
-    let start = len.saturating_sub(TAIL_BYTES);
-    if r.seek(SeekFrom::Start(start)).is_err() || r.take(TAIL_BYTES).read_to_end(&mut buf).is_err()
-    {
-        return Tail::default();
-    }
-    let mut data: &[u8] = &buf;
-    if start > 0 {
-        match data.iter().position(|&b| b == b'\n') {
-            Some(i) => data = &data[i + 1..],
-            None => return Tail::default(),
-        }
-    }
 
     let mut tail = Tail::default();
     let mut pending: Vec<(String, PendingTool)> = Vec::new();
@@ -99,6 +101,70 @@ pub fn read_tail_from<R: Read + Seek>(mut r: R) -> Tail {
     }
     tail.pending_tool = pending.pop().map(|(_, t)| t);
     tail
+}
+
+/// One prompt or reply of a conversation, for `transcript_tail`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Turn {
+    /// `user` or `assistant`.
+    pub role: &'static str,
+    pub text: String,
+    pub at: Option<i64>,
+}
+
+/// The last `n` turns of the transcript at `path`, from a bounded read of its
+/// end. Any error gives none. The text is for the caller only; never store it.
+pub fn turns(path: &Path, n: usize) -> Vec<Turn> {
+    match File::open(path) {
+        Ok(f) => turns_from(f, n),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Prompts the person typed (not meta lines, tool results or command echoes)
+/// and replies with text, footers removed, each clipped like the last reply.
+pub fn turns_from<R: Read + Seek>(r: R, n: usize) -> Vec<Turn> {
+    if n == 0 {
+        return Vec::new();
+    }
+    let Some(data) = tail_bytes(r) else {
+        return Vec::new();
+    };
+    let mut out: Vec<Turn> = Vec::new();
+    for line in data.split(|&b| b == b'\n') {
+        let Ok(entry) = serde_json::from_slice::<Value>(line) else {
+            continue;
+        };
+        let role = match entry.get("type").and_then(Value::as_str) {
+            Some("user") if entry.get("isMeta").and_then(Value::as_bool) != Some(true) => "user",
+            Some("assistant") => "assistant",
+            _ => continue,
+        };
+        let Some(text) = entry.pointer("/message/content").and_then(text_of) else {
+            continue;
+        };
+        if role == "user" {
+            let t = text.trim_start();
+            if t.starts_with('<') || t.starts_with('[') || t.starts_with("Caveat:") {
+                continue;
+            }
+        }
+        let clean = strip_footer(&text);
+        if clean.is_empty() {
+            continue;
+        }
+        let at = entry
+            .get("timestamp")
+            .and_then(Value::as_str)
+            .and_then(parse_rfc3339);
+        out.push(Turn {
+            role,
+            text: limit_reply(clean),
+            at,
+        });
+    }
+    let skip = out.len().saturating_sub(n);
+    out.split_off(skip)
 }
 
 fn pending_tool(block: &Value) -> PendingTool {
@@ -455,10 +521,61 @@ mod tests {
         data.push_str(&assistant("the final words").to_string());
         data.push('\n');
         let t = read_tail_from(Guard {
-            inner: Cursor::new(data.into_bytes()),
+            inner: Cursor::new(data.clone().into_bytes()),
             read: 0,
         });
         assert_eq!(t.last_reply.as_deref(), Some("the final words"));
+        let t = turns_from(
+            Guard {
+                inner: Cursor::new(data.into_bytes()),
+                read: 0,
+            },
+            1,
+        );
+        assert_eq!(t[0].text, "the final words");
+    }
+
+    #[test]
+    fn turns_are_user_and_assistant_text() {
+        let d = tempdir();
+        let mut prompt = json!({"type":"user","timestamp":"2026-12-04T14:19:00.000Z",
+            "message":{"content":"please fix it"}});
+        let p = write(
+            d.path(),
+            "s.jsonl",
+            &[
+                json!({"type":"user","isMeta":true,
+                    "message":{"content":"<command-name>/clear</command-name>"}}),
+                prompt.clone(),
+                assistant("Fixed.\n⟦state: done⟧"),
+                json!({"type":"user","message":{"content":[
+                    {"type":"tool_result","tool_use_id":"t1","content":"x"}]}}),
+                json!({"type":"system","message":{"content":"not a turn"}}),
+                assistant("⟦mission: m⟧ ⟦state: done⟧"),
+                assistant(&format!("{}END", "a".repeat(3000))),
+            ],
+        );
+        let t = turns(&p, 10);
+        assert_eq!(t.len(), 3, "{t:?}");
+        assert_eq!(
+            t[0],
+            Turn {
+                role: "user",
+                text: "please fix it".into(),
+                at: Some(1796394000 - 60)
+            }
+        );
+        assert_eq!((t[1].role, t[1].text.as_str()), ("assistant", "Fixed."));
+        assert_eq!(t[1].at, Some(1796394000));
+        assert_eq!(t[2].text.chars().count(), 2000);
+        assert!(t[2].text.starts_with('…') && t[2].text.ends_with("END"));
+        assert_eq!(turns(&p, 1), t[2..]);
+        assert!(turns(&p, 0).is_empty());
+        assert!(turns(&d.path().join("missing"), 5).is_empty());
+        // A turn without a time keeps `at` empty.
+        prompt.as_object_mut().unwrap().remove("timestamp");
+        let p = write(d.path(), "t.jsonl", &[prompt]);
+        assert_eq!(turns(&p, 5)[0].at, None);
     }
 
     #[test]

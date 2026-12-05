@@ -24,6 +24,13 @@ conf_num() {  # conf_num KEY DEFAULT: a whole number, else DEFAULT
 }
 
 conf_set() {  # conf_set KEY VALUE: replace or add one line, keep the rest
+  # An installed binary (the hook's rule: a regular executable file) takes the config lock the
+  # agent uses; its refusal is returned. Without it there is no agent to race, so bash writes.
+  local bin="${WATCHKEEPER_BIN:-$ROOT/bin/watchkeeper}"
+  if [ -f "$bin" ] && [ -x "$bin" ]; then
+    WATCHKEEPER_DIR="$ROOT" "$bin" config set "$1" "$2" </dev/null
+    return
+  fi
   mkdir -p "$ROOT"
   local tmp="$ROOT/config.$$"
   { grep -v "^[[:space:]]*$1[[:space:]]*=" "$ROOT/config" 2>/dev/null; printf '%s=%s\n' "$1" "$2"; } >"$tmp"
@@ -77,11 +84,19 @@ notify_desktop() {  # notify_desktop TITLE BODY
 
 slack_escape() { jq -Rr 'gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;")'; }
 
+json_text() {  # json_text STRING: STRING as a JSON string literal; other control characters are dropped
+  local tab=$'\t' cr=$'\r' nl=$'\002' s
+  # Drop C0 bytes except tab, LF and CR; LF becomes \002 so sed sees one line, then each is escaped.
+  s=$(printf '%s' "$1" | LC_ALL=C tr -d '\001-\010\013\014\016-\037' | LC_ALL=C tr '\n' '\002' \
+        | LC_ALL=C sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e "s/$tab/\\\\t/g" -e "s/$cr/\\\\r/g" -e "s/$nl/\\\\n/g")
+  printf '"%s"' "$s"
+}
+
 notify_slack() {  # notify_slack TEXT  (Slack mrkdwn; caller escapes user text)
   local url payload code
   url=$(secret_get slack-webhook) || return 1
   valid_slack_url "$url" || return 1
-  payload=$(jq -nc --arg t "$1" '{text: $t, unfurl_links: false, unfurl_media: false}')
+  payload=$(printf '{"text":%s,"unfurl_links":false,"unfurl_media":false}' "$(json_text "$1")")
   # The URL goes to curl on stdin (--config -), so it is not visible in `ps`.
   code=$(printf 'url = "%s"\n' "$url" | curl -sS -m 15 -o /dev/null -w '%{http_code}' --config - \
            -H 'Content-Type: application/json' --data-binary "$payload" 2>/dev/null) || return 1

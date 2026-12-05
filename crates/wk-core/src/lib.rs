@@ -1,4 +1,6 @@
 pub mod agents;
+pub mod api;
+pub mod client;
 pub mod config;
 pub mod copy;
 pub mod doctor;
@@ -7,11 +9,19 @@ pub mod fmt;
 pub mod footer;
 pub mod hook;
 mod jq;
+pub mod ledger;
+pub mod localtime;
+pub mod logbook;
+pub mod notify;
 pub mod paths;
 pub mod problems;
 pub mod proc;
+pub mod quiet;
+pub mod rules;
+pub mod schedule;
 pub mod sessions;
 pub mod settings;
+pub mod steps;
 pub mod style;
 pub mod terminal;
 #[cfg(test)]

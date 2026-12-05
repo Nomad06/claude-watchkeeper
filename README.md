@@ -55,7 +55,8 @@ The installer:
 3. installs [SwiftBar](https://swiftbar.app), a free open-source menu-bar app, if you don't have it (it asks first),
 4. adds the watchkeeper item to your menu bar,
 5. downloads the `watchkeeper` command (checked against its published SHA-256) into `~/.claude/watchkeeper/bin` and links it into `~/.local/bin`. If that fails, everything works as before with the bash scripts,
-6. asks how you want to be notified: Mac notifications (the default), Mac + Slack, Slack only, or none.
+6. starts the watchkeeper agent as a login service (LaunchAgent on macOS, systemd user service on Linux). `--no-agent` leaves it out (`curl … | bash -s -- --no-agent`); pings then use the bash timers,
+7. asks how you want to be notified: Mac notifications (the default), Mac + Slack, Slack only, or none.
 
 New Claude Code sessions report right away. Sessions that were already open join after you restart them (or resume them with `claude -r`).
 
@@ -73,6 +74,10 @@ Type these two commands in Claude Code. This adds the status lines only, without
 ```
 </details>
 
+## Linux
+
+With the command and the agent installed, jq isn't needed and isn't downloaded. Then there is no bash fallback: if the agent is down, pings wait until systemd restarts it, and it catches up from the files. If the data folder's path is longer than 92 bytes, the installer gets jq anyway, because the agent's socket can't be made there.
+
 ## Commands
 
 These come with the `watchkeeper` binary. The installer downloads it and links it into `~/.local/bin` (add that folder to your `PATH` if it isn't there). Without it the plugin keeps working through the bash scripts, and the menu bar and notifications work as before.
@@ -83,13 +88,28 @@ watchkeeper status --all    # every session
 watchkeeper status --json   # {"sessions": [...], "problems": [...]} for scripts
 watchkeeper next            # the session that has waited longest: → infra · nightly backup job — waited 41m
 watchkeeper sessions --json # every session, with the last reply and question
-watchkeeper config list     # the 12 settings, with what each is now (--json for scripts)
+watchkeeper config list     # the 15 settings, with what each is now (--json for scripts)
 watchkeeper config get KEY  # one value, or its default
 watchkeeper config set KEY VALUE # check the value and save it
-watchkeeper doctor [--json] # health checks, each with the command that fixes it
+watchkeeper doctor [--json] # health checks, each with the command that fixes it, and whether the agent runs
+watchkeeper agent           # the background service that sends pings and writes the logbook
 ```
 
-`config set` checks the value and keeps your comments. Editing the file by hand still works.
+`watchkeeper agent` is the background service that sends the pings and writes the logbook. The installer starts it; without it, the bash timers do both as before.
+
+When the agent runs, the hook hands each change to it; when it doesn't, the bash timers work as before.
+
+`config set` checks the value and keeps your comments. Editing the file by hand still works. Two changes at once (the command and the agent, say) both land: each write takes a lock first.
+
+`watchkeeper doctor` shows whether the agent runs. When it is installed but stopped, the doctor prints the command that starts it again; until then, pings use the bash timers.
+
+Three settings for the agent (from M2):
+
+- `notify_on`: what pings, any of `question`, `permission`, `blocked` (default: all three).
+- `notify_steps`: a ping for each step, like `10:desktop,30:desktop+slack`. Empty means built from `notify_after` and `notify_repeat`.
+- `quiet_all_day`: days with no pings at all, like `sat,sun`.
+
+The agent (M2) reads these three and the folder `rules` file. The bash timers (`dispatch.sh`) don't: they ping by `notify_after` and `notify_repeat`.
 
 Something looks wrong? Run `watchkeeper doctor`.
 
@@ -121,7 +141,7 @@ A `~` before the time means nobody has looked at the session for a while. Colors
 curl -fsSL https://raw.githubusercontent.com/Nomad06/claude-watchkeeper/main/install.sh | bash -s -- --uninstall
 ```
 
-This removes the `watchkeeper` command and its link in `~/.local/bin` (a file of that name that isn't ours is left alone), stops pending reminders and deletes your Slack link from the Keychain. Add `--purge` at the end to also delete the saved session data and the logbook. SwiftBar stays installed; drag it from Applications to the Trash if you don't use it for anything else.
+This stops the watchkeeper agent and removes its login service, removes the `watchkeeper` command and its link in `~/.local/bin` (a file of that name that isn't ours is left alone), stops pending reminders and deletes your Slack link from the Keychain. Add `--purge` at the end to also delete the saved session data and the logbook. SwiftBar stays installed; drag it from Applications to the Trash if you don't use it for anything else.
 To switch watchkeeper off without uninstalling, use `/plugin` inside Claude Code.
 
 ## Notifications
@@ -152,7 +172,8 @@ Want a short summary of each session too? Add `logbook_summary=ai` to the settin
 - **The AI summary** (off unless you turn it on) sends the last part of the session transcript to Claude, the same service the session itself already uses, with session saving turned off.
 - It keeps one small file per session in `~/.claude/watchkeeper/sessions/`: the mission, state and next step from the status line, the session's folder and transcript paths, timestamps, and the first 60 characters of your first prompt. Files older than 7 days are deleted automatically. The logbook keeps entries for 30 days.
 - The menu and notifications show what your sessions are about. Keep that in mind when sharing your screen.
-- The installer downloads only from official sources: this repository, the `watchkeeper` binary from this project's GitHub releases (checked against the published SHA-256; if the check fails nothing is installed), SwiftBar (via Homebrew, or its official GitHub release, checked against GitHub's SHA-256 checksum when one is published) and, only if your Mac has no `jq`, the official jq release, checked against its published SHA-256 checksum.
+- The agent answers only on `agent.sock`, a local socket in `~/.claude/watchkeeper/` that only you can read or write. It answers no other user and no network, and it writes no log file. Running it as a login service changes nothing about network use: it sends only the Slack messages and the AI summary you turn on, like the bash timers.
+- The installer downloads only from official sources: this repository, the `watchkeeper` binary from this project's GitHub releases (checked against the published SHA-256; if the check fails nothing is installed), SwiftBar (via Homebrew, or its official GitHub release, checked against GitHub's SHA-256 checksum when one is published) and, only if your computer has no `jq` (on Linux, only when the agent can't run), the official jq release, checked against its published SHA-256 checksum.
 
 ## Settings
 

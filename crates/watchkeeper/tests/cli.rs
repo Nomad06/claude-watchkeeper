@@ -1,8 +1,64 @@
+mod common;
+
 use std::io::Write;
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 fn bin() -> Command {
     Command::new(env!("CARGO_BIN_EXE_watchkeeper"))
+}
+
+#[test]
+fn plugin_dir_prints_or_fails() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let home = common::tempdir();
+    let run = || {
+        bin()
+            .arg("plugin-dir")
+            .env("HOME", home.path())
+            .env_remove("WATCHKEEPER_DIR")
+            .output()
+            .unwrap()
+    };
+
+    // No known_marketplaces.json: exit 1, nothing printed.
+    let o = run();
+    assert_eq!(o.status.code(), Some(1));
+    assert!(o.stdout.is_empty());
+
+    // Claude Code's record points at the repo, which has scripts/setup.sh.
+    let plugins = home.path().join(".claude/plugins");
+    std::fs::create_dir_all(&plugins).unwrap();
+    let known = plugins.join("known_marketplaces.json");
+    let record = |loc: &Path| {
+        let v = serde_json::json!({
+            "other": {"installLocation": "/nowhere"},
+            "claude-watchkeeper": {"installLocation": loc.to_str().unwrap()},
+        });
+        std::fs::write(&known, v.to_string()).unwrap();
+    };
+    record(&repo);
+    let o = run();
+    assert_eq!(o.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8(o.stdout).unwrap(),
+        format!("{}\n", repo.display())
+    );
+
+    // A folder without scripts/setup.sh is not the plugin.
+    record(home.path());
+    let o = run();
+    assert_eq!(o.status.code(), Some(1));
+    assert!(o.stdout.is_empty());
+
+    // An unreadable record: exit 1.
+    std::fs::write(&known, "{not json").unwrap();
+    let o = run();
+    assert_eq!(o.status.code(), Some(1));
+    assert!(o.stdout.is_empty());
 }
 
 #[test]
@@ -27,6 +83,19 @@ fn bad_invocations_exit_1() {
         assert!(String::from_utf8_lossy(&o.stderr).starts_with("usage: watchkeeper"));
         assert!(o.stdout.is_empty());
     }
+    // `agent` only under the fail-closed guard (ruling R2-1): a temp `HOME`
+    // and data folder, the fakes first on `PATH`, after `check()`.
+    let t = common::tempdir();
+    let f = common::Fakes::new(t.path());
+    let o = f.cmd(&["agent", "--bogus"]).output().unwrap();
+    assert_eq!(o.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&o.stderr),
+        "usage: watchkeeper agent\n"
+    );
+    assert!(o.stdout.is_empty());
+    let left: Vec<_> = std::fs::read_dir(f.data()).unwrap().collect();
+    assert!(left.is_empty(), "the data folder stays empty: {left:?}");
 }
 
 #[test]

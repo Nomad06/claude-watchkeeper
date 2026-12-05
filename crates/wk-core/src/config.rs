@@ -57,8 +57,9 @@ impl Config {
     }
 }
 
-fn is_space(c: char) -> bool {
-    c.is_whitespace()
+/// `[[:space:]]` in the C locale, as bash `conf` reads it (no Unicode spaces).
+pub(crate) fn is_space(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\x0b' | '\x0c' | '\r')
 }
 
 #[cfg(test)]

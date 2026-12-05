@@ -62,22 +62,83 @@ Open: ask the maintainer, don't decide alone:
 
 Unix domain socket at `~/.claude/watchkeeper/agent.sock`, mode 0600, newline-delimited JSON. Requests carry an `id`, and responses echo it.
 
-| Request `op` | Fields | Response |
-|--------------|--------|----------|
-| `snapshot` | — | `{sessions: [...], signals: {paused_until, quiet_until, sent_today, daily_max, scheduled: [...], sent: [...]}, problems: [...]}` |
-| `subscribe` | — | stream of `{event: "sessions" \| "signals" \| "problems" \| "post_notification" \| "withdraw_notification", ...}` |
-| `jump` | `sid` | `{ok, method}` |
-| `mute` | `sid`, `on` | `{ok}` |
-| `pause` / `resume` | `minutes` | `{ok, paused_until}` |
-| `test_notify` | `channel` | `{ok, error?}` |
-| `config_get` / `config_set` | `key`, `value` | `{ok, value \| error}` (same validation as the CLI) |
-| `doctor` | — | `{checked_at, checks: [...]}` (spec §7) |
-| `logbook` | `date` | `{entries: [...]}` |
-| `resume_command` / `attach_command` | `sid` | `{command}` |
-| `reply` | `sid`, `text` | M9 only; `{ok}` or `{error: "unsupported"}` |
-| `answer` | `sid`, `choice` | M9 only; same as `reply` |
+**Transport (M2):**
+- One request per line, and one response line with the same `id`.
+- A success is `{id, ok:true, …}`, with the op's fields beside `ok`.
+- An error is `{id, ok:false, error}`, where `error` is one of `bad_request`, `unknown_op`, `unsupported`, `not_found`, `invalid` (with a `message`), `busy`.
+- `bad_request` has `id: null` when the line can't be read: it isn't a JSON object, it nests deeper than 32 levels, or it is longer than 64 KiB. A request without an `op` gets `bad_request` with its own `id`.
+- An event is `{event: "<kind>", "<kind>": …}`, for example `{"event": "sessions", "sessions": […]}`.
+- Limits:
+  - request lines of at most 64 KiB; a longer one gets `bad_request`, and the connection closes
+  - reply and event lines of at most 1 MiB. A line cut to fit carries `truncated: true`; a line that fits never has it.
+    - `logbook`, `logbook_search`, `history` and `transcript_tail` leave out their oldest items.
+    - `snapshot` and the `sessions` event never leave out a session that isn't ended. They first leave out sessions whose file says `ended`, oldest first (by `since`, else `started_at`). If that isn't enough, they clip each session's `last_reply` and `question` to 200 characters, keeping the end.
+  - 16 connections (the 17th gets `busy`, with no `id`)
+  - 30 s idle for a connection that doesn't subscribe
+  - 64 queued lines per subscriber, then it is dropped
+  - the peer's uid must be ours
+- The socket mode is 0600.
 
-The session objects and the `problems` list follow `spec/states-and-data.md`. `post_notification` carries the fields from `spec/notifications.md` (`id`, `thread`, `title`, `subtitle`, `body`, `category`, `sound`, `level`, `state`). The Mac app acknowledges it. If no client acknowledges within 2 seconds, the agent uses the AppleScript fallback.
+The last column says when an op is served: `yes` means M2, and anything else names the milestone and what the op answers until then.
+
+| op | fields | response | M2 |
+|----|--------|----------|----|
+| `version` | — | `{ok, version, pid, started_at}` | yes |
+| `changed` | `sid`, `event` | `{ok}` (the hook; wakes the tick) | yes |
+| `refresh` | — | `{ok}`: one `claude agents` poll, at most every 5 s; answered after its result is merged into the list (at once when throttled) | yes |
+| `snapshot` | — | `{ok, sessions, signals, problems, truncated?}` | yes |
+| `subscribe` | — | `{ok}`, then lines `{event: "sessions"\|"signals"\|"problems", <kind>: …}`, and `truncated` on a cut `sessions` line; `post_notification`/`withdraw_notification` from M5 | yes |
+| `jump` | `sid` | `{ok, method}` | M3: `unsupported` |
+| `open_in_new_tab` | `sid` | `{ok}` | M3: `unsupported` |
+| `attach_command` | `sid` | `{command}`: `claude attach {short}` from the last poll, else `not_found` | yes |
+| `resume_command` | `sid` | `{command}` | yes |
+| `mute` | `sid`, `on` | `{ok}` | yes |
+| `pause` | `minutes` (1–1440, default 60) | `{ok, paused_until}` | yes |
+| `resume` | — | `{ok, paused_until: null}` | yes |
+| `test_notify` | `channel` | `{ok, error?}`, with `error` one of `failed`, `no_link` | yes |
+| `notify_now` | `sid` | `{ok, error?}`, with `error` one of `not_waiting`, `muted`, `rule`, `paused`, `daily_cap`, `failed`. A person pressed it, so it sends at once on the channels of the session's current step, in quiet hours too and whatever `notify_on` says | yes |
+| `config_get` | `key` | `{ok, value}` | yes |
+| `config_set` | `key`, `value` | `{ok, value}`, or `invalid` with `message` (the CLI's words) | yes |
+| `config_list` | — | `{settings: [{key, value, default, group, description, changed}]}` | yes |
+| `config_reset` | `key` | `{ok, value}` | yes |
+| `rules_get` | — | `{rules: [{folder, when, channels}]}` | yes |
+| `rules_set` | `rules` | `{ok}`, or `invalid` with `message` | yes |
+| `doctor` | — | `{checked_at, checks}` (spec §7) | yes |
+| `logbook` | `date` | `{entries, truncated?}` (spec §8) | yes |
+| `logbook_range` | `from`, `to` (≤ 62 days) | `{days: [{date, entries, done, open}]}`: only the days with entries | yes |
+| `logbook_search` | `q`, `days` | `{entries, truncated?}`: newest first, at most 100 | yes |
+| `logbook_path` | `date` | `{path, exists}` | yes |
+| `history` | `sid` | `{segments: [{state, from, to}], truncated?}`; the last `to` is `null` | yes |
+| `transcript_tail` | `sid`, `turns` (1–50, default 10) | `{turns: [{role, text, at}], truncated?}`; read, never stored | yes |
+| `data_stats` | — | `{folders: [{name, files, bytes}], total_bytes}` | yes |
+| `ack` | `id` | `{ok}` | yes; no effect until M5 |
+| `reply` | `sid`, `text` | — | M9: `unsupported` |
+| `answer` | `sid`, `choice`, `reason?` | — | M9: `unsupported` |
+
+Until M3, `jump` and `open_in_new_tab` answer `{ok:false, error:"unsupported"}` and `capabilities.jump` stays `null` (rule 3: never fake a capability). `attach_command` and `resume_command` only return text; nothing is sent into a session. `ack` is accepted and does nothing until M5, when `post_notification` first exists.
+
+The `snapshot`'s `signals` (M2):
+
+```json
+{"paused_until": null, "quiet_until": null, "sent_today": 7, "daily_max": 20,
+ "channels": [{"id": "desktop", "label": "Mac", "on": true}, {"id": "slack", "label": "Slack", "on": true}],
+ "slack": {"mode": "webhook", "connected": true, "stored_in": "keychain", "channel_name": null},
+ "last_test_at": 1764838920,
+ "scheduled": [{"at": 1764848340, "sid": "…", "folder": "billing", "kind": "ping", "level": 1, "minutes": 10, "why": "permission"}],
+ "sent": [{"at": 1764847800, "sid": "…", "folder": "docs", "state": "needs-you", "wait": 600, "channels": ["desktop", "slack"], "answered_at": 1764848400, "is_test": false}],
+ "quiet_catchup": [{"at": 1764918000, "sid": "…", "folder": "docs"}]}
+```
+
+- `label` is `Mac` on macOS and `Desktop` on Linux.
+- `connected` means the Slack link exists; it is never read for this.
+- `stored_in` (optional) is `keychain` or `file`, from the secret backend, or `null` when not connected. The secret is never read for it.
+- `why` is `question`, `permission`, `blocked`, `finishes`, `catch_up`, or `idle` (logbook).
+- `wait` is in seconds.
+- A test row has `sid`, `folder`, `state` and `wait` set to `null`, and `is_test: true`.
+- `answered_at` is the first hook `state` event for that sid at or after `at` with another state.
+- `sent` covers the local day of `now`.
+
+The session objects and the `problems` list follow `spec/states-and-data.md`. `post_notification` (M5) carries the fields from `spec/notifications.md` (`id`, `thread`, `title`, `subtitle`, `body`, `category`, `sound`, `level`, `state`). The Mac app acknowledges it. If no client acknowledges within 2 seconds, the agent uses the AppleScript fallback.
 
 ## 4. Milestones
 
@@ -130,16 +191,18 @@ Each milestone is one branch `m<N>-<slug>` and one PR that can ship on its own. 
 
 ### M2 · The agent
 - **First task:** write the API additions (plan Part A item 5) into §3 of this file before any agent code.
-- **No state of its own:** on start, the agent rebuilds its schedule from the session files (`stamp = updated_at`) and today's events (pings already sent). A restart by launchd (`KeepAlive`) or systemd (`Restart=always`) therefore loses nothing. That is also the fallback once jq is gone.
+- **No state of its own:** on start, the agent rebuilds its schedule from the session files (`stamp = updated_at`), the ping ledger (`state/pings/`) and today's events (pings already sent). A restart by launchd or systemd therefore loses nothing. That is also the fallback once jq is gone.
 - **`watchkeeper agent`:**
-  - watches `sessions/` and polls `claude agents` (at most every 30 s, and only while some session is not `ended`)
+  - watches `sessions/` and polls `claude agents` at most every 30 s, only while some session is not `ended`, and (a client is subscribed, or a `snapshot` came in the last 60 s, or a live session file changed in the last 60 minutes); `refresh` polls at once (at most every 5 s)
   - keeps the list
   - schedules pings per `spec/states-and-data.md` §6: `notify_steps`, `notify_on`, folder `rules`, `quiet_all_day`, quiet-hours catch-up, mute, pause, daily cap
   - writes `ping_*` and `muted` events
   - writes logbook entries (port of `logbook.sh write`, including `logbook_summary=ai` through `claude -p`)
   - sends AppleScript or `notify-send` desktop pings and Slack webhook messages (URL from Keychain or the 0600 file)
-  - serves every op in §3 except `reply`/`answer`
+  - serves every op in §3 marked M2 (`jump` and `open_in_new_tab` come in M3, `reply` and `answer` in M9)
 - **Service:** LaunchAgent (`~/Library/LaunchAgents/io.github.nomad06.watchkeeper.plist`) or systemd user unit, installed by `install.sh`.
+  - **Restart policy (M2):** restart only after a crash or a kill, not after a clean exit (`KeepAlive` with `SuccessfulExit = false`; systemd `Restart=on-failure`, `RestartSec=2`). A second agent and a too-long socket path exit 0, and would otherwise restart forever.
+- **`agent --once` (hidden):** runs one tick, prints `signals` and exits 0. It never polls `claude agents`. It is for tests, which drive a fixed clock (`WATCHKEEPER_NOW`) through it.
 - **The hook:** if `agent.sock` answers within 50 ms, it sends `{"op":"changed","sid":…,"event":…}` instead of starting `dispatch.sh`.
 - **Done when:**
   - With a fake clock, the agent sends the same pings as `dispatch.sh` for every case in `tests/run.sh`'s notifications section, plus new cases for steps, rules, quiet days and catch-up.

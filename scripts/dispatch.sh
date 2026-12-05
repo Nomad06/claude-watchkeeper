@@ -47,6 +47,14 @@ notify_worthy() {  # notify_worthy STATE
   esac
 }
 
+claim() {  # claim SID STAMP KEY: take a step in the shared ping ledger. 1 only when it was taken already; a ledger that can't be written fails open (rule 6)
+  local file="$ROOT/state/pings/$1@$2@$3"
+  mkdir -p "$ROOT/state/pings" 2>/dev/null
+  ( set -C; printf '%s bash\n' "$(now)" >"$file" ) 2>/dev/null && return 0
+  [ -e "$file" ] && return 1
+  return 0
+}
+
 schedule() {  # schedule SID EVENT
   local sid="$1" ev="$2" f stamp state first
   safe_id "$sid" || return 0
@@ -65,6 +73,7 @@ schedule() {  # schedule SID EVENT
       fi
       ;;
     SessionEnd)
+      claim "$sid" "$stamp" e || return 0
       if [ -n "${WATCHKEEPER_SYNC:-}" ]; then echo "logbook $sid ended" >>"$WATCHKEEPER_SYNC"
       else ( set -m; nohup /bin/bash "$HERE/logbook.sh" write "$sid" ended >/dev/null 2>&1 </dev/null & ) >/dev/null 2>&1
       fi
@@ -110,6 +119,7 @@ record_send() {
   local day; day=$(date -r "$(now)" +%Y%m%d 2>/dev/null || date -d "@$(now)" +%Y%m%d)
   mkdir -p "$ROOT/state"; echo "$(now)" >>"$ROOT/state/sent-$day"
   find "$ROOT/state" -name 'sent-*' -mtime +3 -delete 2>/dev/null
+  find "$ROOT/state/pings" -type f -mtime +8 -delete 2>/dev/null
 }
 
 send() {  # send TITLE PLAIN_BODY SLACK_TEXT
@@ -132,7 +142,7 @@ message() {  # message SESSION_FILE -> prints 3 lines: title, plain body, slack 
     | (if .state == "blocked" then {icon: "⛔", what: "is blocked"}
        elif .state == "done" then {icon: "✅", what: "finished"}
        else {icon: "✋", what: "needs you"} end) as $s
-    | (if $mins >= 60 then "\($mins / 60 | floor)h\($mins % 60)m" else "\($mins)m" end) as $ago
+    | (if $mins >= 60 then "\($mins / 60 | floor)h" + (if $mins % 60 > 0 then " \($mins % 60)m" else "" end) else "\($mins)m" end) as $ago
     | (if $detail == "minimal" then null else (.mission // .mission_guess // null) end) as $mission
     | (if $detail == "minimal" then null else (.mission // null) end) as $smission   # Slack: status-line text only, never your prompt
     | (if $detail == "minimal" then null else (.next // null) end) as $next
@@ -156,6 +166,7 @@ check() {  # check SID STAMP KIND LEVEL
       notify_worthy "$state" || return 0
       [ -e "$ROOT/state/muted/$sid" ] && return 0     # muted session: no ping, no reminder
       [ -n "$(channels)" ] || return 0
+      claim "$sid" "$stamp" "n$level" || return 0
       if may_send; then
         { IFS= read -r title; IFS= read -r body; slack=$(cat); } < <(message "$f")
         send "$title" "$body" "$slack" && record_send
@@ -171,10 +182,22 @@ check() {  # check SID STAMP KIND LEVEL
       ;;
     logbook)
       case "$state" in working) return 0 ;; esac
+      claim "$sid" "$stamp" l || return 0
       if [ -n "${WATCHKEEPER_SYNC:-}" ]; then echo "logbook $sid idle" >>"$WATCHKEEPER_SYNC"
       else /bin/bash "$HERE/logbook.sh" write "$sid" idle; fi
       ;;
   esac
+}
+
+claim_cmd() {  # claim_cmd SID STAMP KEY: refuses anything that is not a ledger name
+  safe_id "$1" || return 1
+  case "$2" in ''|*[!0-9]*) return 1 ;; esac
+  case "$3" in
+    l|e) ;;
+    n*|q*) case "${3#?}" in ''|*[!0-9]*) return 1 ;; esac ;;
+    *) return 1 ;;
+  esac
+  claim "$1" "$2" "$3"
 }
 
 test_notify() {
@@ -194,8 +217,9 @@ case "${1:-}" in
   schedule)          schedule "${2:-}" "${3:-}" ;;
   watchkeeper-timer) shift; timer "$@" ;;
   check)             shift; check "$@" ;;
+  claim)             claim_cmd "${2:-}" "${3:-}" "${4:-}" ;;
   test-notify)       test_notify ;;
   pause)             mkdir -p "$ROOT/state"; echo $(( $(now) + ${2:-60} * 60 )) >"$ROOT/state/pause_until" ;;
   resume)            rm -f "$ROOT/state/pause_until" ;;
-  *)                 echo "usage: dispatch.sh schedule|check|test-notify|pause|resume" >&2; exit 2 ;;
+  *)                 echo "usage: dispatch.sh schedule|check|claim|test-notify|pause|resume" >&2; exit 2 ;;
 esac
