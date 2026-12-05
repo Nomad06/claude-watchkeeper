@@ -392,16 +392,18 @@ fn session(inp: &Inputs, base: Base, file: Option<Map<String, Value>>) -> Sessio
     }
 }
 
-/// The last non-empty component of `cwd`, else `?`.
+/// The last non-empty component of `cwd`; `None` when there is none. The one
+/// copy of this rule: callers pick their own fallback (`?`, `session`).
+pub fn folder_name(cwd: &str) -> Option<&str> {
+    cwd.split('/').rfind(|c| !c.is_empty())
+}
+
 fn folder_of(cwd: &str) -> String {
-    cwd.split('/')
-        .rfind(|c| !c.is_empty())
-        .unwrap_or("?")
-        .to_string()
+    folder_name(cwd).unwrap_or("?").to_string()
 }
 
 /// Epoch seconds as the menu reads them: a JSON integer or a digits-only string.
-fn epoch(v: Option<&Value>) -> Option<i64> {
+pub(crate) fn epoch(v: Option<&Value>) -> Option<i64> {
     match v? {
         Value::Number(n) => n.as_u64().and_then(|n| i64::try_from(n).ok()),
         Value::String(s) if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) => {
@@ -451,6 +453,15 @@ mod tests {
     use State::*;
 
     const NOW: i64 = 1_800_000_000;
+
+    #[test]
+    fn folder_name_shared() {
+        assert_eq!(folder_name("/home/u/api/"), Some("api"));
+        assert_eq!(folder_name("/home/u/api"), Some("api"));
+        assert_eq!(folder_name("/"), None);
+        assert_eq!(folder_name(""), None);
+        assert_eq!(folder_of(""), "?");
+    }
 
     struct Fx {
         _d: TempDir,
