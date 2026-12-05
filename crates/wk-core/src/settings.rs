@@ -5,6 +5,11 @@
 use crate::config::is_space;
 use crate::copy;
 use crate::steps;
+use std::io::Write;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rule {
@@ -298,6 +303,91 @@ pub fn set_in_text(text: &str, key: &str, value: &str) -> String {
     out
 }
 
+/// Sets `key` in `<root>/config` the way `watchkeeper config set` does:
+/// validate, then edit in place under the config lock. `Ok` is the stored value.
+pub fn write(root: &Path, key: &str, value: &str) -> Result<String, String> {
+    let stored = validate(key, value)?;
+    edit_file(root, "config", |text| Ok(set_in_text(text, key, &stored)))?;
+    Ok(stored)
+}
+
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Rewrites `<root>/<name>` while holding an exclusive lock on
+/// `<root>/state/<name>.lock` (mode 0600): read, `edit`, then write a temp file
+/// in the same folder with the old file's mode and rename it over the file.
+/// A missing file reads as empty. `Err` is what to tell the user.
+pub fn edit_file(
+    root: &Path,
+    name: &str,
+    edit: impl FnOnce(&str) -> Result<String, String>,
+) -> Result<(), String> {
+    let cant_write = |e: std::io::Error| format!("Can't write the {name} file: {e}");
+    let state = root.join("state");
+    std::fs::create_dir_all(&state).map_err(cant_write)?;
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(state.join(format!("{name}.lock")))
+        .map_err(cant_write)?;
+    flock(&lock)?;
+    let path = root.join(name);
+    let text = match std::fs::read(&path) {
+        Ok(b) => String::from_utf8(b)
+            .map_err(|_| format!("The {name} file is not text; left as it is"))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("Can't read the {name} file: {e}")),
+    };
+    let next = edit(&text)?;
+    // The lock goes when `lock` is dropped, after the rename.
+    replace(&path, name, &next).map_err(cant_write)
+}
+
+fn flock(f: &std::fs::File) -> Result<(), String> {
+    loop {
+        // SAFETY: a valid open descriptor; flock has no memory effects.
+        if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) } == 0 {
+            return Ok(());
+        }
+        let e = std::io::Error::last_os_error();
+        if e.kind() != std::io::ErrorKind::Interrupted {
+            return Err(format!("Can't lock the settings: {e}"));
+        }
+    }
+}
+
+/// `<name>.<pid>.<n>` next to the file, with the old file's mode, then a rename.
+fn replace(path: &Path, name: &str, text: &str) -> std::io::Result<()> {
+    // A file that is a link keeps being a link: write where it points.
+    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let mode = std::fs::metadata(&target)
+        .map(|m| m.permissions().mode() & 0o7777)
+        .ok();
+    let n = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = target.with_file_name(format!("{name}.{}.{n}", std::process::id()));
+    let _ = std::fs::remove_file(&tmp);
+    let written = (|| {
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(mode.unwrap_or(0o644))
+            .open(&tmp)?;
+        f.write_all(text.as_bytes())?;
+        if let Some(m) = mode {
+            f.set_permissions(std::fs::Permissions::from_mode(m))?;
+        }
+        f.sync_all()?;
+        std::fs::rename(&tmp, &target)
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -545,6 +635,82 @@ mod tests {
             set_in_text(t, "notify", "none"),
             format!("{t}notify=none\n")
         );
+    }
+
+    fn names(dir: &std::path::Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().into_string().unwrap())
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn write_validates_then_edits_in_place() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = crate::testutil::tempdir();
+        let path = d.path().join("config");
+        std::fs::write(&path, "# mine\nnotify=desktop\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(
+            write(d.path(), "stale_minutes", "5 6"),
+            Err("Use letters, digits and , : + . _ - only (no spaces or #)".into())
+        );
+        assert_eq!(
+            write(d.path(), "nope", "1"),
+            Err("unknown setting: nope".into())
+        );
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "# mine\nnotify=desktop\n"
+        );
+        assert_eq!(write(d.path(), "notify_after", "015"), Ok("15".into()));
+        assert_eq!(write(d.path(), "notify", "slack"), Ok("slack".into()));
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "# mine\nnotify=slack\nnotify_after=15\n"
+        );
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&path), 0o600, "the file keeps its mode");
+        assert_eq!(mode(&d.path().join("state/config.lock")), 0o600);
+        assert_eq!(names(d.path()), ["config", "state"], "no temp file left");
+        assert_eq!(names(&d.path().join("state")), ["config.lock"]);
+    }
+
+    #[test]
+    fn write_creates_the_folder() {
+        let d = crate::testutil::tempdir();
+        let root = d.path().join("new");
+        assert_eq!(write(&root, "notify_done", "1"), Ok("1".into()));
+        assert_eq!(
+            std::fs::read_to_string(root.join("config")).unwrap(),
+            "notify_done=1\n"
+        );
+    }
+
+    #[test]
+    fn concurrent_writers_keep_both_keys() {
+        for round in 0..40 {
+            let d = crate::testutil::tempdir();
+            let go = std::sync::Barrier::new(2);
+            std::thread::scope(|s| {
+                for (k, v) in [("notify_after", "5"), ("stale_minutes", "7")] {
+                    let (go, root) = (&go, d.path());
+                    s.spawn(move || {
+                        go.wait();
+                        write(root, k, v).unwrap();
+                    });
+                }
+            });
+            let cfg = crate::config::Config::load(d.path());
+            assert_eq!(
+                (cfg.get("notify_after"), cfg.get("stale_minutes")),
+                (Some("5"), Some("7")),
+                "round {round}"
+            );
+        }
     }
 
     #[test]

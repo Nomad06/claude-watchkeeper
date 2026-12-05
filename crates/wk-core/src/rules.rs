@@ -93,10 +93,10 @@ pub fn find<'a>(rules: &'a [FolderRule], folder: &str) -> Option<&'a FolderRule>
     rules.iter().find(|r| glob(&r.pattern, folder))
 }
 
-/// A rule from `{pattern, when, channels?}`; `Err` is what to tell the user.
+/// A rule from `{folder, when, channels?}`; `Err` is what to tell the user.
 pub fn from_json(v: &Value) -> Result<FolderRule, String> {
     let bad = || crate::copy::RULE_REFUSED.to_string();
-    let pattern = v.get("pattern").and_then(Value::as_str).ok_or_else(bad)?;
+    let pattern = v.get("folder").and_then(Value::as_str).ok_or_else(bad)?;
     if pattern.is_empty() || pattern.contains(|c: char| c.is_whitespace() || c == '#') {
         return Err(bad());
     }
@@ -126,6 +126,28 @@ pub fn from_json(v: &Value) -> Result<FolderRule, String> {
         when,
         channels,
     })
+}
+
+/// `{folder, when, channels}`, with `channels` null when the rule has none.
+pub fn to_json(r: &FolderRule) -> Value {
+    let channels = match &r.channels {
+        Some(chs) => Value::from(chs.iter().map(|c| c.word()).collect::<Vec<_>>()),
+        None => Value::Null,
+    };
+    serde_json::json!({
+        "folder": r.pattern,
+        "when": match r.when {
+            When::Now => "now",
+            When::Never => "never",
+        },
+        "channels": channels,
+    })
+}
+
+/// Writes `rules` over `<root>/rules`, keeping its leading comments, under
+/// the `state/rules.lock` lock. `Err` is what to tell the user.
+pub fn save(root: &Path, rules: &[FolderRule]) -> Result<(), String> {
+    crate::settings::edit_file(root, "rules", |text| Ok(render(text, rules)))
 }
 
 /// The comment lines before the first rule of `existing`, then one line per rule.
@@ -209,19 +231,28 @@ mod tests {
     #[test]
     fn from_json_checks() {
         let ok =
-            from_json(&serde_json::json!({"pattern": "api", "when": "now", "channels": ["slack"]}));
+            from_json(&serde_json::json!({"folder": "api", "when": "now", "channels": ["slack"]}));
+        let rule = FolderRule {
+            pattern: "api".into(),
+            when: When::Now,
+            channels: Some(vec![Slack]),
+        };
+        assert_eq!(ok, Ok(rule.clone()));
         assert_eq!(
-            ok,
-            Ok(FolderRule {
-                pattern: "api".into(),
-                when: When::Now,
-                channels: Some(vec![Slack])
-            })
+            to_json(&rule),
+            serde_json::json!({"folder": "api", "when": "now", "channels": ["slack"]})
+        );
+        let never = from_json(&serde_json::json!({"folder": "s*", "when": "never"})).unwrap();
+        assert_eq!(
+            to_json(&never),
+            serde_json::json!({"folder": "s*", "when": "never", "channels": null})
         );
         for v in [
-            serde_json::json!({"pattern": "a b", "when": "now"}),
-            serde_json::json!({"pattern": "a", "when": "later"}),
-            serde_json::json!({"pattern": "a", "when": "now", "channels": ["email"]}),
+            serde_json::json!({"folder": "a b", "when": "now"}),
+            serde_json::json!({"folder": "a#b", "when": "now"}),
+            serde_json::json!({"folder": "a", "when": "later"}),
+            serde_json::json!({"folder": "a", "when": "now", "channels": ["email"]}),
+            serde_json::json!({"pattern": "a", "when": "now"}),
             serde_json::json!({"when": "now"}),
         ] {
             assert_eq!(
@@ -230,6 +261,24 @@ mod tests {
                 "{v}"
             );
         }
+    }
+
+    #[test]
+    fn save_renders_under_the_lock() {
+        let d = crate::testutil::tempdir();
+        std::fs::write(d.path().join("rules"), "# mine\nold now\n").unwrap();
+        let r = vec![FolderRule {
+            pattern: "site".into(),
+            when: When::Never,
+            channels: None,
+        }];
+        save(d.path(), &r).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(d.path().join("rules")).unwrap(),
+            "# mine\nsite never\n"
+        );
+        assert!(d.path().join("state/rules.lock").exists());
+        assert_eq!(load(d.path()), r);
     }
 
     #[test]
