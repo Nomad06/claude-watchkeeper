@@ -1,3 +1,4 @@
+use crate::localtime;
 use serde_json::{Map, Value};
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -69,19 +70,10 @@ pub fn prune(root: &Path, now: i64, keep_days: u64) -> usize {
 }
 
 fn local_date(at: i64) -> String {
-    let t = at as libc::time_t;
-    // SAFETY: tm is plain data; localtime_r writes only into it.
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    let ok = unsafe { !libc::localtime_r(&t, &mut tm).is_null() };
-    if !ok {
-        return "unknown".into();
+    match localtime::local(at) {
+        Some(tm) => localtime::ymd(&tm),
+        None => "unknown".into(),
     }
-    format!(
-        "{:04}-{:02}-{:02}",
-        tm.tm_year + 1900,
-        tm.tm_mon + 1,
-        tm.tm_mday
-    )
 }
 
 #[cfg(test)]

@@ -82,7 +82,7 @@ ev SessionEnd '{"reason":"prompt_input_exit"}' >/dev/null
 check "session end" "$(st '.state + "|" + .ended_reason')" "ended|prompt_input_exit"
 
 ev Stop '{}' "../escape" >/dev/null
-check "unsafe session id ignored" "$(find "$WATCHKEEPER_DIR" "$(dirname "$WATCHKEEPER_DIR")" -name 'escape*' 2>/dev/null | wc -l | tr -d ' ')|$(find "$WATCHKEEPER_DIR" -mindepth 1 -maxdepth 1 ! -name sessions ! -name events | wc -l | tr -d ' ')" "0|0"
+check "unsafe session id ignored" "$(find "$WATCHKEEPER_DIR" "$(dirname "$WATCHKEEPER_DIR")" -name 'escape*' 2>/dev/null | wc -l | tr -d ' ')|$(find "$WATCHKEEPER_DIR" -mindepth 1 -maxdepth 1 ! -name sessions ! -name events ! -name state | wc -l | tr -d ' ')" "0|0"
 # a binary that cannot start falls back to the bash hook: still tracked, exit 0
 mkdir -p "$T/notabin"; printf '\000\001\002garbage\000' >"$T/garbage-bin"; chmod +x "$T/garbage-bin"
 for bad in "$T/notabin" "$T/garbage-bin"; do
@@ -234,7 +234,7 @@ cp "$T/fake/osascript" "$T/fake/notify-send"
 chmod +x "$T/fake/"*
 export FAKE_OUT="$T/out"; mkdir -p "$FAKE_OUT"
 run() { PATH="$T/fake:$PATH" "$@"; }
-reset_out() { rm -f "$FAKE_OUT"/* "$WATCHKEEPER_SYNC"; }
+reset_out() { rm -f "$FAKE_OUT"/* "$WATCHKEEPER_SYNC"; rm -rf "$W/state/pings"; }
 desk() { if [ "$(uname -s)" = Darwin ]; then cat "$FAKE_OUT/osascript.args" 2>/dev/null; else cat "$FAKE_OUT/notify-send.args" 2>/dev/null; fi; }
 [ "$(uname -s)" = Darwin ] || cp "$T/fake/osascript" "$T/fake/notify-send" && sed -i.bak 's/osascript.args/notify-send.args/' "$T/fake/notify-send"
 
@@ -271,7 +271,7 @@ check "slack escaping, no @channel" "$(jq -r .text "$FAKE_OUT/slack.json")" "✋
 
 reset_out; session d-1 needs-you; printf 'notify=desktop,slack\nnotify_detail=minimal\n' >"$W/config"
 WATCHKEEPER_NOW=$((S0 + 4000)) run "$D" check d-1 "$S0" notify 3
-check "minimal detail hides mission and next" "$(jq -r .text "$FAKE_OUT/slack.json")" "✋ *api* — needs you, waiting 1h6m"
+check "minimal detail hides mission and next" "$(jq -r .text "$FAKE_OUT/slack.json")" "✋ *api* — needs you, waiting 1h 6m"
 check "no reminder after the last level" "$(cat "$WATCHKEEPER_SYNC" 2>/dev/null | wc -l | tr -d ' ')" "0"
 
 reset_out; printf 'notify=desktop\nnotify_daily_max=0\n' >"$W/config"
@@ -348,6 +348,29 @@ CLAUDE_CODE_ENTRYPOINT=cli ev Stop '{"stop_hook_active":false,"last_assistant_me
 check "hook Stop sets timers" "$(grep -c 'timer h-1' "$WATCHKEEPER_SYNC")" "2"
 reset_out; ev Notification '{"message":"Claude is waiting for your input","notification_type":"idle_prompt"}' h-1 >/dev/null
 check "repeated idle notification sets none" "$(cat "$WATCHKEEPER_SYNC" 2>/dev/null | wc -l | tr -d ' ')" "0"
+
+# ---------------------------------------------------------------- ping ledger (dispatch.sh)
+reset_out; printf 'notify=desktop\n' >"$W/config"; session d-1 needs-you
+WATCHKEEPER_NOW=$((S0 + 600)) run "$D" check d-1 "$S0" notify 1
+check "a claimed step is sent once" "$(desk | grep -c 'Claude needs you')" "1"
+check "the claim holds the time" "$(cat "$W/state/pings/d-1@$S0@n1")" "$((S0 + 600)) bash"
+rm -f "$FAKE_OUT/osascript.args" "$FAKE_OUT/notify-send.args"
+WATCHKEEPER_NOW=$((S0 + 600)) run "$D" check d-1 "$S0" notify 1
+check "a claimed step is not sent again" "$(find "$FAKE_OUT" \( -name osascript.args -o -name notify-send.args \) | wc -l | tr -d ' ')" "0"
+check "a claimed step sets one timer only" "$(grep -c 'timer d-1' "$WATCHKEEPER_SYNC")" "1"
+
+reset_out; session d-1 "done"
+WATCHKEEPER_NOW=$((S0 + 3600)) run "$D" check d-1 "$S0" logbook 0
+WATCHKEEPER_NOW=$((S0 + 3600)) run "$D" check d-1 "$S0" logbook 0
+check "logbook step taken once" "$(grep -c 'logbook d-1 idle' "$WATCHKEEPER_SYNC")" "1"
+
+run "$D" claim c-9 "$S0" n1; rc1=$?
+run "$D" claim c-9 "$S0" n1; rc2=$?
+check "claim: first takes, second does not" "$rc1$rc2" "01"
+reset_out; session d-1 needs-you
+WATCHKEEPER_NOW=$((S0 + 600)) run "$D" check d-1 "$S0" notify 2
+check "each level has its own claim" "$(find "$W/state/pings" -type f -name "d-1@$S0@n2" | wc -l | tr -d ' ')" "1"
+reset_out
 
 # ---------------------------------------------------------------- logbook
 reset_out; session l-1 "done" '{"cwd": "/home/u/it'"'"'s; rm -rf ~"}'

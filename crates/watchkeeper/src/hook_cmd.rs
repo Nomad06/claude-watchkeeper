@@ -180,6 +180,15 @@ fn run_inner(event: &str) -> Option<()> {
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
     let mut new = hook::apply(&old, &input, event, now);
+    let entry = env_nonempty("CLAUDE_CODE_ENTRYPOINT").unwrap_or_else(|| "cli".into());
+    let forced = env_nonempty("WATCHKEEPER_FORCE").is_some();
+    let sdk = entry.starts_with("sdk");
+    // `apply` starts from the old file, so the mark is set or removed here.
+    if sdk && !forced {
+        new.insert("sdk".into(), Value::Bool(true));
+    } else {
+        new.remove("sdk");
+    }
     if event == "SessionStart" {
         let t = terminal_value();
         if !t.is_empty() {
@@ -212,10 +221,6 @@ fn run_inner(event: &str) -> Option<()> {
         let _ = std::fs::remove_file(paths::mute_path(&root, &sid));
     }
 
-    let entry = env_nonempty("CLAUDE_CODE_ENTRYPOINT").unwrap_or_else(|| "cli".into());
-    let forced = env_nonempty("WATCHKEEPER_FORCE").is_some();
-    let sdk = entry.starts_with("sdk");
-
     if matches!(event, "Stop" | "Notification" | "SessionEnd") && (!sdk || forced) {
         let old_json = serde_json::to_string(&old).ok()?;
         if new_json != old_json {
@@ -236,7 +241,9 @@ fn run_inner(event: &str) -> Option<()> {
         "SessionStart" => {
             let _ = std::fs::remove_file(root.join("disabled"));
             prune_old(&dir);
-            events::prune(&root, now, Config::load(&root).num("logbook_days", 30));
+            // The agent's dedup reads events up to 8 days back.
+            let keep = Config::load(&root).num("logbook_days", 30).max(8);
+            events::prune(&root, now, keep);
             if !sdk || forced {
                 out.push_str(FOOTER_RULE);
             }
