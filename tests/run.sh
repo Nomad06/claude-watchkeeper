@@ -474,6 +474,9 @@ logbook_days|30
 logbook_summary|basic
 KEYS
   cfgbin set notify slack; cfgbin set quiet_hours 22:00-07:00
+  cfgbin set notify_steps 010:desktop+slack; cfgbin set notify_on blocked,question
+  check "config set notify_steps read by conf" "$(cfgbash notify_steps '')" "10:desktop+slack"
+  check "config set notify_on read by conf" "$(cfgbash notify_on '')" "blocked,question"
   check "config set notify read by conf" "$(cfgbash notify desktop)" "slack"
   check "config set quiet_hours read by conf" "$(cfgbash quiet_hours '')" "22-7"
   check "config set keeps the comment" "$(grep -c '# both' "$CW/config")" "1"

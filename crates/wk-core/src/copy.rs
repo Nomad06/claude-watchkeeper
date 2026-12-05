@@ -72,6 +72,7 @@ pub fn doctor_chmod_fix(path: &str) -> String {
 }
 
 // `config set` refusals and `config list` descriptions for the M2 keys (spec settings.md §2, §3).
+pub const QUIET_HOURS_REFUSED: &str = "Use whole hours, like 22-8 or 22:00-08:00";
 pub const NOTIFY_ON_REFUSED: &str = "Use question, permission or blocked, separated by commas";
 pub const NOTIFY_STEPS_REFUSED: &str = "Use steps like 10:desktop,30:desktop+slack";
 pub const QUIET_ALL_DAY_REFUSED: &str = "Use days like sat,sun";

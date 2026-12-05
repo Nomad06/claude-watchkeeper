@@ -2,6 +2,7 @@
 //! how a `set` edits the config text in place. The scripts read the same
 //! file, so a value is only ever written in a form they read the same way.
 
+use crate::config::is_space;
 use crate::copy;
 use crate::steps;
 
@@ -78,8 +79,13 @@ pub fn find(key: &str) -> Option<&'static Setting> {
 const NO_QUIET: &str = "no quiet hours (e.g. 22-8)";
 
 /// `H-H` or `HH:00-HH:00`, hours 0-24 (`0-24` is all day, as `dispatch.sh` reads
-/// it), `from` not `to`.
+/// it); `None` when `from` is `to` (never quiet).
 pub fn parse_quiet(v: &str) -> Option<(u32, u32)> {
+    quiet_pair(v).filter(|(from, to)| from != to)
+}
+
+/// The two hours of `H-H` or `HH:00-HH:00`; equal hours are valid (never quiet).
+fn quiet_pair(v: &str) -> Option<(u32, u32)> {
     let (a, b) = v.split_once('-')?;
     let colons = a.ends_with(":00") && b.ends_with(":00");
     let plain_form = !a.contains(':') && !b.contains(':');
@@ -87,8 +93,7 @@ pub fn parse_quiet(v: &str) -> Option<(u32, u32)> {
         return None;
     }
     let hours = |t: &str| hour(t.strip_suffix(":00").unwrap_or(t));
-    let (from, to) = (hours(a)?, hours(b)?);
-    (from != to).then_some((from, to))
+    Some((hours(a)?, hours(b)?))
 }
 
 /// A comma list of `mon`...`sun`; index 0 is Sunday. `None` when any part is invalid.
@@ -207,9 +212,9 @@ pub fn validate(key: &str, value: &str) -> Result<String, String> {
                 Err("Use desktop, slack, desktop,slack or none".into())
             }
         }
-        Rule::QuietHours => parse_quiet(value)
+        Rule::QuietHours => quiet_pair(value)
             .map(|(from, to)| format!("{from}-{to}"))
-            .ok_or_else(|| "Use whole hours, like 22-8 or 22:00-08:00".to_string()),
+            .ok_or_else(|| copy::QUIET_HOURS_REFUSED.to_string()),
         Rule::Triggers => {
             if value
                 .split(',')
@@ -240,11 +245,6 @@ pub fn validate(key: &str, value: &str) -> Result<String, String> {
             }
         }
     }
-}
-
-/// `[[:space:]]` in the C locale, as `conf` reads it.
-fn is_space(c: char) -> bool {
-    matches!(c, ' ' | '\t' | '\n' | '\x0b' | '\x0c' | '\r')
 }
 
 /// Does `line` hold `key=` the way `conf` finds it (`^[[:space:]]*KEY[[:space:]]*=`)?
@@ -391,8 +391,8 @@ mod tests {
             validate("notify_repeat", "30,,90"),
             Err("Use whole numbers of minutes, separated by commas".to_string())
         );
-        let q = "Use whole hours, like 22-8 or 22:00-08:00";
-        for v in ["22:30-08:00", "22", "25-8", "22:00-8", "a-b", "8-8"] {
+        let q = copy::QUIET_HOURS_REFUSED;
+        for v in ["22:30-08:00", "22", "25-8", "22:00-8", "a-b"] {
             assert_eq!(validate("quiet_hours", v), Err(q.to_string()), "{v:?}");
         }
         assert_eq!(
@@ -409,7 +409,7 @@ mod tests {
             ("notify", "slack,desktop"),
             ("notify", "desktop,desktop"),
             ("notify_repeat", "90,30,30"),
-            ("quiet_hours", "8-9"),
+            ("quiet_hours", "8-8"),
         ] {
             assert_eq!(validate(k, v), Ok(v.to_string()), "{k}={v}");
         }
@@ -519,6 +519,11 @@ mod tests {
         assert_eq!(parse_quiet("22:30-8"), None);
         assert_eq!(parse_quiet("22-8"), Some((22, 8)));
         assert_eq!(parse_quiet("8-8"), None);
+        assert_eq!(validate("quiet_hours", "8-8"), Ok("8-8".into()));
+        assert_eq!(
+            validate("quiet_hours", "08:00-8:00"),
+            Err(copy::QUIET_HOURS_REFUSED.into())
+        );
     }
 
     #[test]
@@ -529,6 +534,17 @@ mod tests {
         assert_eq!(w, [false, true, false, false, false, false, false]);
         assert_eq!(parse_weekdays("weekend"), None);
         assert_eq!(parse_weekdays(""), None);
+    }
+
+    #[test]
+    fn non_ascii_space_reads_and_writes_alike() {
+        // bash `conf` does not treat U+00A0 as a space: the key is not `notify`.
+        let t = "\u{a0}notify=slack\nnotify\u{a0}=slack\n";
+        assert_eq!(crate::config::Config::parse(t).get("notify"), None);
+        assert_eq!(
+            set_in_text(t, "notify", "none"),
+            format!("{t}notify=none\n")
+        );
     }
 
     #[test]

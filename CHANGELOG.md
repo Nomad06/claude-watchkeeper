@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- New settings `notify_on` (what pings), `notify_steps` (a ping for each step, like `10:desktop,30:desktop+slack`) and `quiet_all_day` (days with no pings), plus per-folder rules in `rules`. `config list` clips a long value to fit its column.
-- `config list` now describes `quiet_hours=22:00-08:00` as "no pings from 22:00 to 08:00". `quiet_hours` with the same hour twice (like `8-8`) is now refused.
+- New settings `notify_on` (what pings), `notify_steps` (a ping for each step, like `10:desktop,30:desktop+slack`) and `quiet_all_day` (days with no pings). The agent reads them, and a per-folder `rules` file; the bash timers don't. `config list` clips a long value to fit its column.
+- `config list` now describes `quiet_hours=22:00-08:00` as "no pings from 22:00 to 08:00".
 - The installer downloads the `watchkeeper` command from the GitHub release, checks its SHA-256 and links it into `~/.local/bin`; `--uninstall` removes it. If the download or check fails, the bash scripts keep working.
 - `watchkeeper doctor` (add `--json` for scripts) checks Claude Code, jq, the plugin, the binary, the menu bar, notifications and the Slack link, and prints the command that fixes each problem. It exits 1 when a check fails.
 - `watchkeeper config list`, `get KEY` and `set KEY VALUE` read and change the 15 settings. `set` checks the value, keeps your comments, order and other lines, and writes the file in one step.

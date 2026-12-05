@@ -98,12 +98,12 @@ fn set_refused_leaves_file() {
 fn unknown_key_refused() {
     let fx = fixture();
     let before = config(&fx);
-    let (code, out, err) = run(&fx, &["config", "set", "notify_sound", "question"]);
+    let (code, out, err) = run(&fx, &["config", "set", "no_such_key", "question"]);
     assert_eq!((code, out.as_str()), (1, ""));
-    assert_eq!(err, "unknown setting: notify_sound\n");
+    assert_eq!(err, "unknown setting: no_such_key\n");
     assert_eq!(config(&fx), before);
-    let (code, _, err) = run(&fx, &["config", "get", "notify_sound"]);
-    assert_eq!((code, err.as_str()), (1, "unknown setting: notify_sound\n"));
+    let (code, _, err) = run(&fx, &["config", "get", "no_such_key"]);
+    assert_eq!((code, err.as_str()), (1, "unknown setting: no_such_key\n"));
 }
 
 #[test]

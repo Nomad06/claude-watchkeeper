@@ -97,6 +97,8 @@ Three settings for the agent (from M2):
 - `notify_steps`: a ping for each step, like `10:desktop,30:desktop+slack`. Empty means built from `notify_after` and `notify_repeat`.
 - `quiet_all_day`: days with no pings at all, like `sat,sun`.
 
+The agent (M2) reads these three and the folder `rules` file. The bash timers (`dispatch.sh`) don't: they ping by `notify_after` and `notify_repeat`.
+
 Something looks wrong? Run `watchkeeper doctor`.
 
 Counts for a status bar or a prompt come from a cache that is at most 10 s old, so they never wait for Claude Code:
