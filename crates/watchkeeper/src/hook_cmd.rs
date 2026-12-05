@@ -9,8 +9,13 @@ use wk_core::proc::{self, RunError};
 use wk_core::{client, config::Config, events, hook, paths, terminal};
 
 const PROBE: Duration = Duration::from_millis(250);
-/// How long the hook waits for the agent: connect, write and read together.
+/// The outer bound on the handoff to the agent: connect, write and read
+/// together. The hook waits `POKE_WAIT`, which is shorter, so the timer
+/// leeway macOS gives a newly started process stays inside it.
 pub const POKE_BUDGET: Duration = Duration::from_millis(50);
+/// How long the hook waits for the agent's answer (ruling R2-31).
+pub const POKE_WAIT: Duration = Duration::from_millis(35);
+const _: () = assert!(POKE_WAIT.as_millis() < POKE_BUDGET.as_millis());
 const MAX_STDIN: u64 = 16 << 20;
 const FOOTER_RULE: &str = include_str!("footer_rule.txt");
 const BLOCK: &str = "{\"decision\":\"block\",\"reason\":\"Add the session status footer line (⟦mission: …⟧ ⟦state: …⟧ ⟦next: …⟧) and nothing else.\"}\n";
@@ -286,12 +291,11 @@ fn run_inner(event: &str) -> Option<()> {
 }
 
 /// Hands the change to the agent: true only when it answers `ok: true`
-/// within `POKE_BUDGET`. Anything else (no agent, a dead socket, a hung
+/// within `POKE_WAIT`. Anything else (no agent, a dead socket, a hung
 /// agent, another answer) leaves the change to `dispatch.sh`.
 fn poke(root: &Path, sid: &str, event: &str) -> bool {
     let req = json!({"op": "changed", "id": 1, "sid": sid, "event": event});
-    client::request(root, &req, POKE_BUDGET)
-        .is_some_and(|r| r.get("ok") == Some(&Value::Bool(true)))
+    client::request(root, &req, POKE_WAIT).is_some_and(|r| r.get("ok") == Some(&Value::Bool(true)))
 }
 
 /// Bash `find -name '*.json' -mtime +7 -delete`: age of 8 days or more.

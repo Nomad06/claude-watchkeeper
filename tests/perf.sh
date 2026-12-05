@@ -5,8 +5,9 @@
 # The hook rows measure the binary alone: WATCHKEEPER_SCRIPTS is unset, so the hook
 # never starts dispatch.sh (bash, outside the hook budget). With an agent running,
 # the poke (the handoff on agent.sock) is part of the budget. With a hung agent
-# (SIGSTOP) every run waits the full 50 ms handoff: that row is a reported guard of
-# 60 ms.
+# (SIGSTOP) every run waits out the handoff: 35 ms, inside a 50 ms bound that leaves
+# room for macOS timer leeway on a new process (ruling R2-31). That row is a
+# reported guard of 60 ms.
 # The agent rows run behind the fail-closed guard (tests/guard.sh) on a short /tmp
 # data folder; every agent this script starts is continued and killed on exit.
 # Fails (exit 1) if it cannot measure; it never passes silently.
@@ -20,8 +21,8 @@ RUNS=200
 RSS_RUNS=20
 HUNG_RUNS=60         # plus its RSS runs, well under the agent's listen backlog (128)
 MAX_MS=10
-MAX_HUNG_MS=60       # the 50 ms handoff, then the fallback
-MIN_HUNG_MS=50       # a hung-agent run that waited less never reached the agent
+MAX_HUNG_MS=60       # the handoff (50 ms bound), then the fallback
+MIN_HUNG_MS=35       # the hook's wait: a hung-agent run that took less never reached the agent
 MAX_RSS=5242880      # 5 MiB
 MAX_SIZE=8388608     # 8 MiB
 MAX_BIG_RSS=50331648 # 48 MiB, for a ~10 MB last_assistant_message
@@ -281,7 +282,7 @@ PERF_RESET="$A/sessions/perf-1.json" measure "hook Stop, agent running" "$STDIN"
 check "hook Stop, agent running" "$MAX_MS" "$MAX_RSS"
 kill -0 "$agent_pid" 2>/dev/null || die "the agent died during the agent-running row"
 
-# hook Stop with the agent hung (Decision 26): every run waits the 50 ms handoff,
+# hook Stop with the agent hung (Decision 26): every run waits out the handoff,
 # then falls back. HUNG_RUNS + RSS_RUNS + 1 connections stay in the stopped agent's
 # backlog, fewer than 128, so none is refused at once.
 kill -STOP "$agent_pid" || die "could not stop the agent"

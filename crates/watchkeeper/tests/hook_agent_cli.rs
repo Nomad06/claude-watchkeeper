@@ -1,6 +1,6 @@
-//! The hook hands each change to the agent (`changed` on `agent.sock`, within
-//! 50 ms) and falls back to `dispatch.sh` when the agent is missing, dead or
-//! hung. Every agent runs through `AgentProc`; every hook, `dispatch.sh` and
+//! The hook hands each change to the agent (`changed` on `agent.sock`; it
+//! waits 35 ms, inside a 50 ms bound) and falls back to `dispatch.sh` when the
+//! agent is missing, dead or hung. Every agent runs through `AgentProc`; every hook, `dispatch.sh` and
 //! `agent --once` run goes through `Fakes::cmd` or `Fakes::env()` after
 //! `Fakes::check()` (the fail-closed guard, ruling R2-1). Layout: `{tmp}/data`
 //! is the data folder; `sync.log`, `sent.log` and `calls/` sit beside it.
@@ -15,8 +15,8 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use wk_core::client;
 
-/// `hook_cmd::POKE_BUDGET`: how long the hook waits for the agent.
-const POKE: Duration = Duration::from_millis(50);
+/// `hook_cmd::POKE_WAIT`: how long the hook waits for the agent's answer.
+const POKE_WAIT: Duration = Duration::from_millis(35);
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -279,7 +279,7 @@ fn hung_agent_falls_back() {
     let took = hook(a.fakes(), "Stop", &needs_you("s-1"));
     let s = stamp(a.fakes(), "s-1");
     assert!(
-        took >= POKE && took <= Duration::from_millis(300),
+        took >= POKE_WAIT && took <= Duration::from_millis(300),
         "{took:?}"
     );
     assert_eq!(sync_text(a.fakes()), timers("s-1", s));
