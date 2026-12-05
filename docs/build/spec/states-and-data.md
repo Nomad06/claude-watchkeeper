@@ -199,7 +199,7 @@ Surfaces must cope with a missing optional field by hiding the part that needs i
 
 ## 5. Events log (new)
 
-`events/YYYY-MM-DD.jsonl`, one JSON object per line, appended with `>>`. Keep each line under 4 KB so appends stay atomic. Keep files for `logbook_days`.
+`events/YYYY-MM-DD.jsonl`, one JSON object per line, appended with `>>`. Keep each line under 4 KB so appends stay atomic. Keep files for max(`logbook_days`, 8) days (M2: at least 8, so the agent's duplicate check never loses a file).
 
 | kind | fields | written by |
 |------|--------|-----------|
@@ -208,7 +208,7 @@ Surfaces must cope with a missing optional field by hiding the part that needs i
 | `ping_sent` | `sid`, `folder`, `stamp`, `level`, `minutes`, `state`, `wait`, `channels`, `catch_up?` (M2). `channels` lists the channels that accepted it. | agent |
 | `ping_skipped` | `sid`, `folder`, `stamp`, `level`, `why`: `paused` / `quiet_hours` / `daily_cap` / `muted` / `rule` / `failed` (M2), `catch_up?` (M2) | agent |
 | `test_sent` | `channel`, `ok` (M2) | agent |
-| `logbook` | `sid`, `stamp`, `reason` (M2: `stamp` and `reason` added) | logbook; (M2) the agent |
+| `logbook` | `sid`, `stamp`, `reason` (M2: `stamp` and `reason` added) | agent (M2) |
 | `muted` | `sid`, `on` | agent |
 | `reply_sent` | `sid`, `via`: `tui` / `menu` / `banner` (never the text) | agent (M9) |
 | `prompt_answered` | `sid`, `choice`: `allow_once` / `always_allow` / `deny` | agent (M9) |
@@ -244,7 +244,7 @@ Before M2 this lived only in `scripts/dispatch.sh` (sleeping background timers).
    - the daily cap isn't reached (`state/sent-YYYYMMDD` lines)
 
    The first one that fails skips the step, logs `ping_skipped` with its `why`, and takes the step. Muted and `never` sessions are not listed in `signals.scheduled`.
-5. **Quiet catch-up.** Skipped pings are not lost to quiet hours. When quiet hours or a quiet day end, a session that is still waiting gets **one** catch-up ping, and only if its latest step was skipped for quiet. It uses that step's channels. Mute, rules, pause and the daily cap still apply. A step that comes due exactly when quiet ends takes its place. Steps skipped for pause or the daily cap are not caught up, as in `dispatch.sh`.
+5. **Quiet catch-up.** Skipped pings are not lost to quiet hours. When quiet hours or a quiet day end, a session that is still waiting gets **one** catch-up ping, and only if its latest step was skipped for quiet. It uses that step's channels. Mute, rules, pause and the daily cap still apply. A step that comes due exactly when quiet ends takes its place. Steps skipped for pause or the daily cap are not caught up.
 6. **The logbook.** An idle entry is written at `stamp + logbook_after·60` after a `Stop`, unless the state is `working` or `ended`. An ended entry is written as soon as the state is `ended`. Each is taken once, through the ledger.
 7. **The ledger.**
    - It lives at `state/pings/<sid>@<stamp>@<key>`. The `key` is `n<level>` (a step), `q<level>` (the quiet catch-up for that step), `l` (the idle logbook entry) or `e` (the ended entry).

@@ -187,7 +187,7 @@ Each milestone is one branch `m<N>-<slug>` and one PR that can ship on its own. 
 - **First task:** write the API additions (plan Part A item 5) into §3 of this file before any agent code.
 - **No state of its own:** on start, the agent rebuilds its schedule from the session files (`stamp = updated_at`), the ping ledger (`state/pings/`) and today's events (pings already sent). A restart by launchd or systemd therefore loses nothing. That is also the fallback once jq is gone.
 - **`watchkeeper agent`:**
-  - watches `sessions/` and polls `claude agents` at most every 30 s, only while some session is not `ended` and a client is subscribed, a `snapshot` came in the last 60 s, or a live session file changed in the last 60 minutes; `refresh` polls at once (at most every 5 s)
+  - watches `sessions/` and polls `claude agents` at most every 30 s, only while some session is not `ended`, and (a client is subscribed, or a `snapshot` came in the last 60 s, or a live session file changed in the last 60 minutes); `refresh` polls at once (at most every 5 s)
   - keeps the list
   - schedules pings per `spec/states-and-data.md` §6: `notify_steps`, `notify_on`, folder `rules`, `quiet_all_day`, quiet-hours catch-up, mute, pause, daily cap
   - writes `ping_*` and `muted` events
