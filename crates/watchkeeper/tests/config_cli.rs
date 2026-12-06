@@ -43,7 +43,7 @@ fn list_json() {
     assert_eq!(code, 0);
     let v: serde_json::Value = serde_json::from_str(&out).unwrap();
     let a = v.as_array().unwrap();
-    assert_eq!(a.len(), 15);
+    assert_eq!(a.len(), 17);
     assert_eq!(
         a[10],
         serde_json::json!({

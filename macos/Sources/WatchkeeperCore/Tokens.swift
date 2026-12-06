@@ -153,6 +153,43 @@ public static let cardLabelTrackingEm: CGFloat = 0.04
         public static let sendReply: String = "⌘↵"
         public static let searchLogbook: String = "⌘F"
     }
+
+    public enum Notification {
+        public static let bannerLightBackground = Color(hex: 0xF6F5F2)
+public static let bannerLightTitle = Color(hex: 0x1C1A17)
+public static let bannerLightBody = Color(hex: 0x4A443A)
+public static let bannerLightMeta = Color(hex: 0x5E574A)
+public static let bannerLightButton = Color(hex: 0xE6E3DD)
+public static let bannerLightPrimaryButton = Color(hex: 0xF2B544)
+public static let bannerLightRadius: CGFloat = 16.0
+public static let bannerDarkBackground = Color(hex: 0x2B2925)
+public static let bannerDarkTitle = Color(hex: 0xF2F0EB)
+public static let bannerDarkBody = Color(hex: 0xC9C1AF)
+public static let bannerDarkMeta = Color(hex: 0xB5AD9C)
+public static let bannerDarkBorder = Color(hex: 0x3A3631)
+public static let appIconBackground = Color(hex: 0x1C1A17)
+public static let appIconBackgroundNS = NSColor(hex: 0x1C1A17)
+public static let appIconRadius: CGFloat = 8.0
+public static let stateTileNeedsYouBg = Color(hex: 0xFBEACB)
+public static let stateTileNeedsYouBgNS = NSColor(hex: 0xFBEACB)
+public static let stateTileNeedsYouGlyph = Color(hex: 0xD99A22)
+public static let stateTileNeedsYouGlyphNS = NSColor(hex: 0xD99A22)
+public static let stateTileBlockedBg = Color(hex: 0xFBE1DC)
+public static let stateTileBlockedBgNS = NSColor(hex: 0xFBE1DC)
+public static let stateTileBlockedGlyph = Color(hex: 0xD2553F)
+public static let stateTileBlockedGlyphNS = NSColor(hex: 0xD2553F)
+public static let stateTileDoneBg = Color(hex: 0xE2F1DE)
+public static let stateTileDoneBgNS = NSColor(hex: 0xE2F1DE)
+public static let stateTileDoneGlyph = Color(hex: 0x2F7D3A)
+public static let stateTileDoneGlyphNS = NSColor(hex: 0x2F7D3A)
+public static let stateTileNeedsYouDarkBg = Color(hex: 0x3A2B10)
+public static let stateTileNeedsYouDarkBgNS = NSColor(hex: 0x3A2B10)
+public static let stateTileNeedsYouDarkGlyph = Color(hex: 0xF2B544)
+public static let stateTileNeedsYouDarkGlyphNS = NSColor(hex: 0xF2B544)
+public static let timeSensitiveText: String = "TIME SENSITIVE"
+public static let timeSensitiveColor = Color(hex: 0x9A4A00)
+public static let timeSensitiveSize: CGFloat = 10.5
+    }
 }
 
 public extension NSColor {

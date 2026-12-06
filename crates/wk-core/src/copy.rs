@@ -108,6 +108,10 @@ pub const NOTIFY_ON_DESCRIPTION: &str = "what pings: question, permission, block
 pub const NOTIFY_STEPS_UNSET: &str = "built from notify_after and notify_repeat";
 pub const NOTIFY_STEPS_SET: &str = "minutes:channels for each ping";
 pub const QUIET_ALL_DAY_UNSET: &str = "no quiet days (e.g. sat,sun)";
+pub const NOTIFY_SOUND_REFUSED: &str =
+    "Use a system sound name (letters, digits, . _ - only) or none";
+pub const NOTIFY_SOUND_DESCRIPTION: &str = "Mac banner sound (or none)";
+pub const NATIVE_NOTIFICATIONS_DESCRIPTION: &str = "Mac app banners (auto, on, or off)";
 
 pub fn quiet_all_day_set(days: &str) -> String {
     format!("no pings all day on {days}")
