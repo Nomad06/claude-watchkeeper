@@ -37,26 +37,31 @@ pub fn render_compact(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
         Tab::Watch => {
             if state.open_sid.is_some() {
                 super::session::render_full(state, chunks[2], buf, mode);
-                render_key_bar(
+                super::render_key_bar_with_toast(
                     &[
                         ("esc", "back", false),
+                        ("^j", "jump", true),
+                        ("a", "attach", false),
                         ("l", "logbook", false),
                         ("q", "quit", false),
                     ],
+                    state.toast.as_ref(),
                     chunks[3],
                     buf,
                     mode,
                 );
             } else {
                 render_compact_watch(state, chunks[2], buf, mode);
-                render_key_bar(
+                super::render_key_bar_with_toast(
                     &[
-                        ("o", "open", true),
-                        ("/", "filter", false),
-                        ("g", "group", false),
-                        ("2", "logbook", false),
+                        ("↵", "jump", true),
+                        ("o", "open", false),
+                        ("n", "next", false),
+                        (":", "cmds", false),
+                        ("?", "help", false),
                         ("q", "quit", false),
                     ],
+                    state.toast.as_ref(),
                     chunks[3],
                     buf,
                     mode,
@@ -65,41 +70,48 @@ pub fn render_compact(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
         }
         Tab::Logbook => {
             render_compact_logbook(state, chunks[2], buf, mode);
-            render_key_bar(
+            super::render_key_bar_with_toast(
                 &[
                     ("←→", "day", false),
                     ("↑↓", "entry", false),
+                    ("↵", "resume", true),
+                    ("y", "copy", false),
                     ("1", "watch", false),
                     ("q", "quit", false),
                 ],
+                state.toast.as_ref(),
                 chunks[3],
                 buf,
                 mode,
             );
         }
-        Tab::Signals | Tab::Settings => {
-            let title = if state.tab == Tab::Signals {
-                "Signals (M7)"
-            } else {
-                "Settings (M7)"
-            };
-            Paragraph::new(vec![
-                Line::from(Span::styled(
-                    format!(" {title}"),
-                    sty(tokens::color::ACCENT, None, mode).add_modifier(Modifier::BOLD),
-                )),
-                Line::from(Span::styled(
-                    " Press 1 for Watch or 2 for Logbook.",
-                    sty(tokens::color::TEXT_MUTED, None, mode),
-                )),
-            ])
-            .render(chunks[2], buf);
-            render_key_bar(
+        Tab::Signals => {
+            super::signals::render_full(state, chunks[2], buf, mode);
+            super::render_key_bar_with_toast(
                 &[
+                    ("tab", "box", false),
+                    ("p", "pause", false),
+                    ("t", "test", false),
                     ("1", "watch", false),
-                    ("2", "logbook", false),
                     ("q", "quit", false),
                 ],
+                state.toast.as_ref(),
+                chunks[3],
+                buf,
+                mode,
+            );
+        }
+        Tab::Settings => {
+            super::settings::render_full(state, chunks[2], buf, mode);
+            super::render_key_bar_with_toast(
+                &[
+                    ("↑↓", "row", false),
+                    ("↵", "edit", true),
+                    ("d", "default", false),
+                    ("r", "recheck", false),
+                    ("q", "quit", false),
+                ],
+                state.toast.as_ref(),
                 chunks[3],
                 buf,
                 mode,

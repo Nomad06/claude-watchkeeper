@@ -2,11 +2,14 @@
 
 pub mod compact;
 pub mod logbook;
+pub mod overlay;
 pub mod session;
+pub mod settings;
+pub mod signals;
 pub mod watch;
 
 use crate::model::{format_hhmmss, ChannelItem};
-use crate::state::{AppState, Tab};
+use crate::state::{AppState, InputMode, Tab};
 use crate::tokens::{self, ColorMode};
 use ratatui::{
     buffer::Buffer,
@@ -153,11 +156,13 @@ pub fn render(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
 
     if area.width < tokens::layout::COMPACT_MIN_COLS {
         compact::render_narrow(state, area, buf, mode);
+        render_active_overlay(state, area, buf, mode);
         return;
     }
 
     if area.width < tokens::layout::FULL_TABLE_MIN_COLS {
         compact::render_compact(state, area, buf, mode);
+        render_active_overlay(state, area, buf, mode);
         return;
     }
 
@@ -173,68 +178,86 @@ pub fn render(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
 
     render_tab_bar(state, chunks[0], buf, mode);
 
-    match state.tab {
+    let key_items: &[(&str, &str, bool)] = match state.tab {
         Tab::Watch => {
             if state.open_sid.is_some() {
                 session::render_full(state, chunks[1], buf, mode);
-                render_key_bar(
-                    &[
-                        ("esc", "back", false),
-                        ("↑↓", "scroll", false),
-                        ("l", "logbook", false),
-                        ("q", "quit", false),
-                    ],
-                    chunks[2],
-                    buf,
-                    mode,
-                );
+                &[
+                    ("esc", "back", false),
+                    ("↑↓", "scroll", false),
+                    ("^j", "jump", true),
+                    ("a", "attach", false),
+                    ("y", "resume", false),
+                    ("m", "mute", false),
+                    ("l", "logbook", false),
+                    ("?", "help", false),
+                    ("q", "quit", false),
+                ]
             } else {
                 watch::render_full(state, chunks[1], buf, mode);
-                render_key_bar(
-                    &[
-                        ("↑↓", "move", false),
-                        ("o", "open", true),
-                        ("/", "filter", false),
-                        ("g", "group", false),
-                        ("2", "logbook", false),
-                        ("q", "quit", false),
-                    ],
-                    chunks[2],
-                    buf,
-                    mode,
-                );
+                &[
+                    ("↑↓", "move", false),
+                    ("↵", "jump", true),
+                    ("o", "open", false),
+                    ("n", "next", false),
+                    ("/", "filter", false),
+                    ("g", "group", false),
+                    ("p", "pause", false),
+                    ("m", "mute", false),
+                    (":", "cmds", false),
+                    ("?", "help", false),
+                    ("q", "quit", false),
+                ]
             }
         }
         Tab::Logbook => {
             logbook::render_full(state, chunks[1], buf, mode);
-            render_key_bar(
-                &[
-                    ("←→", "day", false),
-                    ("↑↓", "entry", false),
-                    ("/", "filter", false),
-                    ("1", "watch", false),
-                    ("q", "quit", false),
-                ],
-                chunks[2],
-                buf,
-                mode,
-            );
+            &[
+                ("←→", "day", false),
+                ("↑↓", "entry", false),
+                ("↵", "resume", true),
+                ("y", "copy", false),
+                ("o", "open file", false),
+                ("/", "search", false),
+                (":", "cmds", false),
+                ("q", "quit", false),
+            ]
         }
-        Tab::Signals | Tab::Settings => {
-            render_readonly_tab(state, chunks[1], buf, mode);
-            render_key_bar(
-                &[
-                    ("1", "watch", false),
-                    ("2", "logbook", false),
-                    ("3", "signals", false),
-                    ("4", "settings", false),
-                    ("q", "quit", false),
-                ],
-                chunks[2],
-                buf,
-                mode,
-            );
+        Tab::Signals => {
+            signals::render_full(state, chunks[1], buf, mode);
+            &[
+                ("tab", "next box", false),
+                ("space", "toggle", false),
+                ("p", "pause 1h", false),
+                ("t", "test", false),
+                ("d", "when done", false),
+                ("s", "Slack setup", false),
+                ("4", "settings", false),
+                ("q", "quit", false),
+            ]
         }
+        Tab::Settings => {
+            settings::render_full(state, chunks[1], buf, mode);
+            &[
+                ("↑↓", "setting", false),
+                ("↵", "edit / save", true),
+                ("esc", "cancel", false),
+                ("d", "default", false),
+                ("o", "open file", false),
+                ("r", "recheck", false),
+                ("q", "quit", false),
+            ]
+        }
+    };
+    render_key_bar_with_toast(key_items, state.toast.as_ref(), chunks[2], buf, mode);
+    render_active_overlay(state, area, buf, mode);
+}
+
+fn render_active_overlay(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
+    match state.mode {
+        InputMode::Palette => overlay::render_palette(state, area, buf, mode),
+        InputMode::Help => overlay::render_help(state, area, buf, mode),
+        _ => {}
     }
 }
 
@@ -304,74 +327,41 @@ pub fn render_tab_bar(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
 }
 
 pub fn render_key_bar(items: &[(&str, &str, bool)], area: Rect, buf: &mut Buffer, mode: ColorMode) {
+    render_key_bar_with_toast(items, None, area, buf, mode);
+}
+
+pub fn render_key_bar_with_toast(
+    items: &[(&str, &str, bool)],
+    toast: Option<&(String, bool)>,
+    area: Rect,
+    buf: &mut Buffer,
+    mode: ColorMode,
+) {
     fill_rect(buf, area, bg_style(tokens::color::BAR, mode));
     let mut spans = vec![Span::styled(" ", bg_style(tokens::color::BAR, mode))];
     for (k, label, accent) in items {
         spans.extend(chip(k, label, mode, *accent));
     }
-    Paragraph::new(Line::from(spans)).render(area, buf);
-}
-
-fn render_readonly_tab(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
-    let inner = Rect {
-        x: area.x + 2,
-        y: area.y + 1,
-        width: area.width.saturating_sub(4),
-        height: area.height.saturating_sub(2),
-    };
-    let title = match state.tab {
-        Tab::Signals => " Signals (actions arrive in M7) ",
-        Tab::Settings => " Settings & Doctor (actions arrive in M7) ",
-        _ => "",
-    };
-    let block = boxed_block(
-        Span::styled(title, sty(tokens::color::ACCENT, None, mode)),
-        tokens::color::BORDER,
-        Some(tokens::color::SURFACE),
-        mode,
-    );
-    let content_area = block.inner(inner);
-    block.render(inner, buf);
-
-    let sig = &state.data.signals;
-    let mut lines = Vec::new();
-    match state.tab {
-        Tab::Signals => {
-            lines.push(Line::from(vec![
-                Span::styled("channels   ", sty(tokens::color::TEXT_DIM, None, mode)),
-                Span::styled(
-                    channels_summary(&sig.channels),
-                    sty(tokens::color::TEXT, None, mode),
-                ),
-            ]));
-            lines.push(Line::from(vec![
-                Span::styled("quota      ", sty(tokens::color::TEXT_DIM, None, mode)),
-                Span::styled(
-                    format!("{}/{} sent today", sig.sent_today, sig.daily_max),
-                    sty(tokens::color::TEXT, None, mode),
-                ),
-            ]));
-            if !state.data.problems.is_empty() {
-                lines.push(Line::default());
-                for p in &state.data.problems {
-                    lines.push(Line::from(vec![
-                        Span::styled("! ", sty(tokens::color::BLOCKED, None, mode)),
-                        Span::styled(p.title.clone(), sty(tokens::color::TEXT, None, mode)),
-                    ]));
-                }
-            }
+    if let Some((msg, is_err)) = toast {
+        let used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
+        let avail = usize::from(area.width).saturating_sub(used + 2);
+        if avail >= 6 {
+            let txt = truncate_chars(msg, avail);
+            let gap = usize::from(area.width).saturating_sub(used + txt.chars().count() + 1);
+            spans.push(Span::styled(
+                " ".repeat(gap),
+                bg_style(tokens::color::BAR, mode),
+            ));
+            let col = if *is_err {
+                tokens::color::BLOCKED
+            } else {
+                tokens::color::ACCENT
+            };
+            spans.push(Span::styled(
+                format!("{txt} "),
+                sty(col, Some(tokens::color::BAR), mode),
+            ));
         }
-        Tab::Settings => {
-            lines.push(Line::from(Span::styled(
-                "Interactive settings editor and doctor checks arrive in M7.",
-                sty(tokens::color::TEXT_MUTED, None, mode),
-            )));
-            lines.push(Line::from(Span::styled(
-                "Run `watchkeeper config list` or `watchkeeper doctor` from your shell today.",
-                sty(tokens::color::TEXT_DIM, None, mode),
-            )));
-        }
-        _ => {}
     }
-    Paragraph::new(lines).render(content_area, buf);
+    Paragraph::new(Line::from(spans)).render(area, buf);
 }
