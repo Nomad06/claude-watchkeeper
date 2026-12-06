@@ -11,7 +11,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private let client = UnixAgentClient()
     private lazy var model = AppModel(client: client)
+    private lazy var settingsModel = SettingsModel(client: client, appModel: model)
     private lazy var panelController = PanelController(model: model)
+    private lazy var settingsWindowController = SettingsWindowController(settingsModel: settingsModel, appModel: model)
+    private var notificationDriver: UserNotificationDriver?
     private var hotKeyManager: HotKeyManager?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -29,14 +32,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
 
+        let driver = UserNotificationDriver(
+            appModel: model,
+            settingsModel: settingsModel,
+            onShowPanel: { [weak self] _ in
+                guard let self else { return }
+                if !self.panelController.isOpen {
+                    self.panelController.open(anchoredTo: self.statusItem?.button)
+                }
+            }
+        )
+        driver.configure()
+        self.notificationDriver = driver
+
         model.onRequestClose = { [weak self] in
             self?.panelController.close()
         }
         model.onOpenSettings = { [weak self] in
-            self?.openSettingsPlaceholder()
+            self?.openSettingsWindow()
         }
         model.onOpenInTerminal = { [weak self] program in
             self?.openTerminal(program: program)
+        }
+        model.onPostNotification = { [weak self] banner in
+            self?.notificationDriver?.post(banner: banner)
+        }
+        model.onDismissNotification = { [weak self] id in
+            self?.notificationDriver?.dismiss(id: id)
         }
 
         Publishers.CombineLatest3(model.$snapshot, model.$now, model.$agentReachable)
@@ -53,6 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         updateStatusItem()
         model.start()
+        Task { await settingsModel.loadAll() }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -154,15 +177,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func menuOpenSettings() {
-        openSettingsPlaceholder()
+        openSettingsWindow()
     }
 
     @objc private func menuQuit() {
         NSApp.terminate(nil)
     }
 
-    private func openSettingsPlaceholder() {
-        model.showToast("Settings window arrives in M5 (use `watchkeeper tui` for now)")
+    private func openSettingsWindow() {
+        if panelController.isOpen {
+            panelController.close()
+        }
+        settingsWindowController.show()
     }
 
     private func openTerminal(program: String?) {
