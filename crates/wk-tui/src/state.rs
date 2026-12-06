@@ -156,6 +156,11 @@ impl AppState {
                 self.logbook_after = after_min;
                 self.clamp_selections();
             }
+            SourceEvent::Settings(_)
+            | SourceEvent::Doctor { .. }
+            | SourceEvent::DataStats(_)
+            | SourceEvent::ActionFeedback { .. }
+            | SourceEvent::ConfigError { .. } => {}
         }
     }
 
@@ -557,6 +562,7 @@ mod tests {
                 }],
                 slack_connected: false,
                 slack_channel: None,
+                ..Default::default()
             },
             problems: vec![],
         };

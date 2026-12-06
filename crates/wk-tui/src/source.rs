@@ -1,10 +1,12 @@
-//! Background agent subscription with seamless direct-file fallback.
+//! Background agent subscription with seamless direct-file fallback & M7 action handlers.
 
+use crate::clipboard::{self, CopyResult};
 use crate::model::{
-    self, format_ymd, parse_history, parse_logbook_entries, parse_logbook_range, parse_problems,
-    parse_sessions, parse_signals, parse_snapshot, parse_transcript_tail, shift_ymd, AppData,
-    HistorySegmentItem, LogbookDayItem, LogbookEntryItem, ProblemItem, SessionItem, SignalsItem,
-    TranscriptTurnItem,
+    self, format_ymd, parse_config_list, parse_data_stats, parse_doctor, parse_history,
+    parse_logbook_entries, parse_logbook_range, parse_problems, parse_sessions, parse_signals,
+    parse_snapshot, parse_transcript_tail, shift_ymd, AppData, DataStatsItem, DoctorCheckItem,
+    HistorySegmentItem, LogbookDayItem, LogbookEntryItem, ProblemItem, SessionItem, SettingItem,
+    SignalsItem, TranscriptTurnItem,
 };
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
@@ -17,9 +19,10 @@ use std::sync::{
 };
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
-use wk_core::{client, config::Config};
+use wk_core::{client, config::Config, jump, paths, proc, settings};
 
 const AGENT_BUDGET: Duration = Duration::from_millis(300);
+const ACTION_BUDGET: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone)]
 pub enum SourceEvent {
@@ -41,13 +44,37 @@ pub enum SourceEvent {
         days_kept: u64,
         after_min: u64,
     },
+    Settings(Vec<SettingItem>),
+    Doctor {
+        checked_at: i64,
+        checks: Vec<DoctorCheckItem>,
+    },
+    DataStats(DataStatsItem),
+    ActionFeedback {
+        message: String,
+        is_error: bool,
+    },
+    ConfigError {
+        key: String,
+        message: String,
+    },
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SourceCmd {
     LoadDetail(String),
     LoadLogbook(String),
+    LoadSettings,
+    RunDoctor,
     Refresh,
+    Jump(String),
+    ToggleMute { sid: String, on: bool },
+    TogglePause { pause: bool },
+    ResumeInNewTab { sid: String, resume_cmd: String },
+    TestNotify { channel: String },
+    ConfigSet { key: String, value: String },
+    ConfigReset { key: String },
+    OpenFile(String),
 }
 
 pub struct LiveSource {
@@ -161,6 +188,328 @@ pub fn load_logbook(
     model::load_logbook_from_files(root, date, now, tz_offset)
 }
 
+pub fn load_settings(root: &Path) -> Vec<SettingItem> {
+    if let Some(rep) = client::request(root, &json!({"op": "config_list", "id": 30}), AGENT_BUDGET)
+    {
+        if rep.get("ok").and_then(Value::as_bool) == Some(true) {
+            return parse_config_list(&rep);
+        }
+    }
+    model::load_settings_from_files(root)
+}
+
+pub fn load_data_stats(root: &Path) -> DataStatsItem {
+    if let Some(rep) = client::request(root, &json!({"op": "data_stats", "id": 31}), AGENT_BUDGET) {
+        if rep.get("ok").and_then(Value::as_bool) == Some(true) {
+            return parse_data_stats(&rep);
+        }
+    }
+    model::load_data_stats_from_files(root)
+}
+
+fn push_snapshot(root: &Path, tx: &Sender<SourceEvent>, now: i64) {
+    if let Some(snap) = client::request(root, &json!({"op": "snapshot", "id": 2}), AGENT_BUDGET) {
+        if snap.get("ok").and_then(Value::as_bool) == Some(true) {
+            let _ = tx.send(SourceEvent::Snapshot(parse_snapshot(&snap)));
+            return;
+        }
+    }
+    let _ = tx.send(SourceEvent::Snapshot(model::load_from_files(root, now)));
+}
+
+fn feedback(tx: &Sender<SourceEvent>, message: impl Into<String>, is_error: bool) {
+    let _ = tx.send(SourceEvent::ActionFeedback {
+        message: message.into(),
+        is_error,
+    });
+}
+
+fn copy_feedback_label(res: CopyResult, item: &str) -> (&'static str, String) {
+    match res {
+        CopyResult::Local => ("", format!("Copied {item}")),
+        CopyResult::Osc52 => ("", format!("Copied {item} via OSC 52")),
+        CopyResult::Failed => ("err", format!("Couldn't copy {item}")),
+    }
+}
+
+fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
+    let now = wk_core::now();
+    match cmd {
+        SourceCmd::LoadDetail(sid) => {
+            let (history, turns) = load_detail(root, &sid, now, None);
+            let _ = tx.send(SourceEvent::Detail {
+                sid,
+                history,
+                turns,
+            });
+        }
+        SourceCmd::LoadLogbook(date) => {
+            let (entries, range, path, days_kept, after_min) = load_logbook(root, &date, now, None);
+            let _ = tx.send(SourceEvent::Logbook {
+                date,
+                entries,
+                range,
+                path,
+                days_kept,
+                after_min,
+            });
+        }
+        SourceCmd::LoadSettings => {
+            let _ = tx.send(SourceEvent::Settings(load_settings(root)));
+            let _ = tx.send(SourceEvent::DataStats(load_data_stats(root)));
+        }
+        SourceCmd::RunDoctor => {
+            if let Some(rep) =
+                client::request(root, &json!({"op": "doctor", "id": 32}), ACTION_BUDGET)
+            {
+                if rep.get("ok").and_then(Value::as_bool) == Some(true) {
+                    let (checked_at, checks) = parse_doctor(&rep);
+                    let _ = tx.send(SourceEvent::Doctor { checked_at, checks });
+                    let _ = tx.send(SourceEvent::DataStats(load_data_stats(root)));
+                    let _ = tx.send(SourceEvent::Settings(load_settings(root)));
+                    feedback(tx, "Doctor checks updated", false);
+                    return;
+                }
+            }
+            feedback(
+                tx,
+                "Run `watchkeeper doctor` in shell (agent stopped)",
+                false,
+            );
+        }
+        SourceCmd::Refresh => {
+            push_snapshot(root, tx, now);
+        }
+        SourceCmd::Jump(sid) => {
+            if let Some(rep) = client::request(
+                root,
+                &json!({"op": "jump", "id": 40, "sid": sid}),
+                ACTION_BUDGET,
+            ) {
+                if rep.get("ok").and_then(Value::as_bool) == Some(true) {
+                    let app = rep.get("app").and_then(Value::as_str).unwrap_or("terminal");
+                    let copied = rep.get("copied").and_then(Value::as_bool).unwrap_or(false);
+                    let msg = if copied {
+                        format!("Opened {app}; attach command copied")
+                    } else {
+                        format!("Jumped to {app}")
+                    };
+                    feedback(tx, msg, false);
+                    return;
+                }
+                let err = rep
+                    .get("message")
+                    .or_else(|| rep.get("error"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("Couldn't jump");
+                feedback(tx, err, true);
+                return;
+            }
+            // Direct fallback when agent is stopped.
+            let data = model::load_from_files(root, now);
+            if let Some(s) = data.sessions.into_iter().find(|x| x.sid == sid) {
+                if let Some(attach) = s.attach_cmd {
+                    let res = clipboard::copy_to_clipboard(&attach);
+                    let (tag, msg) = copy_feedback_label(res, &attach);
+                    feedback(tx, msg, tag == "err");
+                    return;
+                }
+            }
+            feedback(tx, "Couldn't jump (agent stopped)", true);
+        }
+        SourceCmd::ToggleMute { sid, on } => {
+            let sent = client::request(
+                root,
+                &json!({"op": "mute", "id": 41, "sid": sid, "on": on}),
+                AGENT_BUDGET,
+            )
+            .is_some_and(|r| r.get("ok").and_then(Value::as_bool) == Some(true));
+            if !sent {
+                let mp = paths::mute_path(root, &sid);
+                let res = if on {
+                    mp.parent()
+                        .map_or(Ok(()), std::fs::create_dir_all)
+                        .and_then(|()| std::fs::write(&mp, b""))
+                } else {
+                    match std::fs::remove_file(&mp) {
+                        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                        _ => Ok(()),
+                    }
+                };
+                if res.is_err() {
+                    feedback(tx, "Couldn't update mute file", true);
+                    return;
+                }
+            }
+            push_snapshot(root, tx, now);
+            feedback(
+                tx,
+                if on {
+                    "Session muted"
+                } else {
+                    "Session unmuted"
+                },
+                false,
+            );
+        }
+        SourceCmd::TogglePause { pause } => {
+            let req = if pause {
+                json!({"op": "pause", "id": 42, "minutes": 60})
+            } else {
+                json!({"op": "resume", "id": 42})
+            };
+            let sent = client::request(root, &req, AGENT_BUDGET)
+                .is_some_and(|r| r.get("ok").and_then(Value::as_bool) == Some(true));
+            if !sent {
+                let p = root.join("state/pause_until");
+                let res = if pause {
+                    let until = now + 3600;
+                    p.parent()
+                        .map_or(Ok(()), std::fs::create_dir_all)
+                        .and_then(|()| std::fs::write(&p, format!("{until}\n")))
+                } else {
+                    match std::fs::remove_file(&p) {
+                        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                        _ => Ok(()),
+                    }
+                };
+                if res.is_err() {
+                    feedback(tx, "Couldn't save pause state", true);
+                    return;
+                }
+            }
+            push_snapshot(root, tx, now);
+            feedback(
+                tx,
+                if pause {
+                    "Paused pings for 1 hour"
+                } else {
+                    "Resumed pings"
+                },
+                false,
+            );
+        }
+        SourceCmd::ResumeInNewTab { sid, resume_cmd } => {
+            if let Some(rep) = client::request(
+                root,
+                &json!({"op": "open_in_new_tab", "id": 43, "sid": sid}),
+                ACTION_BUDGET,
+            ) {
+                if rep.get("ok").and_then(Value::as_bool) == Some(true) {
+                    let method = rep.get("method").and_then(Value::as_str).unwrap_or("tab");
+                    feedback(tx, format!("Opened in new {method}"), false);
+                    return;
+                }
+            }
+            let res = clipboard::copy_to_clipboard(&resume_cmd);
+            let (tag, msg) = copy_feedback_label(res, "resume command");
+            feedback(tx, msg, tag == "err");
+        }
+        SourceCmd::TestNotify { channel } => {
+            if let Some(rep) = client::request(
+                root,
+                &json!({"op": "test_notify", "id": 44, "channel": channel}),
+                ACTION_BUDGET,
+            ) {
+                if rep.get("ok").and_then(Value::as_bool) == Some(true) {
+                    feedback(tx, format!("Sent {channel} test notification"), false);
+                    push_snapshot(root, tx, now);
+                } else {
+                    let err = rep
+                        .get("message")
+                        .or_else(|| rep.get("error"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("Test notification failed");
+                    feedback(tx, err, true);
+                }
+            } else {
+                feedback(tx, "Agent not running; couldn't send test", true);
+            }
+        }
+        SourceCmd::ConfigSet { key, value } => {
+            let reply = client::request(
+                root,
+                &json!({"op": "config_set", "id": 45, "key": key, "value": value}),
+                AGENT_BUDGET,
+            );
+            if let Some(rep) = reply {
+                if rep.get("ok").and_then(Value::as_bool) == Some(true) {
+                    let _ = tx.send(SourceEvent::Settings(load_settings(root)));
+                    push_snapshot(root, tx, now);
+                    feedback(tx, format!("Saved {key}"), false);
+                } else {
+                    let msg = rep
+                        .get("message")
+                        .or_else(|| rep.get("error"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("Invalid setting value")
+                        .to_string();
+                    let _ = tx.send(SourceEvent::ConfigError { key, message: msg });
+                }
+                return;
+            }
+            match settings::write(root, &key, &value) {
+                Ok(_) => {
+                    let _ = tx.send(SourceEvent::Settings(load_settings(root)));
+                    push_snapshot(root, tx, now);
+                    feedback(tx, format!("Saved {key}"), false);
+                }
+                Err(msg) => {
+                    let _ = tx.send(SourceEvent::ConfigError { key, message: msg });
+                }
+            }
+        }
+        SourceCmd::ConfigReset { key } => {
+            let reply = client::request(
+                root,
+                &json!({"op": "config_reset", "id": 46, "key": key}),
+                AGENT_BUDGET,
+            );
+            if let Some(rep) = reply {
+                if rep.get("ok").and_then(Value::as_bool) == Some(true) {
+                    let _ = tx.send(SourceEvent::Settings(load_settings(root)));
+                    push_snapshot(root, tx, now);
+                    feedback(tx, format!("Reset {key} to default"), false);
+                } else {
+                    feedback(tx, format!("Couldn't reset {key}"), true);
+                }
+                return;
+            }
+            if let Some(st) = settings::find(&key) {
+                match settings::write(root, &key, st.default) {
+                    Ok(_) => {
+                        let _ = tx.send(SourceEvent::Settings(load_settings(root)));
+                        push_snapshot(root, tx, now);
+                        feedback(tx, format!("Reset {key} to default"), false);
+                    }
+                    Err(msg) => feedback(tx, msg, true),
+                }
+            }
+        }
+        SourceCmd::OpenFile(path) => {
+            let host = jump::Host::here();
+            let opener = if host.mac { "open" } else { "xdg-open" };
+            let ok = proc::run_spec(
+                &proc::Spec {
+                    program: opener,
+                    args: &[&path],
+                    stdin: None,
+                    cwd: None,
+                    env: &[],
+                    quiet: true,
+                },
+                Duration::from_secs(2),
+            )
+            .is_ok();
+            if ok {
+                feedback(tx, format!("Opened {path}"), false);
+            } else {
+                feedback(tx, path, false);
+            }
+        }
+    }
+}
+
 fn try_subscribe(root: &Path) -> Option<(BufReader<UnixStream>, UnixStream)> {
     let sock = client::sock_path(root);
     let stream = UnixStream::connect(sock).ok()?;
@@ -175,40 +524,7 @@ fn try_subscribe(root: &Path) -> Option<(BufReader<UnixStream>, UnixStream)> {
 
 fn handle_cmds(root: &Path, tx: &Sender<SourceEvent>, cmd_rx: &Receiver<SourceCmd>) {
     while let Ok(cmd) = cmd_rx.try_recv() {
-        let now = wk_core::now();
-        match cmd {
-            SourceCmd::LoadDetail(sid) => {
-                let (history, turns) = load_detail(root, &sid, now, None);
-                let _ = tx.send(SourceEvent::Detail {
-                    sid,
-                    history,
-                    turns,
-                });
-            }
-            SourceCmd::LoadLogbook(date) => {
-                let (entries, range, path, days_kept, after_min) =
-                    load_logbook(root, &date, now, None);
-                let _ = tx.send(SourceEvent::Logbook {
-                    date,
-                    entries,
-                    range,
-                    path,
-                    days_kept,
-                    after_min,
-                });
-            }
-            SourceCmd::Refresh => {
-                if let Some(snap) =
-                    client::request(root, &json!({"op": "snapshot", "id": 2}), AGENT_BUDGET)
-                {
-                    if snap.get("ok").and_then(Value::as_bool) == Some(true) {
-                        let _ = tx.send(SourceEvent::Snapshot(parse_snapshot(&snap)));
-                        continue;
-                    }
-                }
-                let _ = tx.send(SourceEvent::Snapshot(model::load_from_files(root, now)));
-            }
-        }
+        execute_cmd(root, tx, cmd);
     }
 }
 
@@ -218,7 +534,6 @@ fn run_loop(
     cmd_rx: Receiver<SourceCmd>,
     stop: Arc<AtomicBool>,
 ) {
-    // Immediate initial load from agent or direct files so first paint is instant.
     let now = wk_core::now();
     if let Some(snap) = client::request(&root, &json!({"op": "snapshot", "id": 1}), AGENT_BUDGET) {
         if snap.get("ok").and_then(Value::as_bool) == Some(true) {
@@ -243,6 +558,8 @@ fn run_loop(
         days_kept,
         after_min,
     });
+    let _ = tx.send(SourceEvent::Settings(load_settings(&root)));
+    let _ = tx.send(SourceEvent::DataStats(load_data_stats(&root)));
 
     while !stop.load(Ordering::Relaxed) {
         handle_cmds(&root, &tx, &cmd_rx);
@@ -294,7 +611,6 @@ fn run_loop(
                 }
             }
         } else {
-            // Direct-file polling fallback every 2s until the agent socket comes back.
             let _ = tx.send(SourceEvent::Connected(false));
             let next_poll = Instant::now() + Duration::from_secs(2);
             while !stop.load(Ordering::Relaxed) && Instant::now() < next_poll {

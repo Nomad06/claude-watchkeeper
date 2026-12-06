@@ -1,5 +1,6 @@
 //! Full-screen terminal app (`watchkeeper`), read-only (M6).
 
+pub mod clipboard;
 pub mod model;
 pub mod render;
 pub mod source;

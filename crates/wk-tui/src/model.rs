@@ -12,7 +12,7 @@ use wk_core::{
     logbook, paths,
     problems::Problem,
     sessions::{self, State},
-    steps, transcript,
+    settings, steps, transcript,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -180,6 +180,36 @@ pub struct ChannelItem {
     pub on: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScheduledItem {
+    pub at: i64,
+    pub sid: String,
+    pub folder: String,
+    pub kind: String,
+    pub level: u32,
+    pub minutes: u64,
+    pub why: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SentItem {
+    pub at: i64,
+    pub sid: Option<String>,
+    pub folder: Option<String>,
+    pub state: Option<String>,
+    pub wait: Option<i64>,
+    pub channels: Vec<String>,
+    pub answered_at: Option<i64>,
+    pub is_test: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CatchupItem {
+    pub at: i64,
+    pub sid: String,
+    pub folder: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SignalsItem {
     pub paused_until: Option<i64>,
@@ -189,6 +219,43 @@ pub struct SignalsItem {
     pub channels: Vec<ChannelItem>,
     pub slack_connected: bool,
     pub slack_channel: Option<String>,
+    pub last_test_at: Option<i64>,
+    pub scheduled: Vec<ScheduledItem>,
+    pub sent: Vec<SentItem>,
+    pub quiet_catchup: Vec<CatchupItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingItem {
+    pub key: String,
+    pub value: String,
+    pub default: String,
+    pub group: String,
+    pub description: String,
+    pub changed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DoctorCheckItem {
+    pub id: String,
+    pub ok: bool,
+    pub level: String,
+    pub title: String,
+    pub detail: String,
+    pub fix_command: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DataFolderItem {
+    pub name: String,
+    pub files: u64,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DataStatsItem {
+    pub folders: Vec<DataFolderItem>,
+    pub total_bytes: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -528,6 +595,74 @@ pub fn parse_signals(v: &Value) -> SignalsItem {
                 .collect()
         })
         .unwrap_or_default();
+    let scheduled = v
+        .get("scheduled")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|r| {
+                    Some(ScheduledItem {
+                        at: r.get("at").and_then(Value::as_i64)?,
+                        sid: r.get("sid").and_then(Value::as_str)?.to_string(),
+                        folder: clean_opt(r.get("folder")).unwrap_or_default(),
+                        kind: r
+                            .get("kind")
+                            .and_then(Value::as_str)
+                            .unwrap_or("ping")
+                            .to_string(),
+                        level: r.get("level").and_then(Value::as_u64).unwrap_or(1) as u32,
+                        minutes: r.get("minutes").and_then(Value::as_u64).unwrap_or(10),
+                        why: clean_opt(r.get("why")).unwrap_or_default(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let sent = v
+        .get("sent")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|r| {
+                    let channels = r
+                        .get("channels")
+                        .and_then(Value::as_array)
+                        .map(|chs| {
+                            chs.iter()
+                                .filter_map(Value::as_str)
+                                .map(str::to_string)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    Some(SentItem {
+                        at: r.get("at").and_then(Value::as_i64)?,
+                        sid: clean_opt(r.get("sid")),
+                        folder: clean_opt(r.get("folder")),
+                        state: clean_opt(r.get("state")),
+                        wait: r.get("wait").and_then(Value::as_i64),
+                        channels,
+                        answered_at: r.get("answered_at").and_then(Value::as_i64),
+                        is_test: r.get("is_test").and_then(Value::as_bool).unwrap_or(false),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let quiet_catchup = v
+        .get("quiet_catchup")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|r| {
+                    Some(CatchupItem {
+                        at: r.get("at").and_then(Value::as_i64)?,
+                        sid: r.get("sid").and_then(Value::as_str)?.to_string(),
+                        folder: clean_opt(r.get("folder")).unwrap_or_default(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     SignalsItem {
         paused_until: v.get("paused_until").and_then(Value::as_i64),
         quiet_until: v.get("quiet_until").and_then(Value::as_i64),
@@ -539,6 +674,87 @@ pub fn parse_signals(v: &Value) -> SignalsItem {
             .and_then(Value::as_bool)
             .unwrap_or(false),
         slack_channel: clean_opt(v.pointer("/slack/channel_name")),
+        last_test_at: v.get("last_test_at").and_then(Value::as_i64),
+        scheduled,
+        sent,
+        quiet_catchup,
+    }
+}
+
+pub fn parse_config_list(v: &Value) -> Vec<SettingItem> {
+    v.get("settings")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|s| {
+                    Some(SettingItem {
+                        key: s.get("key").and_then(Value::as_str)?.to_string(),
+                        value: clean(s.get("value").and_then(Value::as_str).unwrap_or("")),
+                        default: s
+                            .get("default")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                        group: s
+                            .get("group")
+                            .and_then(Value::as_str)
+                            .unwrap_or("signals")
+                            .to_string(),
+                        description: clean_opt(s.get("description")).unwrap_or_default(),
+                        changed: s.get("changed").and_then(Value::as_bool).unwrap_or(false),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn parse_doctor(v: &Value) -> (i64, Vec<DoctorCheckItem>) {
+    let checked_at = v.get("checked_at").and_then(Value::as_i64).unwrap_or(0);
+    let checks = v
+        .get("checks")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|c| {
+                    Some(DoctorCheckItem {
+                        id: c.get("id").and_then(Value::as_str)?.to_string(),
+                        ok: c.get("ok").and_then(Value::as_bool).unwrap_or(false),
+                        level: c
+                            .get("level")
+                            .and_then(Value::as_str)
+                            .unwrap_or("info")
+                            .to_string(),
+                        title: clean_opt(c.get("title"))?,
+                        detail: clean_opt(c.get("detail")).unwrap_or_default(),
+                        fix_command: clean_opt(c.get("fix_command")),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    (checked_at, checks)
+}
+
+pub fn parse_data_stats(v: &Value) -> DataStatsItem {
+    let folders = v
+        .get("folders")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|f| {
+                    Some(DataFolderItem {
+                        name: f.get("name").and_then(Value::as_str)?.to_string(),
+                        files: f.get("files").and_then(Value::as_u64).unwrap_or(0),
+                        bytes: f.get("bytes").and_then(Value::as_u64).unwrap_or(0),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    DataStatsItem {
+        folders,
+        total_bytes: v.get("total_bytes").and_then(Value::as_u64).unwrap_or(0),
     }
 }
 
@@ -774,9 +990,75 @@ pub fn load_from_files_with(
             channels,
             slack_connected: false,
             slack_channel: None,
+            ..Default::default()
         },
         problems,
     }
+}
+
+pub fn load_settings_from_files(root: &Path) -> Vec<SettingItem> {
+    let cfg = Config::load(root);
+    settings::ALL
+        .iter()
+        .map(|s| {
+            let value = cfg.get(s.key).unwrap_or(s.default).to_string();
+            let description = settings::describe(s, &value);
+            SettingItem {
+                key: s.key.to_string(),
+                changed: value != s.default,
+                value,
+                default: s.default.to_string(),
+                group: s.group.to_string(),
+                description,
+            }
+        })
+        .collect()
+}
+
+pub fn load_data_stats_from_files(root: &Path) -> DataStatsItem {
+    let mut folders = Vec::new();
+    let mut total_bytes = 0u64;
+    for name in ["sessions", "logbook", "events", "state"] {
+        let dir = root.join(name);
+        let (files, bytes) = count_dir_usage(&dir);
+        total_bytes += bytes;
+        folders.push(DataFolderItem {
+            name: name.to_string(),
+            files,
+            bytes,
+        });
+    }
+    DataStatsItem {
+        folders,
+        total_bytes,
+    }
+}
+
+fn count_dir_usage(dir: &Path) -> (u64, u64) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return (0, 0);
+    };
+    let mut files = 0u64;
+    let mut bytes = 0u64;
+    let mut stack = vec![dir.to_path_buf()];
+    drop(rd);
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let Ok(meta) = e.path().symlink_metadata() else {
+                continue;
+            };
+            if meta.is_dir() {
+                stack.push(e.path());
+            } else {
+                files += 1;
+                bytes += meta.len();
+            }
+        }
+    }
+    (files, bytes)
 }
 
 pub fn load_from_files(root: &Path, now: i64) -> AppData {

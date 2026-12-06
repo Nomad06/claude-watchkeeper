@@ -245,6 +245,7 @@ fn design_state() -> AppState {
             ],
             slack_connected: true,
             slack_channel: Some("#claude-pings".into()),
+            ..Default::default()
         },
         problems: Vec::new(),
     };
