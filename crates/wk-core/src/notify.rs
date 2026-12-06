@@ -7,7 +7,7 @@ use crate::jq::{alt, text};
 use crate::proc::{RunError, Runner, Spec};
 use crate::sessions::folder_name;
 use crate::steps::Channel;
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 use std::path::Path;
 use std::time::Duration;
 
@@ -16,6 +16,59 @@ pub struct Message {
     pub title: String,
     pub body: String,
     pub slack: String,
+}
+
+/// Structured notification banner per `spec/notifications.md` §2 & `IMPLEMENTATION.md` §3.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Banner {
+    pub id: String,
+    pub thread: String,
+    pub sid: Option<String>,
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub body: String,
+    pub category: String,
+    pub sound: Option<String>,
+    pub level: String,
+    pub state: String,
+    pub kind: String,
+    pub wait: i64,
+    pub folder: String,
+}
+
+impl Banner {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "id": self.id,
+            "thread": self.thread,
+            "sid": self.sid,
+            "title": self.title,
+            "subtitle": self.subtitle,
+            "body": self.body,
+            "category": self.category,
+            "sound": self.sound,
+            "level": self.level,
+            "state": self.state,
+            "kind": self.kind,
+            "wait": self.wait,
+            "folder": self.folder,
+        })
+    }
+}
+
+/// Inputs for building a session `Banner`.
+#[derive(Debug, Clone)]
+pub struct BannerOpts<'a> {
+    pub sid: &'a str,
+    pub file: &'a Map<String, Value>,
+    pub now: i64,
+    pub level: u32,
+    pub focus: bool,
+    pub minimal: bool,
+    pub sound: Option<&'a str>,
+    pub last_reminder_time: Option<&'a str>,
+    pub question: Option<&'a str>,
+    pub permission_cmd: Option<&'a str>,
 }
 
 pub struct SendCtx<'a> {
@@ -162,9 +215,513 @@ pub fn valid_slack_url(u: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-'))
 }
 
+pub fn normalize_sound(sound: Option<&str>) -> Option<String> {
+    match sound {
+        None => Some("Glass".to_string()),
+        Some(s) if s.is_empty() || s.eq_ignore_ascii_case("none") => None,
+        Some(s) => {
+            let safe: String = s
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+                .collect();
+            (!safe.is_empty()).then_some(safe)
+        }
+    }
+}
+
+/// Word-boundary clip for multi-line banner questions (`spec/notifications.md` §5).
+pub fn clip_words(text: &str, max_chars: usize) -> String {
+    let collapsed = clean(text).split_whitespace().collect::<Vec<_>>().join(" ");
+    let count = collapsed.chars().count();
+    if count <= max_chars {
+        return collapsed;
+    }
+    let limit = max_chars.saturating_sub(1);
+    let prefix: String = collapsed.chars().take(limit).collect();
+    if let Some((head, _)) = prefix.rsplit_once(' ') {
+        if !head.is_empty() {
+            return format!("{head}…");
+        }
+    }
+    format!("{prefix}…")
+}
+
+/// Composes a `Banner` matching `spec/notifications.md` §2.
+pub fn banner_for_session(opts: &BannerOpts<'_>) -> Banner {
+    let get = |k: &str| opts.file.get(k);
+    let cwd = text(alt(get("cwd"), None)).unwrap_or_default();
+    let folder = clean(folder_name(&cwd).unwrap_or("session"));
+    let raw_state = text(get("state")).unwrap_or_else(|| "needs-you".to_string());
+    let state = match raw_state.as_str() {
+        "blocked" | "done" => raw_state,
+        _ => "needs-you".to_string(),
+    };
+    let stamp = crate::sessions::epoch(get("updated_at")).unwrap_or(opts.now);
+    let wait_secs = (opts.now - stamp).max(0);
+    let wait_str = age(wait_secs);
+    let started_at = crate::sessions::epoch(get("started_at")).unwrap_or(stamp);
+    let duration_str = age((opts.now - started_at).max(0));
+
+    let mission = if opts.minimal {
+        None
+    } else {
+        text(alt(get("mission"), get("mission_guess"))).map(|m| clean(&m))
+    };
+    let next = if opts.minimal {
+        None
+    } else {
+        text(alt(get("next"), None)).map(|n| clean(&n))
+    };
+    let is_permission = text(get("reason")).as_deref() == Some("permission")
+        || opts.permission_cmd.is_some()
+        || get("permission_command").and_then(Value::as_str).is_some()
+        || get("tool").and_then(Value::as_str).is_some();
+
+    let cmd = if opts.minimal {
+        None
+    } else {
+        opts.permission_cmd
+            .map(|c| clip_words(c, 72))
+            .or_else(|| {
+                get("permission_command")
+                    .and_then(Value::as_str)
+                    .map(|c| clip_words(c, 72))
+            })
+            .or_else(|| {
+                get("tool_input")
+                    .and_then(|v| v.get("command").or_else(|| v.get("file_path")))
+                    .and_then(Value::as_str)
+                    .map(|c| clip_words(c, 72))
+            })
+    };
+
+    let question = if opts.minimal || state != "needs-you" || is_permission {
+        None
+    } else {
+        opts.question
+            .map(|q| clip_words(q, 110))
+            .filter(|q| !q.is_empty())
+    };
+
+    let sound = if opts.focus || opts.level <= 1 {
+        normalize_sound(opts.sound)
+    } else {
+        None
+    };
+
+    let id = format!("wk.{}", opts.sid);
+    let category = if state == "done" {
+        "WK_FINISHED"
+    } else if is_permission {
+        "WK_PERMISSION"
+    } else {
+        "WK_SESSION"
+    }
+    .to_string();
+
+    if state == "done" {
+        let mut body_parts = vec![format!("Took {duration_str}")];
+        if let Some(n) = &next {
+            body_parts.push(format!("Next: {n}"));
+        }
+        return Banner {
+            id: id.clone(),
+            thread: id,
+            sid: Some(opts.sid.to_string()),
+            title: format!("{folder} finished"),
+            subtitle: mission,
+            body: body_parts.join(" · "),
+            category,
+            sound: normalize_sound(opts.sound),
+            level: "passive".into(),
+            state,
+            kind: "finished".into(),
+            wait: wait_secs,
+            folder,
+        };
+    }
+
+    if opts.focus {
+        let mut parts = Vec::new();
+        if let Some(m) = &mission {
+            parts.push(m.clone());
+        }
+        if let Some(n) = &next {
+            parts.push(n.clone());
+        }
+        let body = if parts.is_empty() {
+            format!("Waiting {wait_str}")
+        } else {
+            parts.join(" · ")
+        };
+        return Banner {
+            id: id.clone(),
+            thread: id,
+            sid: Some(opts.sid.to_string()),
+            title: format!("{folder} has waited {wait_str}"),
+            subtitle: None,
+            body,
+            category,
+            sound,
+            level: "time-sensitive".into(),
+            state,
+            kind: "focus".into(),
+            wait: wait_secs,
+            folder,
+        };
+    }
+
+    if opts.level >= 2 {
+        let subtitle = if is_permission { cmd } else { mission };
+        let body = match opts.last_reminder_time {
+            Some(t) => format!("Last reminder at {t}"),
+            None => next.map(|n| format!("Next: {n}")).unwrap_or_default(),
+        };
+        return Banner {
+            id: id.clone(),
+            thread: id,
+            sid: Some(opts.sid.to_string()),
+            title: format!("{folder} is still waiting · {wait_str}"),
+            subtitle,
+            body,
+            category,
+            sound: None,
+            level: "passive".into(),
+            state,
+            kind: "reminder".into(),
+            wait: wait_secs,
+            folder,
+        };
+    }
+
+    if is_permission {
+        let body = match mission {
+            Some(m) => format!("{m} · waiting {wait_str}"),
+            None => format!("Waiting {wait_str}"),
+        };
+        return Banner {
+            id: id.clone(),
+            thread: id,
+            sid: Some(opts.sid.to_string()),
+            title: format!("{folder} wants to run a command"),
+            subtitle: cmd,
+            body,
+            category,
+            sound,
+            level: "active".into(),
+            state,
+            kind: "permission".into(),
+            wait: wait_secs,
+            folder,
+        };
+    }
+
+    if state == "blocked" {
+        let mut body_parts = vec![format!("Waiting {wait_str}")];
+        if let Some(n) = &next {
+            body_parts.push(n.clone());
+        }
+        return Banner {
+            id: id.clone(),
+            thread: id,
+            sid: Some(opts.sid.to_string()),
+            title: format!("{folder} is blocked"),
+            subtitle: mission,
+            body: body_parts.join(" · "),
+            category,
+            sound,
+            level: "active".into(),
+            state,
+            kind: "blocked".into(),
+            wait: wait_secs,
+            folder,
+        };
+    }
+
+    if let Some(q) = question {
+        return Banner {
+            id: id.clone(),
+            thread: id,
+            sid: Some(opts.sid.to_string()),
+            title: format!("{folder} needs you"),
+            subtitle: None,
+            body: q,
+            category,
+            sound,
+            level: "active".into(),
+            state,
+            kind: "question".into(),
+            wait: wait_secs,
+            folder,
+        };
+    }
+
+    let mut body_parts = vec![format!("Waiting {wait_str}")];
+    if let Some(n) = &next {
+        body_parts.push(format!("Next: {n}"));
+    }
+    Banner {
+        id: id.clone(),
+        thread: id,
+        sid: Some(opts.sid.to_string()),
+        title: format!("{folder} needs you"),
+        subtitle: mission,
+        body: body_parts.join(" · "),
+        category,
+        sound,
+        level: "active".into(),
+        state,
+        kind: "needs-you".into(),
+        wait: wait_secs,
+        folder,
+    }
+}
+
+pub fn test_banner(sound: Option<&str>) -> Banner {
+    Banner {
+        id: "wk.test".into(),
+        thread: "wk.test".into(),
+        sid: None,
+        title: "Watchkeeper".into(),
+        subtitle: Some("Notifications are working".into()),
+        body: crate::copy::TEST_BODY.into(),
+        category: "WK_INFO".into(),
+        sound: normalize_sound(sound),
+        level: "active".into(),
+        state: "needs-you".into(),
+        kind: "test".into(),
+        wait: 0,
+        folder: "Watchkeeper".into(),
+    }
+}
+
+/// Builds sample `n2` banners for `watchkeeper agent --demo <kind>`.
+pub fn demo_banners(kind: &str, sound: Option<&str>) -> Option<Vec<Banner>> {
+    let s0 = 1_760_000_000_i64;
+    let docs_file = json!({
+        "cwd": "/workspace/docs",
+        "state": "needs-you",
+        "mission": "update API reference",
+        "next": "approve the new endpoint table",
+        "started_at": s0 - 2400,
+        "updated_at": s0 - 600,
+    });
+    let billing_file = json!({
+        "cwd": "/workspace/billing",
+        "state": "blocked",
+        "reason": "permission",
+        "mission": "upgrade Stripe SDK",
+        "permission_command": "npm run migrate -- --env=staging",
+        "started_at": s0 - 1500,
+        "updated_at": s0 - 600,
+    });
+    let infra_file = json!({
+        "cwd": "/workspace/infra",
+        "state": "blocked",
+        "mission": "nightly backup job",
+        "next": "Needs S3 write access",
+        "started_at": s0 - 7000,
+        "updated_at": s0 - 600,
+    });
+    let web_file = json!({
+        "cwd": "/workspace/web-app",
+        "state": "done",
+        "mission": "fix login redirect",
+        "next": "open the PR",
+        "started_at": s0 - 3720,
+        "updated_at": s0,
+    });
+    let make = |sid: &str,
+                file: &Value,
+                lvl: u32,
+                focus: bool,
+                minimal: bool,
+                q: Option<&str>,
+                rem: Option<&str>,
+                now: i64| {
+        banner_for_session(&BannerOpts {
+            sid,
+            file: file.as_object().expect("demo object"),
+            now,
+            level: lvl,
+            focus,
+            minimal,
+            sound,
+            last_reminder_time: rem,
+            question: q,
+            permission_cmd: None,
+        })
+    };
+    let several = Banner {
+        id: "wk.group".into(),
+        thread: "wk.group".into(),
+        sid: None,
+        title: "3 sessions need you".into(),
+        subtitle: None,
+        body: "infra 41m · docs 12m · billing 3m".into(),
+        category: "WK_INFO".into(),
+        sound: None,
+        level: "active".into(),
+        state: "needs-you".into(),
+        kind: "several".into(),
+        wait: 41 * 60,
+        folder: "infra".into(),
+    };
+    Some(match kind {
+        "needs-you" => vec![make(
+            "demo-needs-you",
+            &docs_file,
+            1,
+            false,
+            false,
+            None,
+            None,
+            s0,
+        )],
+        "question" => vec![make(
+            "demo-question",
+            &docs_file,
+            1,
+            false,
+            false,
+            Some("Deprecate the old endpoints, or remove them?"),
+            None,
+            s0,
+        )],
+        "permission" => vec![make(
+            "demo-permission",
+            &billing_file,
+            1,
+            false,
+            false,
+            None,
+            None,
+            s0,
+        )],
+        "blocked" => vec![make(
+            "demo-blocked",
+            &infra_file,
+            1,
+            false,
+            false,
+            None,
+            None,
+            s0,
+        )],
+        "reminder" => vec![make(
+            "demo-reminder",
+            &docs_file,
+            2,
+            false,
+            false,
+            None,
+            Some("15:50"),
+            s0 + 1200,
+        )],
+        "focus" => vec![make(
+            "demo-focus",
+            &infra_file,
+            3,
+            true,
+            false,
+            None,
+            None,
+            s0 + 4800,
+        )],
+        "finished" => vec![make(
+            "demo-finished",
+            &web_file,
+            1,
+            false,
+            false,
+            None,
+            None,
+            s0,
+        )],
+        "minimal" => vec![make(
+            "demo-minimal",
+            &docs_file,
+            1,
+            false,
+            true,
+            None,
+            None,
+            s0,
+        )],
+        "several" => vec![several],
+        "all" => vec![
+            make(
+                "demo-needs-you",
+                &docs_file,
+                1,
+                false,
+                false,
+                None,
+                None,
+                s0,
+            ),
+            make(
+                "demo-question",
+                &docs_file,
+                1,
+                false,
+                false,
+                Some("Deprecate the old endpoints, or remove them?"),
+                None,
+                s0,
+            ),
+            make(
+                "demo-permission",
+                &billing_file,
+                1,
+                false,
+                false,
+                None,
+                None,
+                s0,
+            ),
+            make("demo-blocked", &infra_file, 1, false, false, None, None, s0),
+            make(
+                "demo-reminder",
+                &docs_file,
+                2,
+                false,
+                false,
+                None,
+                Some("15:50"),
+                s0 + 1200,
+            ),
+            make(
+                "demo-focus",
+                &infra_file,
+                3,
+                true,
+                false,
+                None,
+                None,
+                s0 + 4800,
+            ),
+            make("demo-finished", &web_file, 1, false, false, None, None, s0),
+            make("demo-minimal", &docs_file, 1, false, true, None, None, s0),
+            several,
+        ],
+        _ => return None,
+    })
+}
+
 pub fn desktop(cx: &SendCtx, title: &str, body: &str) -> bool {
+    desktop_with_sound(cx, title, body, Some("Glass"))
+}
+
+pub fn desktop_with_sound(cx: &SendCtx, title: &str, body: &str, sound: Option<&str>) -> bool {
     let t = Duration::from_secs(10);
     let r = if cx.mac {
+        let script = match normalize_sound(sound) {
+            Some(s) => format!(
+                "display notification (item 2 of argv) with title (item 1 of argv) sound name \"{s}\""
+            ),
+            None => "display notification (item 2 of argv) with title (item 1 of argv)".to_string(),
+        };
         (cx.run)(
             &Spec {
                 program: "osascript",
@@ -172,7 +729,7 @@ pub fn desktop(cx: &SendCtx, title: &str, body: &str) -> bool {
                     "-e",
                     "on run argv",
                     "-e",
-                    "display notification (item 2 of argv) with title (item 1 of argv) sound name \"Glass\"",
+                    &script,
                     "-e",
                     "end run",
                     title,
@@ -199,6 +756,40 @@ pub fn desktop(cx: &SendCtx, title: &str, body: &str) -> bool {
         )
     };
     r.is_ok()
+}
+
+/// Linux banner per `spec/notifications.md` §3 (`notify-send` with synchronous replace hint).
+pub fn linux_banner(cx: &SendCtx, banner: &Banner) -> bool {
+    let body = match (&banner.subtitle, banner.body.as_str()) {
+        (Some(sub), b) if !sub.is_empty() && !b.is_empty() => format!("{sub} · {b}"),
+        (Some(sub), _) if !sub.is_empty() => sub.clone(),
+        (_, b) => b.to_string(),
+    };
+    let hint = format!("string:x-canonical-private-synchronous:{}", banner.id);
+    (cx.run)(
+        &Spec {
+            program: "notify-send",
+            args: &["-a", "Watchkeeper", "-h", &hint, &banner.title, &body],
+            stdin: None,
+            cwd: None,
+            env: &[],
+            quiet: false,
+        },
+        Duration::from_secs(10),
+    )
+    .is_ok()
+}
+
+pub fn desktop_banner_fallback(cx: &SendCtx, banner: &Banner) -> bool {
+    if !cx.mac {
+        return linux_banner(cx, banner);
+    }
+    let body = match (&banner.subtitle, banner.body.as_str()) {
+        (Some(sub), b) if !sub.is_empty() && !b.is_empty() => format!("{sub} — {b}"),
+        (Some(sub), _) if !sub.is_empty() => sub.clone(),
+        (_, b) => b.to_string(),
+    };
+    desktop_with_sound(cx, &banner.title, &body, banner.sound.as_deref())
 }
 
 /// The stored Slack link when it is a valid webhook URL. Never log it or
@@ -553,5 +1144,133 @@ mod tests {
             &m,
         );
         assert_eq!(r, [(Channel::Desktop, true), (Channel::Slack, false)]);
+    }
+
+    #[test]
+    fn banner_variants_match_spec_n2() {
+        let base = json!({
+            "cwd": "/repo/docs",
+            "state": "needs-you",
+            "mission": "update API reference",
+            "next": "approve the new endpoint table",
+            "started_at": S0 - 3000,
+            "updated_at": S0,
+        });
+        let map = base.as_object().unwrap();
+
+        let b = banner_for_session(&BannerOpts {
+            sid: "s1",
+            file: map,
+            now: S0 + 600,
+            level: 1,
+            focus: false,
+            minimal: false,
+            sound: Some("Glass"),
+            last_reminder_time: None,
+            question: None,
+            permission_cmd: None,
+        });
+        assert_eq!(b.id, "wk.s1");
+        assert_eq!(b.thread, "wk.s1");
+        assert_eq!(b.title, "docs needs you");
+        assert_eq!(b.subtitle.as_deref(), Some("update API reference"));
+        assert_eq!(b.body, "Waiting 10m · Next: approve the new endpoint table");
+        assert_eq!(b.category, "WK_SESSION");
+        assert_eq!(b.sound.as_deref(), Some("Glass"));
+        assert_eq!(b.level, "active");
+
+        let q = banner_for_session(&BannerOpts {
+            sid: "s1",
+            file: map,
+            now: S0 + 600,
+            level: 1,
+            focus: false,
+            minimal: false,
+            sound: Some("Glass"),
+            last_reminder_time: None,
+            question: Some("Deprecate the old endpoints, or remove them?"),
+            permission_cmd: None,
+        });
+        assert_eq!(q.subtitle, None);
+        assert_eq!(q.body, "Deprecate the old endpoints, or remove them?");
+
+        let rem = banner_for_session(&BannerOpts {
+            sid: "s1",
+            file: map,
+            now: S0 + 1800,
+            level: 2,
+            focus: false,
+            minimal: false,
+            sound: Some("Glass"),
+            last_reminder_time: Some("15:50"),
+            question: None,
+            permission_cmd: None,
+        });
+        assert_eq!(rem.title, "docs is still waiting · 30m");
+        assert_eq!(rem.body, "Last reminder at 15:50");
+        assert_eq!(rem.sound, None);
+        assert_eq!(rem.level, "passive");
+
+        let min = banner_for_session(&BannerOpts {
+            sid: "s1",
+            file: map,
+            now: S0 + 600,
+            level: 1,
+            focus: false,
+            minimal: true,
+            sound: Some("none"),
+            last_reminder_time: None,
+            question: Some("hidden question"),
+            permission_cmd: None,
+        });
+        assert_eq!(min.title, "docs needs you");
+        assert_eq!(min.subtitle, None);
+        assert_eq!(min.body, "Waiting 10m");
+        assert_eq!(min.sound, None);
+
+        let pmin = banner_for_session(&BannerOpts {
+            sid: "s1",
+            file: map,
+            now: S0 + 600,
+            level: 1,
+            focus: false,
+            minimal: true,
+            sound: Some("Glass"),
+            last_reminder_time: None,
+            question: None,
+            permission_cmd: Some("secret cmd"),
+        });
+        assert_eq!(pmin.title, "docs wants to run a command");
+        assert_eq!(pmin.subtitle, None);
+        assert_eq!(pmin.body, "Waiting 10m");
+
+        let demo = demo_banners("all", Some("Ping")).unwrap();
+        assert_eq!(demo.len(), 9);
+        assert_eq!(demo[2].title, "billing wants to run a command");
+        assert_eq!(demo[2].category, "WK_PERMISSION");
+        assert_eq!(demo[5].level, "time-sensitive");
+        assert_eq!(demo[6].title, "web-app finished");
+        assert_eq!(demo[8].title, "3 sessions need you");
+        assert!(demo_banners("unknown", None).is_none());
+    }
+
+    #[test]
+    fn linux_banner_args_exact() {
+        let rec = Rec::by_program(|_| Ok(vec![]));
+        let run = |s: &Spec, t| rec.run(s, t);
+        let d = tempdir();
+        let b = demo_banners("needs-you", None).unwrap().pop().unwrap();
+        assert!(linux_banner(&ctx(&run, d.path(), false, false), &b));
+        let c = rec.calls.borrow();
+        assert_eq!(c[0].0, "notify-send");
+        assert_eq!(
+            c[0].1[..4],
+            [
+                "-a",
+                "Watchkeeper",
+                "-h",
+                "string:x-canonical-private-synchronous:wk.demo-needs-you"
+            ]
+        );
     }
 }
