@@ -541,7 +541,10 @@ mod tests {
 
         // Minimal mode hides mission, next, and permission command, and escapes <!channel>
         let min_p = first_ping_payload("C1234567", "sid-docs", &docs, NOW, true);
-        assert_eq!(min_p["blocks"][0]["text"]["text"], "✋ *docs* — needs you, waiting 10m");
+        assert_eq!(
+            min_p["blocks"][0]["text"]["text"],
+            "✋ *docs* — needs you, waiting 10m"
+        );
         let min_perm = first_ping_payload("C1234567", "sid-bill", &perm, NOW, true);
         assert_eq!(
             min_perm["blocks"][0]["text"]["text"],
@@ -600,7 +603,10 @@ mod tests {
             NOW,
             false,
         );
-        assert_eq!(mu["blocks"][1]["elements"][0]["text"], copy::SLACK_APP_MUTED_CONTEXT);
+        assert_eq!(
+            mu["blocks"][1]["elements"][0]["text"],
+            copy::SLACK_APP_MUTED_CONTEXT
+        );
         assert_eq!(mu["blocks"].as_array().unwrap().len(), 2);
 
         let tm = Tm {

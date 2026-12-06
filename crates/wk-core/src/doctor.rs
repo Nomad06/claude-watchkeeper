@@ -411,7 +411,13 @@ fn slack_check(p: &Probe, cfg: &Config) -> Check {
     let keychain = p.mac && (p.env)("WATCHKEEPER_SECRET_BACKEND").as_deref() != Some("file");
     if keychain {
         let all_ok = names.iter().all(|name| {
-            let args = ["find-generic-password", "-s", "claude-watchkeeper", "-a", name];
+            let args = [
+                "find-generic-password",
+                "-s",
+                "claude-watchkeeper",
+                "-a",
+                name,
+            ];
             (p.run)("security", &args).is_ok()
         });
         return if all_ok {
@@ -1085,7 +1091,11 @@ mod tests {
         assert_eq!(x.detail, copy::DOCTOR_SLACK_IN_FILE);
 
         // Webhook mode remains separate and still reports missing webhook
-        let c = w.go(Ok(Vec::new()), &no_list(), "notify=slack\nslack_mode=webhook\n");
+        let c = w.go(
+            Ok(Vec::new()),
+            &no_list(),
+            "notify=slack\nslack_mode=webhook\n",
+        );
         assert_eq!(find(&c, "slack").title, copy::DOCTOR_SLACK_MISSING_TITLE);
     }
 }
