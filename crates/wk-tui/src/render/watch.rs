@@ -124,7 +124,7 @@ fn compute_cols(width: u16) -> Cols {
     let state = 13;
     let age = 7;
     let folder = 16;
-    let pings = 24;
+    let pings = 27;
     let id = 6;
     let fixed = state + age + folder + pings + id + 6;
     let flex = w.saturating_sub(fixed);

@@ -1,0 +1,24 @@
+ watchkeeper  ▲2 ■1 ✓2 ○1 ●2 ~4                                Mac+Slack  14:32
+────────────────────────────────────────────────────────────────────────────────
+▶ ▲     12m docs           update API reference
+            → approve the new endpoint table
+  ▲      3m billing        permission? upgrade Stripe SDK
+            → Bash(npm run migrate)
+  ■    ~41m infra          nightly backup job
+            → needs S3 write access
+  ✓  ~1h 5m site           pricing page copy
+  ✓    ~20m web-app        fix login redirect
+  ○    ~48m data-pipeline  null date parsing
+  ●      6m api            flaky reconnect test
+  ●      2m mobile         offline sync queue
+
+
+
+
+
+─ docs ─────────────────────────────────────────────────────────────────────────
+ Should I mark the old ones deprecated, or remove them from the reference?
+ pings ✓1 10m · 3 scheduled
+
+
+  o  open   /  filter   g  group   2  logbook   q  quit

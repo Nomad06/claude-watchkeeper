@@ -171,17 +171,39 @@ fn render_transcript(
             } else {
                 ("claude", tokens::color::WORKING)
             };
-            let mut turn_lines = turn.text.lines();
-            let first = turn_lines.next().unwrap_or("");
+            let wrap_w = usize::from(inner.width).saturating_sub(17).max(16);
+            let mut wrapped: Vec<String> = Vec::new();
+            for raw_line in turn.text.lines() {
+                let mut cur = String::new();
+                for word in raw_line.split_whitespace() {
+                    let needed = if cur.is_empty() {
+                        word.chars().count()
+                    } else {
+                        cur.chars().count() + 1 + word.chars().count()
+                    };
+                    if needed > wrap_w && !cur.is_empty() {
+                        wrapped.push(std::mem::take(&mut cur));
+                    }
+                    if !cur.is_empty() {
+                        cur.push(' ');
+                    }
+                    cur.push_str(word);
+                }
+                if !cur.is_empty() || wrapped.is_empty() {
+                    wrapped.push(cur);
+                }
+            }
+            let mut turn_lines = wrapped.into_iter();
+            let first = turn_lines.next().unwrap_or_default();
             lines.push(Line::from(vec![
                 Span::styled(format!(" {tm} "), sty(tokens::color::TEXT_DIM, None, mode)),
                 Span::styled(format!("{role_lbl}  "), sty(role_col, None, mode)),
-                Span::styled(first.to_string(), sty(tokens::color::TEXT, None, mode)),
+                Span::styled(first, sty(tokens::color::TEXT, None, mode)),
             ]));
             for cont in turn_lines {
                 lines.push(Line::from(vec![
                     Span::raw("               "),
-                    Span::styled(cont.to_string(), sty(tokens::color::TEXT, None, mode)),
+                    Span::styled(cont, sty(tokens::color::TEXT, None, mode)),
                 ]));
             }
         }

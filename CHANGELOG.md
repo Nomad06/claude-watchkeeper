@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Terminal app, read-only (`watchkeeper`):** running `watchkeeper` with no arguments opens a full-screen `ratatui` + `crossterm` terminal UI (`01-watch`, `02-session` without reply box pre-M9, `05-logbook`, and responsive compact `80×24` / `< 80` layouts) fed over `agent.sock` with seamless direct-file fallback, generated tokens (`cargo xtask tokens` -> `crates/wk-tui/src/tokens.rs`), `ansi256` + `NO_COLOR` support, and `< 20 MiB` RSS at `164×34`.
+
 - **Native Mac notifications and Settings window (`Watchkeeper.app`):** adds native `UNUserNotificationCenter` notification banners (`n2`) driven by `agent.sock` `post_notification` / `dismiss_notification` events (with state attachment tiles, `Jump` / `Mute` / `Show` / `Logbook` actions, `notify_sound` default `Glass`, `native_notifications` `auto|on|off`, 2-second ack with `osascript` fallback, and automatic dismissal when answered), `watchkeeper agent --demo <type>` for exercising banners, and the dark `Settings` window (`n1`: channels, triggers, quiet hours/days, reminder timeline, daily limits, per-folder rules, live Mac/Slack banner preview, General, Logbook, Status line, and Doctor sections).
 
 - **Native macOS menu bar app (`Watchkeeper.app`):** replaces the SwiftBar plugin with a native macOS 13+ AppKit/SwiftUI `NSStatusItem` + `NSPanel` client of `agent.sock` (status precedence badge, Sessions/Logbook tabs, session detail with permission card & state timeline, 14-day logbook chart & search, `⌥⌘W` hotkey, and login item toggle). `install.sh` installs `Watchkeeper.app` into `~/Applications`, cleans up any legacy SwiftBar plugin stub, skips `jq` on macOS once the binary, agent, and app are all installed, and `watchkeeper doctor` now checks `Watchkeeper.app`.

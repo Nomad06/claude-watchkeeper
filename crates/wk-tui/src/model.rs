@@ -781,7 +781,15 @@ pub fn load_from_files_with(
 
 pub fn load_from_files(root: &Path, now: i64) -> AppData {
     let claude_home = paths::claude_home();
-    load_from_files_with(root, claude_home.as_deref(), now, Ok(Vec::new()))
+    let mut data = load_from_files_with(
+        root,
+        claude_home.as_deref(),
+        now,
+        Err(wk_core::problems::claude_cannot_list()),
+    );
+    // Direct-file mode does not spawn `claude agents --json`; drop the synthetic fetch placeholder.
+    data.problems.retain(|p| p.id != "claude_list");
+    data
 }
 
 pub fn load_session_detail_from_files(
