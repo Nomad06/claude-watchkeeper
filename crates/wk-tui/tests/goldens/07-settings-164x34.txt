@@ -1,0 +1,34 @@
+ watchkeeper   1 Watch   2 Logbook   3 Signals   4 Settings                                                              signals Mac + Slack · 7/20 today  14:32:08
+ Settings  ~/.claude/watchkeeper/config                                                                                                  · changed from the default
+ ┌ 6 settings ──────────────────────────────────────────────────────────────────────────────────┐ ┌ doctor ────────────────────────────── checked 14:31 · r again ┐
+ │ watch                                                                                        │ │ ✓ Claude Code lists sessions claude agents                    │
+ │  stale_minutes          15                 mark a session stale after this many minutes      │ │ ✓ plugin watchkeeper 6 hooks                                  │
+ │  enforce_footer         0                  1 = if Claude forgets the status line, ask once   │ │ ✓ Watchkeeper.app is installed ~/Applications/Watchkeeper.a…  │
+ │ signals                                                                                      │ │                                                               │
+ │· notify                 desktop,slack      desktop, slack, desktop,slack, or none            │ │                                                               │
+ │▶ notify_after           10▌                minutes a session waits before the first ping     │ │                                                               │
+ │· quiet_hours            22-8               no pings from 22:00 to 08:00                      │ │                                                               │
+ │ logbook                                                                                      │ │                                                               │
+ │· logbook_summary        ai                 Haiku writes a 4-line summary (uses your plan)    │ │                                                               │
+ │                                                                                              │ │                                                               │
+ │                                                                                              │ │                                                               │
+ │                                                                                              │ │                                                               │
+ │                                                                                              │ │                                                               │
+ │                                                                                              │ │                                                               │
+ │                                                                                              │ │                                                               │
+ │                                                                                              │ │                                                               │
+ │                                                                                              │ │                                                               │
+ │                                                                                              │ │                                                               │
+ │                                                                                              │ │                                                               │
+ │                                                                                              │ └───────────────────────────────────────────────────────────────┘
+ │                                                                                              │ ┌ data on this Mac ─────────────────────────────────────────────┐
+ │                                                                                              │ │ sessions  8 files   deleted after 7 days                      │
+ │                                                                                              │ │ logbook   23 days    kept 30 days                             │
+ │                                                                                              │ │ network   only Slack and the AI summary                       │
+ │                                                                                              │ │                                                               │
+ │                                                                                              │ │                                                               │
+ │                                                                                              │ └───────────────────────────────────────────────────────────────┘
+ │                                                                                              │   o  open the config file   r  run checks again
+ │ editing notify_after · default 10 · ↵ save · esc cancel                                      │
+ └──────────────────────────────────────────────────────────────────────────────────────────────┘
+  ↑↓  setting   ↵  edit / save   esc  cancel   d  default   o  open file   r  recheck   q  quit

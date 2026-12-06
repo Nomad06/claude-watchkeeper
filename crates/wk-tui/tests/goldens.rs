@@ -5,11 +5,13 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use wk_tui::model::{
-    AppData, ChannelItem, HistorySegmentItem, LogbookDayItem, LogbookEntryItem, LogbookSummaryItem,
-    PermissionItem, PingStepItem, SessionItem, SignalsItem, StateKind, TranscriptTurnItem,
+    load_settings_from_files, AppData, ChannelItem, DataFolderItem, DataStatsItem, DoctorCheckItem,
+    HistorySegmentItem, LogbookDayItem, LogbookEntryItem, LogbookSummaryItem, PermissionItem,
+    PingStepItem, ScheduledItem, SentItem, SessionItem, SettingItem, SignalsItem, StateKind,
+    TranscriptTurnItem,
 };
-use wk_tui::source::{LiveSource, SourceEvent};
-use wk_tui::state::{AppState, Tab};
+use wk_tui::source::{LiveSource, SourceCmd, SourceEvent};
+use wk_tui::state::{AppState, InputMode, Tab};
 use wk_tui::tokens::{self, ColorMode};
 use wk_tui::{buffer_to_string, render_to_buffer};
 
@@ -245,9 +247,146 @@ fn design_state() -> AppState {
             ],
             slack_connected: true,
             slack_channel: Some("#claude-pings".into()),
-            ..Default::default()
+            last_test_at: Some(NOW - 330 * 60),
+            scheduled: vec![
+                ScheduledItem {
+                    at: NOW + 7 * 60,
+                    sid: "b41a".into(),
+                    folder: "billing".into(),
+                    kind: "ping".into(),
+                    level: 1,
+                    minutes: 10,
+                    why: "permission prompt".into(),
+                },
+                ScheduledItem {
+                    at: NOW + 12 * 60,
+                    sid: "e812".into(),
+                    folder: "data-pipeline".into(),
+                    kind: "logbook".into(),
+                    level: 0,
+                    minutes: 60,
+                    why: "idle 60m".into(),
+                },
+            ],
+            sent: vec![
+                SentItem {
+                    at: NOW - 2 * 60,
+                    sid: Some("7c2e".into()),
+                    folder: Some("docs".into()),
+                    state: Some("needs-you".into()),
+                    wait: Some(600),
+                    channels: vec!["desktop".into(), "slack".into()],
+                    answered_at: None,
+                    is_test: false,
+                },
+                SentItem {
+                    at: NOW - 330 * 60,
+                    sid: None,
+                    folder: None,
+                    state: None,
+                    wait: None,
+                    channels: vec!["desktop".into(), "slack".into()],
+                    answered_at: None,
+                    is_test: true,
+                },
+            ],
+            quiet_catchup: Vec::new(),
         },
         problems: Vec::new(),
+    };
+    st.settings = vec![
+        SettingItem {
+            key: "stale_minutes".into(),
+            value: "15".into(),
+            default: "15".into(),
+            group: "watch".into(),
+            description: "mark a session stale after this many minutes".into(),
+            changed: false,
+        },
+        SettingItem {
+            key: "enforce_footer".into(),
+            value: "0".into(),
+            default: "0".into(),
+            group: "watch".into(),
+            description: "1 = if Claude forgets the status line, ask once".into(),
+            changed: false,
+        },
+        SettingItem {
+            key: "notify".into(),
+            value: "desktop,slack".into(),
+            default: "desktop".into(),
+            group: "signals".into(),
+            description: "desktop, slack, desktop,slack, or none".into(),
+            changed: true,
+        },
+        SettingItem {
+            key: "notify_after".into(),
+            value: "10".into(),
+            default: "10".into(),
+            group: "signals".into(),
+            description: "minutes a session waits before the first ping".into(),
+            changed: false,
+        },
+        SettingItem {
+            key: "quiet_hours".into(),
+            value: "22-8".into(),
+            default: "".into(),
+            group: "signals".into(),
+            description: "no pings from 22:00 to 08:00".into(),
+            changed: true,
+        },
+        SettingItem {
+            key: "logbook_summary".into(),
+            value: "ai".into(),
+            default: "basic".into(),
+            group: "logbook".into(),
+            description: "Haiku writes a 4-line summary (uses your plan)".into(),
+            changed: true,
+        },
+    ];
+    st.settings_selected = 3; // notify_after
+    st.quiet_hours = "22-8".into();
+    st.doctor_checked_at = Some(NOW - 60);
+    st.doctor_checks = vec![
+        DoctorCheckItem {
+            id: "claude".into(),
+            ok: true,
+            level: "ok".into(),
+            title: "Claude Code lists sessions".into(),
+            detail: "claude agents".into(),
+            fix_command: None,
+        },
+        DoctorCheckItem {
+            id: "plugin".into(),
+            ok: true,
+            level: "ok".into(),
+            title: "plugin watchkeeper".into(),
+            detail: "6 hooks".into(),
+            fix_command: None,
+        },
+        DoctorCheckItem {
+            id: "app".into(),
+            ok: true,
+            level: "ok".into(),
+            title: "Watchkeeper.app is installed".into(),
+            detail: "~/Applications/Watchkeeper.app".into(),
+            fix_command: None,
+        },
+    ];
+    st.data_stats = DataStatsItem {
+        folders: vec![
+            DataFolderItem {
+                name: "sessions".into(),
+                files: 8,
+                bytes: 4096,
+            },
+            DataFolderItem {
+                name: "logbook".into(),
+                files: 23,
+                bytes: 24576,
+            },
+        ],
+        total_bytes: 28672,
     };
     st.detail_history = vec![
         HistorySegmentItem {
@@ -449,39 +588,65 @@ fn goldens_match_all_screens_and_widths() {
     logbook.tab = Tab::Logbook;
     check_golden("05-logbook-164x34", &logbook, 164, 34);
 
+    let mut palette = design_state();
+    palette.mode = InputMode::Palette;
+    check_golden("04-palette-164x34", &palette, 164, 34);
+
+    let mut help = design_state();
+    help.mode = InputMode::Help;
+    check_golden("help-164x34", &help, 164, 34);
+
+    let mut signals = design_state();
+    signals.tab = Tab::Signals;
+    check_golden("06-signals-164x34", &signals, 164, 34);
+
+    let mut settings = design_state();
+    settings.tab = Tab::Settings;
+    settings.mode = InputMode::ValueEdit;
+    settings.edit_draft = "10".into();
+    check_golden("07-settings-164x34", &settings, 164, 34);
+
     let empty = AppState::new(NOW, Some(0));
     check_golden("empty-164x34", &empty, 164, 34);
 }
 
 #[test]
 fn color_modes_respect_no_color_and_ansi256_tokens() {
+    let mut palette = design_state();
+    palette.mode = InputMode::Palette;
+    let mut signals = design_state();
+    signals.tab = Tab::Signals;
+    let mut settings = design_state();
+    settings.tab = Tab::Settings;
+
+    for st in [&design_state(), &palette, &signals, &settings] {
+        // NoColor -> zero non-Reset colors anywhere in the buffer.
+        let nc_buf = render_to_buffer(st, 164, 34, ColorMode::NoColor);
+        for y in 0..nc_buf.area.height {
+            for x in 0..nc_buf.area.width {
+                let cell = nc_buf.cell((x, y)).unwrap();
+                assert_eq!(cell.fg, Color::Reset, "fg at ({x},{y})");
+                assert_eq!(cell.bg, Color::Reset, "bg at ({x},{y})");
+            }
+        }
+
+        // Ansi256 -> only Indexed or Reset (never Rgb).
+        let a_buf = render_to_buffer(st, 164, 34, ColorMode::Ansi256);
+        for y in 0..a_buf.area.height {
+            for x in 0..a_buf.area.width {
+                let cell = a_buf.cell((x, y)).unwrap();
+                assert!(
+                    !matches!(cell.fg, Color::Rgb(_, _, _)),
+                    "fg rgb at ({x},{y})"
+                );
+                assert!(
+                    !matches!(cell.bg, Color::Rgb(_, _, _)),
+                    "bg rgb at ({x},{y})"
+                );
+            }
+        }
+    }
     let st = design_state();
-
-    // NoColor -> zero non-Reset colors anywhere in the buffer.
-    let nc_buf = render_to_buffer(&st, 164, 34, ColorMode::NoColor);
-    for y in 0..nc_buf.area.height {
-        for x in 0..nc_buf.area.width {
-            let cell = nc_buf.cell((x, y)).unwrap();
-            assert_eq!(cell.fg, Color::Reset, "fg at ({x},{y})");
-            assert_eq!(cell.bg, Color::Reset, "bg at ({x},{y})");
-        }
-    }
-
-    // Ansi256 -> only Indexed or Reset (never Rgb), and distinct contrast tokens.
-    let a_buf = render_to_buffer(&st, 164, 34, ColorMode::Ansi256);
-    for y in 0..a_buf.area.height {
-        for x in 0..a_buf.area.width {
-            let cell = a_buf.cell((x, y)).unwrap();
-            assert!(
-                !matches!(cell.fg, Color::Rgb(_, _, _)),
-                "fg rgb at ({x},{y})"
-            );
-            assert!(
-                !matches!(cell.bg, Color::Rgb(_, _, _)),
-                "bg rgb at ({x},{y})"
-            );
-        }
-    }
     assert_ne!(
         tokens::color::BACKGROUND.ansi256,
         tokens::color::TAB_BAR.ansi256
@@ -556,7 +721,7 @@ fn live_source_reads_agent_socket_and_falls_back_to_files() {
     )
     .unwrap();
 
-    // 1. No agent running -> LiveSource loads session directly from files and emits Connected(false).
+    // 1. No agent running -> LiveSource loads session directly from files and executes actions offline.
     let (tx, rx) = mpsc::channel();
     let live = LiveSource::start(wk.clone(), tx.clone());
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -573,6 +738,48 @@ fn live_source_reads_agent_socket_and_falls_back_to_files() {
         got_file_session,
         "LiveSource must load from files without agent"
     );
+    live.send(SourceCmd::ToggleMute {
+        sid: "s-live".into(),
+        on: true,
+    });
+    live.send(SourceCmd::TogglePause { pause: true });
+    live.send(SourceCmd::ConfigSet {
+        key: "notify_after".into(),
+        value: "15".into(),
+    });
+    let mut muted = false;
+    let mut paused = false;
+    let mut saved_15 = false;
+    let act_wait = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < act_wait && !(muted && paused && saved_15) {
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(SourceEvent::Snapshot(data)) => {
+                muted |= data.sessions.iter().any(|s| s.sid == "s-live" && s.muted);
+                paused |= data.signals.paused_until.is_some();
+            }
+            Ok(SourceEvent::Settings(list)) => {
+                saved_15 |= list
+                    .iter()
+                    .any(|s| s.key == "notify_after" && s.value == "15");
+            }
+            _ => {}
+        }
+    }
+    assert!(
+        muted && paused && saved_15,
+        "offline LiveSource actions must update files & snapshot (muted={muted}, paused={paused}, saved_15={saved_15})"
+    );
+    assert_eq!(
+        load_settings_from_files(&wk)
+            .into_iter()
+            .find(|s| s.key == "notify_after")
+            .unwrap()
+            .value,
+        "15"
+    );
+    live.send(SourceCmd::ConfigReset {
+        key: "notify_after".into(),
+    });
     drop(live);
 
     // 2. If watchkeeper binary exists in target/, verify live agent.sock subscription too.

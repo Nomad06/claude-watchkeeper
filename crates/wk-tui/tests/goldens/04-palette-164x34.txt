@@ -1,0 +1,34 @@
+ watchkeeper   1 Watch   2 Logbook   3 Signals   4 Settings                                                              signals Mac + Slack · 7/20 today  14:32:08
+ 8 sessions   ▲ 2 need you  ■ 1 blocked  ✓ 2 done  ○ 1 idle  ● 2 working  ~ 4 stale                                                       group: state  filter: all
+  STATE             AGE FOLDER           MISSION                                 NEXT                                           PINGS                           ID
+ needs you · 3 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+▶ ▲ NEEDS YOU       12m docs   ┌────────────────────────────────────────────────────────────────────────────────────────────────────┐· 30m at 14:50           7c2e
+  ▲ NEEDS YOU        3m billing│ : ▌ type a command or a session                                                         17 results │ at 14:39                b41a
+  ■ BLOCKED        ~41m infra  │────────────────────────────────────────────────────────────────────────────────────────────────────│· ✓30m · 1h 30m at 15…   0d9f
+ done · 2 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌│ sessions · jump                                                                                    │╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+  ✓ DONE         ~1h 5m site   │ ▶ ▲ docs             update API reference                                                     12m  │                         3b77
+  ✓ DONE           ~20m web-app│   ▲ billing          permission? upgrade Stripe SDK                                            3m  │                         a5e3
+ idle · 1 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌│   ■ infra            nightly backup job                                                      ~41m  │╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+  ○ IDLE           ~48m data-pi│   ✓ site             pricing page copy                                                     ~1h 5m  │ok at 14:44              e812
+ working · 2 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌│   ✓ web-app          fix login redirect                                                      ~20m  │╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+  ● WORKING          6m api    │   ○ data-pipeline    null date parsing                                                       ~48m  │                         6f1c
+  ● WORKING          2m mobile │   ● api              flaky reconnect test                                                      6m  │                         91c0
+                               │   ● mobile           offline sync queue                                                        2m  │
+                               │ actions                                                                                            │
+                               │     Jump to the session that has waited longest · infra                                         n  │
+                               │     Pause pings for 1 hour                                                                      p  │
+                               │     Send a test notification                                                                    t  │
+                               │     Open today's logbook                                                                        2  │
+                               │     Change notification settings…                                                               3  │
+                               │     All settings & doctor                                                                       4  │
+                               │     Run doctor checks again                                                                     r  │
+┌ docs · update API reference ─│ closed today · copy resume command                                                                 │ started 13:58 · iTerm2 tab 3 ┐
+│ state  ▲ needs you · asked a │     api              fix flaky test                                                 09:05 → 10:40  │                              │
+│ next   approve the new endpoi│     infra            terraform plan for staging                                     09:20 → 11:10  │                              │
+│ pings  ✓ 10m sent 14:30 → Mac│                                                                                                    │                              │
+│ — last reply ────────────────│                                                                                                    │────────────────────────────  │
+│ I've regenerated the endpoint└────────────────────────────────────────────────────────────────────────────────────────────────────┘                              │
+│ Should I mark the old ones deprecated, or remove them from the reference?                                                                                        │
+│                                                                                                                                                                  │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  type  filter by folder, mission or action   ↑↓  choose   ↵  run   esc  close

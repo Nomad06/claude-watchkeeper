@@ -21,4 +21,4 @@
  pings ✓1 10m · 3 scheduled
 
 
-  o  open   /  filter   g  group   2  logbook   q  quit
+  ↵  jump   o  open   n  next   :  cmds   ?  help   q  quit

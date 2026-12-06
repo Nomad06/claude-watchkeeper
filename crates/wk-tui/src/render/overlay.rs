@@ -273,7 +273,7 @@ pub fn render_palette(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
 
 pub fn render_help(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
     dim_backdrop(area, buf, mode);
-    let modal = centered_modal(area, 86, 22);
+    let modal = centered_modal(area, 86, 24);
     fill_rect(
         buf,
         modal,

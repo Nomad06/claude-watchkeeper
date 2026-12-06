@@ -119,7 +119,7 @@ Something looks wrong? Run `watchkeeper doctor`.
 Run `watchkeeper` with no arguments inside a terminal to open the full-screen terminal interface (`1 Watch`, `2 Logbook`, `3 Signals`, `4 Settings`), fed live by `agent.sock` or directly from `~/.claude/watchkeeper/` when no agent runs:
 
 - **Responsive layout:** full table (`≥ 120` cols), compact waiting-first layout (`80–119` cols), and single-line narrow layout (`< 80` cols).
-- **Navigation (read-only in M6):** `1`–`4` switch tabs, `↑`/`↓` (or `j`/`k`) move selection or scroll transcripts, `o`/`Enter` open session detail (`Esc` back), `/` filters sessions, `g` switches Watch grouping (`state`/`folder`), `←`/`→` switch Logbook days, and `q` quits. Respects `NO_COLOR` and falls back to `ansi256` when `COLORTERM` isn't truecolor.
+- **Navigation & actions (M7):** `1`–`4` switch tabs, `:` opens the Command Palette, `?` opens keyboard help, `↑`/`↓` (or `j`/`k`) move selection or scroll transcripts, `↵` jumps to the session's terminal (or resumes in a new tab from Logbook), `n` jumps to the longest-waiting session, `o` opens session detail (`Esc` back; `Ctrl-J` jump), `p` pauses pings for 1 hour, `m` mutes a session, `a`/`y` copy attach/resume commands (using `pbcopy`/`wl-copy`/`xclip` locally or OSC 52 over SSH), `/` filters sessions or searches, `g` switches Watch grouping (`state`/`folder`), `3 Signals` toggles channels/`notify_detail`/`notify_done` and sends tests, `4 Settings` edits values live and re-runs `doctor`, and `q` quits. Respects `NO_COLOR` and falls back to `ansi256` when `COLORTERM` isn't truecolor.
 
 What `watchkeeper jump` and `next` do depends on the terminal where the session started:
 

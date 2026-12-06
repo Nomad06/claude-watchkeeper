@@ -31,4 +31,4 @@
 
 
 
-  ↑↓  move   o  open   /  filter   g  group   2  logbook   q  quit
+  ↑↓  move   ↵  jump   o  open   n  next   /  filter   g  group   p  pause   m  mute   :  cmds   ?  help   q  quit

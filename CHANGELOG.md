@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Terminal app, actions (`watchkeeper`):** wires every interactive action across screens `01`, `02`, `04`–`08`: `↵`/`Ctrl-J`/`n` jump to session terminal, `p` pause/resume pings, `m` mute/unmute, `a`/`y` clipboard copy (`pbcopy`/`wl-copy`/`xclip` locally, OSC 52 over SSH), `:` Command Palette (`04`), `?` Help overlay, `3 Signals` (`06`: toggle channels, `notify_detail`, `notify_done`, pause, test ping, Slack setup copy), and `4 Settings & Doctor` (`07`: inline `config_set` validation, `d` reset default, `o` open file, `r` doctor recheck + disk usage stats).
+
 - **Terminal app, read-only (`watchkeeper`):** running `watchkeeper` with no arguments opens a full-screen `ratatui` + `crossterm` terminal UI (`01-watch`, `02-session` without reply box pre-M9, `05-logbook`, and responsive compact `80×24` / `< 80` layouts) fed over `agent.sock` with seamless direct-file fallback, generated tokens (`cargo xtask tokens` -> `crates/wk-tui/src/tokens.rs`), `ansi256` + `NO_COLOR` support, and `< 20 MiB` RSS at `164×34`.
 
 - **Native Mac notifications and Settings window (`Watchkeeper.app`):** adds native `UNUserNotificationCenter` notification banners (`n2`) driven by `agent.sock` `post_notification` / `dismiss_notification` events (with state attachment tiles, `Jump` / `Mute` / `Show` / `Logbook` actions, `notify_sound` default `Glass`, `native_notifications` `auto|on|off`, 2-second ack with `osascript` fallback, and automatic dismissal when answered), `watchkeeper agent --demo <type>` for exercising banners, and the dark `Settings` window (`n1`: channels, triggers, quiet hours/days, reminder timeline, daily limits, per-folder rules, live Mac/Slack banner preview, General, Logbook, Status line, and Doctor sections).

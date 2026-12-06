@@ -31,4 +31,4 @@
 │                                                                                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
  An entry is written when a session ends or sits idle for 60m. Entries are kept for 30 days.
-  ←→  day   ↑↓  entry   /  filter   1  watch   q  quit
+  ←→  day   ↑↓  entry   ↵  resume   y  copy   o  open file   /  search   :  cmds   q  quit
