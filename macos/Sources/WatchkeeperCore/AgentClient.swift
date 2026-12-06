@@ -5,6 +5,8 @@ public enum AgentEvent: Sendable {
     case sessions([Session])
     case signals(Signals)
     case problems([Problem])
+    case postNotification(BannerPayload)
+    case dismissNotification(id: String)
     case connected(Bool)
 }
 
@@ -35,6 +37,14 @@ public protocol AgentTransport: Sendable {
     func history(sid: String) async throws -> [HistorySegment]
     func transcriptTail(sid: String, turns: Int) async throws -> [TranscriptTurn]
     func doctor() async throws -> [DoctorCheck]
+    func ack(notificationID: String) async throws
+    func configList() async throws -> [SettingItem]
+    func configSet(key: String, value: String) async throws -> String
+    func configReset(key: String) async throws -> String
+    func rulesGet() async throws -> [FolderRule]
+    func rulesSet(rules: [FolderRule]) async throws
+    func testNotify(channel: String) async throws
+    func dataStats() async throws -> DataStats
     func startSubscription(onEvent: @escaping @Sendable (AgentEvent) -> Void)
     func stopSubscription()
 }
@@ -176,6 +186,54 @@ public final class UnixAgentClient: AgentTransport, @unchecked Sendable {
         return try JSONDecoder().decode(Resp.self, from: data).checks
     }
 
+    public func ack(notificationID: String) async throws {
+        _ = try await sendRequest(["op": "ack", "notification_id": notificationID], timeout: 3.0)
+    }
+
+    public func configList() async throws -> [SettingItem] {
+        let data = try await sendRequest(["op": "config_list"], timeout: 5.0)
+        struct Resp: Decodable { let settings: [SettingItem] }
+        return try JSONDecoder().decode(Resp.self, from: data).settings
+    }
+
+    public func configSet(key: String, value: String) async throws -> String {
+        let data = try await sendRequest(["op": "config_set", "key": key, "value": value], timeout: 5.0)
+        struct Resp: Decodable { let value: String }
+        return try JSONDecoder().decode(Resp.self, from: data).value
+    }
+
+    public func configReset(key: String) async throws -> String {
+        let data = try await sendRequest(["op": "config_reset", "key": key], timeout: 5.0)
+        struct Resp: Decodable { let value: String }
+        return try JSONDecoder().decode(Resp.self, from: data).value
+    }
+
+    public func rulesGet() async throws -> [FolderRule] {
+        let data = try await sendRequest(["op": "rules_get"], timeout: 5.0)
+        struct Resp: Decodable { let rules: [FolderRule] }
+        return try JSONDecoder().decode(Resp.self, from: data).rules
+    }
+
+    public func rulesSet(rules: [FolderRule]) async throws {
+        let encoded = rules.map { rule -> [String: Any] in
+            var obj: [String: Any] = ["folder": rule.folder, "when": rule.when]
+            if !rule.channels.isEmpty {
+                obj["channels"] = rule.channels
+            }
+            return obj
+        }
+        _ = try await sendRequest(["op": "rules_set", "rules": encoded], timeout: 5.0)
+    }
+
+    public func testNotify(channel: String) async throws {
+        _ = try await sendRequest(["op": "test_notify", "channel": channel], timeout: 22.0)
+    }
+
+    public func dataStats() async throws -> DataStats {
+        let data = try await sendRequest(["op": "data_stats"], timeout: 5.0)
+        return try JSONDecoder().decode(DataStats.self, from: data)
+    }
+
     private func sendRequest(_ fields: [String: Any], timeout: TimeInterval) async throws -> Data {
         var payload = fields
         payload["id"] = allocID()
@@ -314,6 +372,16 @@ public final class UnixAgentClient: AgentTransport, @unchecked Sendable {
                let subData = try? JSONSerialization.data(withJSONObject: raw),
                let problems = try? decoder.decode([Problem].self, from: subData) {
                 onEvent(.problems(problems))
+            }
+        case "post_notification":
+            if let raw = obj["notification"],
+               let subData = try? JSONSerialization.data(withJSONObject: raw),
+               let banner = try? decoder.decode(BannerPayload.self, from: subData) {
+                onEvent(.postNotification(banner))
+            }
+        case "dismiss_notification":
+            if let id = obj["id"] as? String {
+                onEvent(.dismissNotification(id: id))
             }
         default:
             break

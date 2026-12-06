@@ -41,6 +41,8 @@ public final class AppModel: ObservableObject {
     public var onRequestClose: (() -> Void)?
     public var onOpenSettings: (() -> Void)?
     public var onOpenInTerminal: ((String?) -> Void)?
+    public var onPostNotification: ((BannerPayload) -> Void)?
+    public var onDismissNotification: ((String) -> Void)?
 
     public let timeZone: TimeZone
     private let client: (any AgentTransport)?
@@ -133,7 +135,21 @@ public final class AppModel: ObservableObject {
                 problems: problems,
                 truncated: snapshot.truncated
             )
+        case .postNotification(let banner):
+            agentReachable = true
+            onPostNotification?(banner)
+        case .dismissNotification(let id):
+            agentReachable = true
+            onDismissNotification?(id)
         }
+    }
+
+    public func ackNotification(id: String) async {
+        try? await client?.ack(notificationID: id)
+    }
+
+    public func openPanelTab(_ tab: PanelTab) {
+        switchTab(tab)
     }
 
     public func loadSnapshot() async {
