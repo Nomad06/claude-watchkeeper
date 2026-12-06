@@ -565,6 +565,7 @@ dependencies = [
  "libc",
  "serde_json",
  "wk-core",
+ "wk-tui",
 ]
 
 [[package]]
