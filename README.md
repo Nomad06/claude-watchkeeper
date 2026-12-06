@@ -124,7 +124,7 @@ What `watchkeeper jump` and `next` do depends on the terminal where the session 
 | Ghostty, Warp (macOS) | brings the app forward and copies `claude attach …` |
 | VS Code, others, Linux without display | copies `claude attach …` (or prints it when no display is set) |
 
-Note: for kitty, enable remote control with `listen_on` (`allow_remote_control yes` and e.g. `listen_on unix:/tmp/kitty`). From the background agent service, `tmux`, `wezterm` and `kitty` are found on the service `PATH` (`~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`); tools elsewhere still work from the `watchkeeper jump` CLI.
+Note: for kitty, enable remote control with `listen_on` (`allow_remote_control yes` and e.g. `listen_on unix:/tmp/kitty`). From the background agent service, `tmux`, `wezterm` and `kitty` are found on the service `PATH` (`~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`); tools elsewhere still work from the `watchkeeper jump` CLI. The agent also serves `jump` and `open_in_new_tab` over `agent.sock` for the menu and other clients: resuming a closed session in a new tab works in tmux, WezTerm and kitty, and elsewhere offers the resume command.
 
 Counts for a status bar or a prompt come from a cache that is at most 10 s old, so they never wait for Claude Code:
 

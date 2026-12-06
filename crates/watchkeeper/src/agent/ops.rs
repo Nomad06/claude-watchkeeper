@@ -14,12 +14,13 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use wk_core::agents::{self, Agent};
 use wk_core::config::Config;
+use wk_core::hook::safe_sid;
 use wk_core::ledger::{self, Key};
 use wk_core::notify::{self, SendCtx};
 use wk_core::problems::Problem;
 use wk_core::schedule::Watch;
 use wk_core::steps::{self, Channel};
-use wk_core::{copy, events, logbook, paths, rules, sessions, settings, transcript};
+use wk_core::{copy, events, jump, logbook, paths, rules, sessions, settings, transcript};
 
 /// The ops this file answers, in `IMPLEMENTATION.md` §3 order.
 const OPS: [&str; 26] = [
@@ -69,12 +70,26 @@ pub(crate) fn is_op(name: &str) -> bool {
     OPS.contains(&name)
 }
 
+pub(crate) struct JumpJob {
+    target: jump::Target,
+    listed: bool,
+    attach: Option<String>,
+}
+
+pub(crate) struct OpenJob {
+    target: jump::Target,
+    cwd: String,
+    sid: String,
+}
+
 /// Work for a worker thread.
 pub(crate) enum Job {
     /// The last poll's result, if there was one.
     Doctor(Option<Result<Vec<Agent>, Problem>>),
     TestNotify(Channel),
     NotifyNow(Claimed),
+    Jump(Box<JumpJob>),
+    OpenTab(Box<OpenJob>),
 }
 
 /// A `notify_now` that passed its checks on the loop thread and holds its
@@ -194,8 +209,29 @@ pub(crate) fn handle(st: &AgentState, req: &Map<String, Value>, now: i64) -> Han
     let op = req.get("op").and_then(Value::as_str).unwrap_or("");
     let root = st.root.as_path();
     let out = match op {
+        "jump" => match jump_prepare(st, req) {
+            Ok(job) => return Handled::Deferred(Job::Jump(Box::new(job))),
+            Err(f) => Err(f),
+        },
+        "open_in_new_tab" => match open_tab_prepare(st, req) {
+            Ok(Handled::Reply(v)) => {
+                let mut f = match v {
+                    Value::Object(m) => m,
+                    _ => Map::new(),
+                };
+                return Handled::Reply(answer(
+                    &id,
+                    Ok({
+                        f.remove("id");
+                        f
+                    }),
+                ));
+            }
+            Ok(Handled::Deferred(job)) => return Handled::Deferred(job),
+            Err(f) => Err(f),
+        },
         // Rule 3: never fake a capability. Nothing is touched.
-        "jump" | "open_in_new_tab" | "reply" | "answer" => Err(Fail("unsupported", None)),
+        "reply" | "answer" => Err(Fail("unsupported", None)),
         "ack" => ok(),
         "attach_command" => attach_command(st.agents.as_ref(), req),
         "resume_command" => resume_command(root, req),
@@ -255,13 +291,22 @@ pub(crate) fn run_job(cx: &EffectCtx, job: &Job, id: &Value, now: i64) -> Value 
         Job::Doctor(agents) => doctor(cx, agents.as_ref(), now),
         Job::TestNotify(ch) => test_notify(cx, *ch, now),
         Job::NotifyNow(c) => notify_now_send(cx, c, now),
+        Job::Jump(j) => jump_run(cx, j),
+        Job::OpenTab(o) => open_tab_run(cx, o),
     };
     answer(id, out)
 }
 
-/// Decision 16, ruling R2-11: text only, from the last poll.
-fn attach_command(agents: Option<&Result<Vec<Agent>, Problem>>, req: &Map<String, Value>) -> Out {
-    let sid = sid(req)?;
+fn jump_sid(req: &Map<String, Value>) -> Result<&str, Fail> {
+    let s = sid(req)?;
+    if s.starts_with('-') {
+        Err(not_found())
+    } else {
+        Ok(s)
+    }
+}
+
+fn attach_text(agents: Option<&Result<Vec<Agent>, Problem>>, sid: &str) -> Option<String> {
     let short = match agents {
         Some(Ok(list)) => list
             .iter()
@@ -274,8 +319,170 @@ fn attach_command(agents: Option<&Result<Vec<Agent>, Problem>>, req: &Map<String
             }),
         _ => None,
     };
-    match short {
-        Some(s) => with(json!({"command": format!("claude attach {s}")})),
+    short.map(|s| format!("claude attach {s}"))
+}
+
+fn jump_prepare(st: &AgentState, req: &Map<String, Value>) -> Result<JumpJob, Fail> {
+    let sid = jump_sid(req)?;
+    let root = st.root.as_path();
+    let file = read_session(&session_path(root, sid)).ok_or_else(not_found)?;
+    if file.get("state").and_then(Value::as_str) == Some("ended") {
+        return Err(Fail("gone", None));
+    }
+    let listed = match st.agents.as_ref() {
+        Some(Ok(list)) => {
+            if !list.iter().any(|a| a.sid == sid) {
+                return Err(Fail("gone", None));
+            }
+            true
+        }
+        None | Some(Err(_)) => false,
+    };
+    let target = file
+        .get("terminal")
+        .and_then(Value::as_object)
+        .map(jump::Target::from_terminal)
+        .unwrap_or_default();
+    let host = jump::Host::here();
+    let attach = attach_text(st.agents.as_ref(), sid);
+    if jump::method(&target, &host, listed).is_none()
+        && jump::front_app(&target, &host).is_none()
+        && attach.is_none()
+    {
+        return Err(Fail("unsupported", None));
+    }
+    Ok(JumpJob {
+        target,
+        listed,
+        attach,
+    })
+}
+
+fn jump_run(cx: &EffectCtx, j: &JumpJob) -> Out {
+    match jump::jump(
+        cx.run,
+        &jump::Host::here(),
+        &j.target,
+        j.listed,
+        j.attach.as_deref(),
+    ) {
+        Ok(jump::Jumped::Focused(m)) => with(json!({"method": m.word()})),
+        Ok(jump::Jumped::Fallback {
+            app,
+            front,
+            command,
+            copied,
+        }) => with(json!({
+            "method": "fallback",
+            "app": app,
+            "front": front,
+            "command": command,
+            "copied": copied,
+        })),
+        Err(e) => Err(Fail(e.word(), None)),
+    }
+}
+
+fn most_recent_terminal(root: &Path) -> Option<jump::Target> {
+    let Ok(rd) = std::fs::read_dir(root.join("sessions")) else {
+        return None;
+    };
+    let mut best: Option<(i64, String, jump::Target)> = None;
+    for e in rd.flatten() {
+        let Ok(name) = e.file_name().into_string() else {
+            continue;
+        };
+        let Some(sid) = name.strip_suffix(".json").filter(|s| safe_sid(s)) else {
+            continue;
+        };
+        let Some(obj) = read_session(&e.path()) else {
+            continue;
+        };
+        let Some(term) = obj.get("terminal").and_then(Value::as_object) else {
+            continue;
+        };
+        let started = epoch(obj.get("started_at")).unwrap_or(i64::MIN);
+        let replace = match &best {
+            None => true,
+            Some((best_t, best_sid, _)) => {
+                started > *best_t || (started == *best_t && sid < best_sid.as_str())
+            }
+        };
+        if replace {
+            best = Some((started, sid.to_string(), jump::Target::from_terminal(term)));
+        }
+    }
+    best.map(|(_, _, t)| t)
+}
+
+fn open_tab_prepare(st: &AgentState, req: &Map<String, Value>) -> Result<Handled, Fail> {
+    let sid = jump_sid(req)?;
+    let check = match req.get("check") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => return Err(bad()),
+    };
+    let root = st.root.as_path();
+    let log_entry = logbook::latest(root, sid);
+    let sess_file = read_session(&session_path(root, sid));
+    if log_entry.is_none() && sess_file.is_none() {
+        return Err(not_found());
+    }
+    let target = most_recent_terminal(root).ok_or(Fail("unsupported", None))?;
+    let host = jump::Host::here();
+    let method = jump::new_tab_method(&target, &host).ok_or(Fail("unsupported", None))?;
+    let cwd = log_entry
+        .as_ref()
+        .and_then(|v| v.get("cwd"))
+        .and_then(Value::as_str)
+        .or_else(|| {
+            sess_file
+                .as_ref()
+                .and_then(|m| m.get("cwd"))
+                .and_then(Value::as_str)
+        })
+        .unwrap_or("");
+    if !Path::new(cwd).is_absolute() || !Path::new(cwd).is_dir() {
+        return Err(not_found());
+    }
+    let running = match st.agents.as_ref() {
+        Some(Ok(list)) => list.iter().any(|a| a.sid == sid),
+        None | Some(Err(_)) => sess_file
+            .as_ref()
+            .is_some_and(|m| m.get("state").and_then(Value::as_str) != Some("ended")),
+    };
+    if running {
+        return Err(Fail("running", None));
+    }
+    if check {
+        return Ok(Handled::Reply(json!({"method": method.word()})));
+    }
+    Ok(Handled::Deferred(Job::OpenTab(Box::new(OpenJob {
+        target,
+        cwd: cwd.to_string(),
+        sid: sid.to_string(),
+    }))))
+}
+
+fn open_tab_run(cx: &EffectCtx, o: &OpenJob) -> Out {
+    match jump::open_tab(
+        cx.run,
+        &jump::Host::here(),
+        &o.target,
+        &o.cwd,
+        cx.claude,
+        &o.sid,
+    ) {
+        Ok(m) => with(json!({"method": m.word()})),
+        Err(e) => Err(Fail(e.word(), None)),
+    }
+}
+
+/// Decision 16, ruling R2-11: text only, from the last poll.
+fn attach_command(agents: Option<&Result<Vec<Agent>, Problem>>, req: &Map<String, Value>) -> Out {
+    let sid = sid(req)?;
+    match attach_text(agents, sid) {
+        Some(cmd) => with(json!({"command": cmd})),
         None => Err(not_found()),
     }
 }

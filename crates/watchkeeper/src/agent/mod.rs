@@ -153,6 +153,7 @@ pub(crate) struct AgentState {
     poll_tx: Sender<()>,
     sender_tx: Sender<Work>,
     logbook_tx: Sender<Work>,
+    terminal_tx: Sender<Work>,
     watching: Arc<AtomicBool>,
     plan: Plan,
     watches: Vec<Watch>,
@@ -186,6 +187,7 @@ pub(crate) fn serve_loop(root: PathBuf, listener: std::os::unix::net::UnixListen
             poll_tx: poll::spawn(tx.clone())?,
             sender_tx: worker("sender", root.clone(), tx.clone())?,
             logbook_tx: worker("logbook", root.clone(), tx.clone())?,
+            terminal_tx: worker("terminal", root.clone(), tx.clone())?,
             core: Core::new(root.clone()),
             root: root.clone(),
             plan: Plan::default(),
@@ -375,6 +377,7 @@ impl AgentState {
         let to = match job {
             ops::Job::Doctor(_) => &self.logbook_tx,
             ops::Job::TestNotify(_) | ops::Job::NotifyNow(_) => &self.sender_tx,
+            ops::Job::Jump(_) | ops::Job::OpenTab(_) => &self.terminal_tx,
         };
         let id = req.get("id").cloned().unwrap_or(Value::Null);
         let work = Work::Job {
