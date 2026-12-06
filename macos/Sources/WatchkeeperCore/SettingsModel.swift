@@ -98,6 +98,7 @@ public final class SettingsModel: ObservableObject {
     @Published public var detailMode = "mission" // "mission" | "minimal"
 
     // General / Logbook / Status line fields
+    @Published public var replyEnabled = false
     @Published public var staleMinutes = 15
     @Published public var enforceFooter = false
     @Published public var logbookAfter = 60
@@ -230,6 +231,7 @@ public final class SettingsModel: ObservableObject {
         dailyMax = Int(map["notify_daily_max"] ?? "20") ?? 20
         detailMode = (map["notify_detail"] == "minimal") ? "minimal" : "mission"
 
+        replyEnabled = (map["reply"] ?? "0") == "1"
         staleMinutes = Int(map["stale_minutes"] ?? "15") ?? 15
         enforceFooter = (map["enforce_footer"] ?? "0") == "1"
         logbookAfter = Int(map["logbook_after"] ?? "60") ?? 60
@@ -293,6 +295,8 @@ public final class SettingsModel: ObservableObject {
     private func updateLocalSetting(key: String, value: String) {
         if key == "notify_detail" {
             detailMode = (value == "minimal") ? "minimal" : "mission"
+        } else if key == "reply" {
+            replyEnabled = (value == "1")
         }
     }
 

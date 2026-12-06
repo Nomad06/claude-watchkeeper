@@ -6,21 +6,29 @@ public enum BannerActionID: String, Sendable, Equatable {
     case mute = "WK_MUTE"
     case show = "WK_SHOW"
     case logbook = "WK_LOGBOOK"
+    case reply = "WK_REPLY"
+    case allowOnce = "WK_ALLOW_ONCE"
+    case deny = "WK_DENY"
 }
 
 public enum BannerCategoryID: String, CaseIterable, Sendable, Equatable {
     case session = "WK_SESSION"
+    case sessionReply = "WK_SESSION_REPLY"
     case permission = "WK_PERMISSION"
+    case permissionAnswer = "WK_PERMISSION_ANSWER"
     case finished = "WK_FINISHED"
     case info = "WK_INFO"
 
-    /// M5 rule: before M9, NEVER show Reply, Allow once, or Deny actions.
     public var actions: [(id: BannerActionID, title: String)] {
         switch self {
         case .session:
             [(.jump, "Jump"), (.mute, "Mute")]
+        case .sessionReply:
+            [(.reply, "Reply"), (.jump, "Jump"), (.mute, "Mute")]
         case .permission:
             [(.show, "Show")]
+        case .permissionAnswer:
+            [(.allowOnce, "Allow once"), (.deny, "Deny"), (.show, "Show")]
         case .finished:
             [(.jump, "Jump"), (.logbook, "Logbook")]
         case .info:

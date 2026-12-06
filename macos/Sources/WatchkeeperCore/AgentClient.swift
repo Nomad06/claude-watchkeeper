@@ -24,6 +24,8 @@ public protocol AgentTransport: Sendable {
     func refresh() async throws
     func jump(sid: String) async throws -> JumpResponse
     func openInNewTab(sid: String, check: Bool) async throws -> OpenTabResponse
+    func reply(sid: String, text: String, via: String) async throws -> String
+    func answer(sid: String, choice: String, reason: String?, via: String) async throws -> String
     func attachCommand(sid: String) async throws -> String
     func resumeCommand(sid: String) async throws -> String
     func mute(sid: String, on: Bool) async throws
@@ -111,6 +113,25 @@ public final class UnixAgentClient: AgentTransport, @unchecked Sendable {
         }
         let data = try await sendRequest(req, timeout: 6.0)
         return try JSONDecoder().decode(OpenTabResponse.self, from: data)
+    }
+
+    public func reply(sid: String, text: String, via: String) async throws -> String {
+        let data = try await sendRequest(
+            ["op": "reply", "sid": sid, "text": text, "via": via],
+            timeout: 12.0
+        )
+        struct Resp: Decodable { let method: String? }
+        return try JSONDecoder().decode(Resp.self, from: data).method ?? "terminal"
+    }
+
+    public func answer(sid: String, choice: String, reason: String?, via: String) async throws -> String {
+        var req: [String: Any] = ["op": "answer", "sid": sid, "choice": choice, "via": via]
+        if let reason, !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            req["reason"] = reason
+        }
+        let data = try await sendRequest(req, timeout: 12.0)
+        struct Resp: Decodable { let method: String? }
+        return try JSONDecoder().decode(Resp.self, from: data).method ?? "terminal"
     }
 
     public func attachCommand(sid: String) async throws -> String {

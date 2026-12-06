@@ -235,6 +235,67 @@ public final class AppModel: ObservableObject {
         }
     }
 
+    @discardableResult
+    public func sendReply(sid: String, text: String, via: String = "app") async -> Bool {
+        guard let client else { return false }
+        do {
+            let method = try await client.reply(sid: sid, text: text, via: via)
+            await loadSnapshot()
+            showToast("Sent reply via \(method)")
+            return true
+        } catch AgentClientError.serverError(let code, _) {
+            showActionError(code: code, verb: "send reply")
+            return false
+        } catch {
+            showToast("Couldn't reach watchkeeper agent")
+            return false
+        }
+    }
+
+    @discardableResult
+    public func answerPermission(
+        sid: String,
+        choice: String,
+        reason: String? = nil,
+        via: String = "app"
+    ) async -> Bool {
+        guard let client else { return false }
+        do {
+            let method = try await client.answer(sid: sid, choice: choice, reason: reason, via: via)
+            await loadSnapshot()
+            switch choice {
+            case "always_allow":
+                showToast("Always allowed via \(method)")
+            case "deny":
+                showToast("Denied via \(method)")
+            default:
+                showToast("Allowed once via \(method)")
+            }
+            return true
+        } catch AgentClientError.serverError(let code, _) {
+            showActionError(code: code, verb: "send answer")
+            return false
+        } catch {
+            showToast("Couldn't reach watchkeeper agent")
+            return false
+        }
+    }
+
+    private func showActionError(code: String, verb: String) {
+        switch code {
+        case "denied":
+            showToast("Allow Automation in System Settings › Privacy & Security › Automation")
+        case "gone":
+            showToast("Session is no longer open")
+        case "unsupported":
+            showToast("Reply is turned off or terminal isn't supported")
+        case "bad_request":
+            showToast("Reply was empty or too long")
+        default:
+            showToast("Couldn't \(verb)")
+        }
+    }
+
     public func toggleMute(sid: String, currentMuted: Bool) async {
         guard let client else { return }
         do {

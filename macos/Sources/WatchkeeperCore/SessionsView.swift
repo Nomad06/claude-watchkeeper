@@ -37,6 +37,8 @@ public struct SessionsView: View {
                                 animatePulse: animatePulse,
                                 onSelect: { model.openDetail(sid: session.sid) },
                                 onJump: { Task { await model.jump(sid: session.sid) } },
+                                onAllowOnce: { Task { await model.answerPermission(sid: session.sid, choice: "allow_once", via: "app") } },
+                                onDeny: { Task { await model.answerPermission(sid: session.sid, choice: "deny", via: "app") } },
                                 onCopyAttach: { Task { await model.copyAttachCommand(session: session) } },
                                 onCopyResume: { Task { await model.copyResumeCommand(session: session) } },
                                 onToggleMute: { Task { await model.toggleMute(sid: session.sid, currentMuted: session.muted) } },
@@ -136,6 +138,8 @@ private struct WaitingSessionCard: View {
     let animatePulse: Bool
     let onSelect: () -> Void
     let onJump: () -> Void
+    let onAllowOnce: () -> Void
+    let onDeny: () -> Void
     let onCopyAttach: () -> Void
     let onCopyResume: () -> Void
     let onToggleMute: () -> Void
@@ -216,8 +220,10 @@ private struct WaitingSessionCard: View {
                     WKActionButton("Copy attach command", systemImage: "doc.on.doc", kind: .secondary, action: onCopyAttach)
                 }
 
-                // M4 rule: before M9, permission rows show Details; blocked rows show Mute/Unmute; question rows show More (...).
-                if session.permission != nil {
+                if session.permission != nil && session.capabilities.answer {
+                    WKActionButton("Allow", systemImage: "checkmark", kind: .accent, action: onAllowOnce)
+                    WKActionButton("Deny", systemImage: "xmark", kind: .danger, action: onDeny)
+                } else if session.permission != nil {
                     WKActionButton("Details", kind: .secondary, action: onSelect)
                 } else if session.state == .blocked {
                     WKActionButton(

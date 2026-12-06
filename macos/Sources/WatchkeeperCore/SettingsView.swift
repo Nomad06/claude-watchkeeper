@@ -853,6 +853,21 @@ public struct SettingsView: View {
                 .foregroundColor(Tokens.Colors.text)
 
             SettingsCard {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Replies & permission answers (opt-in)")
+                        .font(.system(size: Tokens.TypeScale.body, weight: .semibold))
+                        .foregroundColor(Tokens.Colors.text)
+                    WKPillToggle(isOn: settings.replyEnabled, label: "Allow sending replies & permission answers") { next in
+                        settings.replyEnabled = next
+                        Task { await settings.setSetting("reply", next ? "1" : "0") }
+                    }
+                    Text("Supports tmux, iTerm2, WezTerm, and kitty (with listen_on). Terminal.app, Ghostty, Warp, and VS Code stay read-only.")
+                        .font(.system(size: Tokens.TypeScale.meta))
+                        .foregroundColor(Tokens.Colors.textDim)
+                }
+            }
+
+            SettingsCard {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Mark session stale after")
