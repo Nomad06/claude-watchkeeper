@@ -10,6 +10,7 @@ mod fit;
 mod ops;
 mod poll;
 mod server;
+mod slack;
 mod watch;
 
 use self::core::{Core, Effect};
@@ -169,6 +170,13 @@ pub(crate) enum Msg {
     Closed(u64),
     /// A worker finished a deferred op: the reply line for `conn`.
     Reply { conn: u64, line: String },
+    /// A `Mute this session` click arrived over Slack Socket Mode.
+    SlackMute {
+        sid: String,
+        channel: Option<String>,
+        ts: Option<String>,
+        original_text: Option<String>,
+    },
 }
 
 /// What a worker thread does: a step the tick took, or a deferred op.
@@ -383,6 +391,7 @@ impl AgentState {
                 }
                 Msg::Closed(conn) => closed.push(conn),
                 Msg::Reply { conn, line } => self.out.send(conn, line, true),
+                Msg::SlackMute { .. } => {}
             }
         }
 
