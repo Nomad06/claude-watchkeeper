@@ -625,6 +625,33 @@ check "setup 4: off" "$(cnf notify)" "none"
 check "setup 4: Slack link deleted" "$([ -e "$W/secrets/slack-webhook" ] && echo kept || echo gone)" "gone"
 WATCHKEEPER_TTY=/nonexistent run "$SETUP" >/dev/null
 check "no terminal: keeps the choice" "$(cnf notify)" "none"
+BOT="xoxb-111111-222222-testBotToken"
+APP="xapp-1-A111-222-testAppToken"
+CHAN="C0123456789"
+reset_out; answer 5 "$BOT" "$APP" "$CHAN"
+WATCHKEEPER_TTY="$T/answers" run "$SETUP" >/dev/null
+check "setup 5: desktop and slack app" "$(cnf notify),$(cnf slack_mode)" "desktop,slack,app"
+check "setup 5: bot token saved privately" "$(ls -l "$W/secrets/slack-bot-token" | cut -c1-10)" "-rw-------"
+check "setup 5: app token saved privately" "$(ls -l "$W/secrets/slack-app-token" | cut -c1-10)" "-rw-------"
+check "setup 5: channel saved privately" "$(ls -l "$W/secrets/slack-channel" | cut -c1-10)" "-rw-------"
+check "setup 5: tokens not in config" "$(grep -cE 'xoxb-|xapp-|C0123456789' "$W/config")" "0"
+check "setup 5: token not on curl's argv" "$(grep -c 'xoxb-' "$FAKE_OUT/curl.args")" "0"
+contains "setup 5: bearer passed on stdin" "$(cat "$FAKE_OUT/curl.config")" "Bearer $BOT"
+check "setup 5: slack app channel in test JSON" "$(jq -r .channel "$FAKE_OUT/slack.json")" "$CHAN"
+contains "setup 5: Slack app test message" "$(jq -r .text "$FAKE_OUT/slack.json")" "Watchkeeper* is connected"
+
+reset_out; answer 6 "not-a-token" "xoxb-wrong" "bad-bot"
+WATCHKEEPER_TTY="$T/answers" run "$SETUP" >/dev/null
+check "setup 6 with bad tokens: falls back" "$(cnf notify)" "desktop"
+check "setup 6 with bad tokens: secrets gone" "$([ -e "$W/secrets/slack-bot-token" ] && echo kept || echo gone)" "gone"
+
+reset_out; answer 6 "$BOT" "$APP" "$CHAN"
+WATCHKEEPER_TTY="$T/answers" run "$SETUP" >/dev/null
+check "setup 6: slack app only" "$(cnf notify),$(cnf slack_mode)" "slack,app"
+answer 4
+WATCHKEEPER_TTY="$T/answers" run "$SETUP" >/dev/null
+check "setup 4: app secrets deleted" "$([ -e "$W/secrets/slack-bot-token" ] || [ -e "$W/secrets/slack-app-token" ] || [ -e "$W/secrets/slack-channel" ] && echo kept || echo gone)" "gone"
+
 printf 'stale_minutes=20\n' >"$W/config"
 run "$SETUP" --default >/dev/null
 check "--default: desktop, other settings kept" "$(cnf notify),$(cnf stale_minutes)" "desktop,20"

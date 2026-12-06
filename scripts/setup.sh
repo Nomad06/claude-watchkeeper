@@ -72,8 +72,72 @@ EOF
   return 1
 }
 
+clear_slack_app_secrets() {
+  secret_del slack-bot-token
+  secret_del slack-app-token
+  secret_del slack-channel
+}
+
+clear_all_slack_secrets() {
+  secret_del slack-webhook
+  clear_slack_app_secrets
+}
+
+ask_slack_app() {  # reads bot token (xoxb-), app token (xapp-) and channel ID, checks and stores them
+  local bot app chan tries=0
+  cat <<EOF
+
+  ${B}Connect Slack app${N} (threads, Mute button, daily digest — about 3 minutes, done once)
+  Watchkeeper runs Socket Mode on your computer, so no public server is needed.
+    1. Open https://api.slack.com/apps and click  Create New App → From a manifest.
+    2. Paste the manifest from  docs/build/spec/slack-app-manifest.yml  and install the app.
+    3. Copy Bot User OAuth Token (starts with xoxb-) from  OAuth & Permissions .
+    4. Copy App-Level Token (starts with xapp-, scope connections:write) from  Basic Information .
+    5. Invite @Watchkeeper into one channel and note its Channel ID (e.g. C0123456789).
+
+EOF
+  while [ $tries -lt 3 ]; do
+    tries=$((tries + 1))
+    printf '  Bot User OAuth Token (xoxb-..., hidden): '
+    bot=""; IFS= read -rs bot <&3 || true; echo
+    bot=$(printf '%s' "$bot" | tr -d ' \r')
+    if ! valid_slack_bot_token "$bot"; then
+      warn "That doesn't look like a Slack bot token (it must start with xoxb-)."
+      continue
+    fi
+    printf '  App-Level Token (xapp-..., hidden): '
+    app=""; IFS= read -rs app <&3 || true; echo
+    app=$(printf '%s' "$app" | tr -d ' \r')
+    if ! valid_slack_app_token "$app"; then
+      warn "That doesn't look like a Slack app-level token (it must start with xapp-)."
+      continue
+    fi
+    printf '  Channel ID (e.g. C0123456789): '
+    chan=$(answer)
+    if ! valid_slack_channel "$chan"; then
+      warn "That doesn't look like a Slack channel ID (e.g. C0123456789)."
+      continue
+    fi
+    if ! (printf '%s\n' "$bot" | secret_set slack-bot-token \
+          && printf '%s\n' "$app" | secret_set slack-app-token \
+          && printf '%s\n' "$chan" | secret_set slack-channel); then
+      clear_slack_app_secrets
+      warn "Could not save the Slack app tokens."
+      return 1
+    fi
+    printf '  Sending a test message…\n'
+    if notify_slack_app "⚓ *Watchkeeper* is connected. You will get a message here when a Claude Code session waits for you."; then
+      ok "Slack app works: check your channel for the test message"
+      return 0
+    fi
+    clear_slack_app_secrets
+    warn "Slack did not accept those credentials or could not post to that channel."
+  done
+  return 1
+}
+
 interactive() {
-  local choice want
+  local choice want mode=webhook
   exec 3<"$TTY"                               # one handle for all answers
   cat <<EOF
 
@@ -82,28 +146,45 @@ interactive() {
   for $(conf_num notify_after 10) minutes (a question, a permission prompt, or it is blocked).
 
     1) $DESK (recommended)
-    2) $DESK + a Slack message
-    3) Slack message only
+    2) $DESK + a Slack message (webhook)
+    3) Slack message only (webhook)
     4) No notifications
+    5) $DESK + Slack app (threads, Mute button, digest)
+    6) Slack app only (threads, Mute button, digest)
 
 EOF
-  printf '  Choose 1-4 [1]: '
+  printf '  Choose 1-6 [1]: '
   choice=$(answer)
   case "$choice" in
     ''|1) want=desktop ;;
-    2)    want=desktop,slack ;;
-    3)    want=slack ;;
+    2)    want=desktop,slack; mode=webhook ;;
+    3)    want=slack; mode=webhook ;;
     4)    want=none ;;
+    5)    want=desktop,slack; mode=app ;;
+    6)    want=slack; mode=app ;;
     *)    warn "Unknown choice, using 1."; want=desktop ;;
   esac
 
   case "$want" in
     *slack*)
-      if ! ask_slack_url; then
-        warn "Slack is not set up. Using $DESK for now; run this setup again any time."
-        secret_del slack-webhook; want=desktop
+      if [ "$mode" = app ]; then
+        if ask_slack_app; then
+          secret_del slack-webhook
+          conf_set slack_mode app
+        else
+          warn "Slack app is not set up. Using $DESK for now; run this setup again any time."
+          clear_all_slack_secrets; want=desktop
+        fi
+      else
+        if ask_slack_url; then
+          clear_slack_app_secrets
+          conf_set slack_mode webhook
+        else
+          warn "Slack is not set up. Using $DESK for now; run this setup again any time."
+          clear_all_slack_secrets; want=desktop
+        fi
       fi ;;
-    *) secret_del slack-webhook ;;                      # switching Slack off: forget the link
+    *) clear_all_slack_secrets ;;                      # switching Slack off: forget all secrets
   esac
   conf_set notify "$want"
 

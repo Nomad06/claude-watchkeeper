@@ -467,15 +467,21 @@ do_notifications() {
 # ------------------------------------------------------------------ uninstall
 do_uninstall() {
   step "Removing Claude Watchkeeper"
-  local c pd
+  local c pd sname
   # Pending reminders: stop them now, and make any that survive stay quiet.
   pkill -f "dispatch.sh watchkeeper-timer" >/dev/null 2>&1 || true
   if [ -d "$WK_HOME" ]; then : >"$WK_HOME/disabled"; fi
-  # Slack webhook link: always removed, so it never outlives the app.
+  # Slack secrets: always removed, so tokens and links never outlive the app.
   if [ "$(uname -s)" = Darwin ] && [ "${WATCHKEEPER_SECRET_BACKEND:-}" != file ]; then
     if security delete-generic-password -s claude-watchkeeper -a slack-webhook >/dev/null 2>&1; then ok "Slack link removed from the Keychain"; fi
+    for sname in slack-bot-token slack-app-token slack-channel; do
+      if security delete-generic-password -s claude-watchkeeper -a "$sname" >/dev/null 2>&1; then ok "$sname removed from the Keychain"; fi
+    done
   fi
-  rm -f "$WK_HOME/secrets/slack-webhook"
+  rm -f "$WK_HOME/secrets/slack-webhook" \
+        "$WK_HOME/secrets/slack-bot-token" \
+        "$WK_HOME/secrets/slack-app-token" \
+        "$WK_HOME/secrets/slack-channel"
   if [ -f "$WK_HOME/config" ]; then
     grep -v '^[[:space:]]*notify[[:space:]]*=' "$WK_HOME/config" >"$WK_HOME/config.tmp" || true
     mv -f "$WK_HOME/config.tmp" "$WK_HOME/config"

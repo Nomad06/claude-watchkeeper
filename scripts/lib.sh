@@ -44,6 +44,18 @@ valid_slack_url() {  # only Slack's own webhook hosts, plain characters only
   printf '%s' "$1" | grep -qE '^https://hooks\.slack\.com/(services|workflows|triggers)/[A-Za-z0-9/_-]+$'
 }
 
+valid_slack_bot_token() {  # xoxb-..., safe ASCII characters only
+  printf '%s' "$1" | grep -qE '^xoxb-[A-Za-z0-9._-]{6,250}$'
+}
+
+valid_slack_app_token() {  # xapp-..., safe ASCII characters only
+  printf '%s' "$1" | grep -qE '^xapp-[A-Za-z0-9._-]{6,250}$'
+}
+
+valid_slack_channel() {  # C/G/D channel ID
+  printf '%s' "$1" | grep -qE '^[CGD][A-Z0-9]{6,23}$'
+}
+
 secret_get() {  # secret_get NAME
   if use_keychain; then
     security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$1" -w 2>/dev/null
@@ -101,6 +113,32 @@ notify_slack() {  # notify_slack TEXT  (Slack mrkdwn; caller escapes user text)
   code=$(printf 'url = "%s"\n' "$url" | curl -sS -m 15 -o /dev/null -w '%{http_code}' --config - \
            -H 'Content-Type: application/json' --data-binary "$payload" 2>/dev/null) || return 1
   [ "$code" = 200 ]
+}
+
+notify_slack_app() {  # notify_slack_app TEXT  (Slack app mode test/ping via chat.postMessage)
+  local bot_token channel base url payload resp code ok=0
+  bot_token=$(secret_get slack-bot-token) || return 1
+  channel=$(secret_get slack-channel) || return 1
+  valid_slack_bot_token "$bot_token" || return 1
+  valid_slack_channel "$channel" || return 1
+  base="${WATCHKEEPER_SLACK_API_BASE:-https://slack.com/api}"
+  url="${base%/}/chat.postMessage"
+  payload=$(printf '{"channel":%s,"text":%s,"unfurl_links":false,"unfurl_media":false}' "$(json_text "$channel")" "$(json_text "$1")")
+  resp=$(mktemp) || return 1
+  # Token and URL go to curl on stdin (--config -), never on argv.
+  code=$(printf 'url = "%s"\nheader = "Authorization: Bearer %s"\n' "$url" "$bot_token" \
+           | curl -sS -m 15 -o "$resp" -w '%{http_code}' --config - \
+               -H 'Content-Type: application/json; charset=utf-8' --data-binary "$payload" 2>/dev/null) || {
+    rm -f "$resp"
+    return 1
+  }
+  if [ "$code" = 200 ]; then
+    if [ ! -s "$resp" ] || grep -q '"ok"[[:space:]]*:[[:space:]]*true' "$resp"; then
+      ok=1
+    fi
+  fi
+  rm -f "$resp"
+  [ "$ok" = 1 ]
 }
 
 channels() {  # configured channels, one per line: desktop, slack
