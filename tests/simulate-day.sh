@@ -7,6 +7,9 @@
 #   WATCHKEEPER_BIN=target/release/watchkeeper tests/simulate-day.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
+# shellcheck source=tests/guard.sh
+. tests/guard.sh
+guard_env
 
 if [ -z "${WATCHKEEPER_BIN:-}" ]; then
   echo "tests/simulate-day.sh: set WATCHKEEPER_BIN to the watchkeeper binary" >&2
@@ -46,8 +49,7 @@ export WATCHKEEPER_SECRET_BACKEND=file
 export WATCHKEEPER_CLAUDE="$T/fake/claude"
 export WATCHKEEPER_DIR="$T/wk"
 unset WATCHKEEPER_NOW
-# shellcheck source=tests/guard.sh
-. tests/guard.sh
+terminal_fakes "$T/fake" "$T/calls"
 guard_fakes "$T/fake"
 
 # ---------------------------------------------------------------- the data folder

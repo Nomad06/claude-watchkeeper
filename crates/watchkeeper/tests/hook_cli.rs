@@ -20,6 +20,22 @@ fn tmp() -> Tmp {
     Tmp(p)
 }
 
+/// Set by the caller's own terminal (the list in `tests/guard.sh`): `run()`
+/// removes them, so a developer's terminal never shows up in a recorded file.
+const TERMINAL_VARS: [&str; 11] = [
+    "TMUX",
+    "TMUX_PANE",
+    "TERM_PROGRAM",
+    "ITERM_SESSION_ID",
+    "TERM_SESSION_ID",
+    "WEZTERM_PANE",
+    "WEZTERM_UNIX_SOCKET",
+    "KITTY_WINDOW_ID",
+    "KITTY_LISTEN_ON",
+    "WAYLAND_DISPLAY",
+    "DISPLAY",
+];
+
 fn run(dir: &Path, event: &str, stdin: &[u8], env: &[(&str, &str)]) -> (i32, String) {
     let mut c = Command::new(env!("CARGO_BIN_EXE_watchkeeper"));
     c.arg("hook").arg(event);
@@ -27,6 +43,9 @@ fn run(dir: &Path, event: &str, stdin: &[u8], env: &[(&str, &str)]) -> (i32, Str
         if k.starts_with("WATCHKEEPER_") || k == "CLAUDE_CODE_ENTRYPOINT" || k.starts_with("TMUX") {
             c.env_remove(k);
         }
+    }
+    for k in TERMINAL_VARS {
+        c.env_remove(k);
     }
     c.env("WATCHKEEPER_DIR", dir);
     c.env("HOME", dir);

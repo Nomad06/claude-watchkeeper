@@ -439,6 +439,7 @@ fn the_refresh_does_not_hold_a_callers_pipe() {
     // fd 3 is a copy of the caller's stdout pipe; the refresh sleeps 2 s.
     let mut c = std::process::Command::new("/bin/sh");
     c.args(["-c", "\"$0\" status --tmux 3>&1 >/dev/null", bin]);
+    c.env_clear();
     for (k, v) in fx.cmd(&[]).get_envs() {
         if let Some(v) = v {
             c.env(k, v);

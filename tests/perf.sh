@@ -15,6 +15,7 @@ set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=tests/guard.sh
 . tests/guard.sh
+guard_env # no row sees the caller's terminal, so no hook asks its tmux for a label
 
 BIN="${WATCHKEEPER_BIN:-target/release/watchkeeper}"
 RUNS=200

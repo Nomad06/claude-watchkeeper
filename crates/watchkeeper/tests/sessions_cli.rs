@@ -205,7 +205,9 @@ fn claude_is_found_in_the_menus_folders() {
     let local = fx.home().join(".local/bin");
     std::fs::create_dir_all(&local).unwrap();
     std::fs::copy(fx.dir.join("bin/claude"), local.join("claude")).unwrap();
-    std::fs::remove_file(fx.dir.join("bin/claude")).unwrap();
+    // The guard needs a fake `claude` in bin; this one fails, so reaching it
+    // would drop mobile.
+    fx.claude_fails();
     // Neither PATH nor WATCHKEEPER_CLAUDE reaches the fake; only HOME does.
     let list = sessions(&fx, |c| {
         c.env("PATH", "/usr/bin:/bin");

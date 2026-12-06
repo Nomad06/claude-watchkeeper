@@ -1,15 +1,19 @@
 #!/usr/bin/env bash
 # Tests for install.sh: download, verify and link the watchkeeper command, run the agent as a
 # login service, and remove both again.
-# Everything runs in a temporary HOME with fake claude, curl, pkill, security, open, defaults,
-# pgrep, brew, launchctl, systemctl, osascript, notify-send and uname (`uname -s` says
-# $FAKE_UNAME_S, so each case picks macOS or Linux on any host). No network, no real Claude Code,
-# Keychain, launchd or systemd. Run:  tests/install.sh
+# Everything runs in a temporary HOME with fake claude, curl, pkill, security, defaults, pgrep,
+# brew, launchctl, systemctl, osascript, notify-send, the terminal tools (open, tmux, pbcopy and
+# the rest of tests/guard.sh's list) and uname (`uname -s` says $FAKE_UNAME_S, so each case picks
+# macOS or Linux on any host). No network, no real Claude Code, Keychain, launchd, systemd,
+# terminal or clipboard. Run:  tests/install.sh
 # REAL=1 installs the real binary (${WATCHKEEPER_BIN:-target/release/watchkeeper}), and
 # WATCHKEEPER_RELEASE_DIR=<dir with the binaries and SHA256SUMS> the real release files; both run
 # only the cases for this host's OS.
 set -u
 cd "$(dirname "$0")/.." || exit 1
+# shellcheck source=tests/guard.sh
+. tests/guard.sh
+guard_env
 REPO_DIR=$PWD
 
 # ---------------------------------------------------------------- guards (nothing below runs before these)
@@ -51,7 +55,7 @@ fake() {  # fake NAME EXIT_CODE: records its arguments under $T/calls/NAME
   printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/calls/%s"\nexit %s\n' "$T" "$1" "$2" > "$T/fakebin/$1"
   chmod 755 "$T/fakebin/$1"
 }
-for name in pkill security open defaults pgrep osascript notify-send; do fake "$name" 0; done
+for name in pkill security defaults pgrep osascript notify-send; do fake "$name" 0; done
 fake brew 1
 for name in launchctl systemctl; do   # exit code from FAKE_LAUNCHCTL_RC / FAKE_SYSTEMCTL_RC, default 0
   rc_var="FAKE_$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]')_RC"
@@ -96,10 +100,9 @@ chmod 755 "$T/fakebin/claude" "$T/fakebin/curl"
 export PATH="$T/fakebin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 # ---------------------------------------------------------------- the test guard (ruling R2-1)
-# Every tool that could reach launchd, systemd, notifications, the Keychain, Claude Code or the
-# network must be a fake in $T/fakebin, and so must uname. Fails closed: nothing runs otherwise.
-# shellcheck source=tests/guard.sh
-. tests/guard.sh
+# Every tool that could reach launchd, systemd, notifications, the Keychain, Claude Code, the
+# network, a terminal or the clipboard must be a fake in $T/fakebin, and so must uname. Fails
+# closed: nothing runs otherwise.
 guard_uname() {
   local found
   found=$(command -v uname 2>/dev/null || true)
@@ -108,6 +111,7 @@ guard_uname() {
     *) echo "guard: uname resolves to ${found:-nothing}, not a fake" >&2; exit 1 ;;
   esac
 }
+terminal_fakes "$T/fakebin" "$T/calls"
 guard_fakes "$T/fakebin"
 guard_uname
 
