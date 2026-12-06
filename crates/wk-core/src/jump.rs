@@ -4,10 +4,107 @@
 use crate::client::SOCK_MAX;
 use crate::copy;
 use crate::fmt;
+use crate::proc::{RunError, Runner, Spec};
 use crate::sessions::{List, Session};
 use serde_json::{Map, Value};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+pub const TOOL_TIMEOUT: Duration = Duration::from_secs(3);
+pub const OSASCRIPT_TIMEOUT: Duration = Duration::from_secs(10);
+pub const COPY_TIMEOUT: Duration = Duration::from_secs(2);
+
+pub const ITERM_SCRIPT: [&str; 25] = [
+    "on run argv",
+    "set want to item 1 of argv",
+    "if application id \"com.googlecode.iterm2\" is not running then return \"gone\"",
+    "try",
+    "tell application id \"com.googlecode.iterm2\"",
+    "repeat with w in windows",
+    "repeat with t in tabs of w",
+    "repeat with s in sessions of t",
+    "if (unique id of s) is want then",
+    "select w",
+    "tell t to select",
+    "tell s to select",
+    "activate",
+    "return \"ok\"",
+    "end if",
+    "end repeat",
+    "end repeat",
+    "end repeat",
+    "end tell",
+    "on error number n",
+    "if n is -1743 then return \"denied\"",
+    "return \"failed\"",
+    "end try",
+    "return \"gone\"",
+    "end run",
+];
+
+pub const TERMINAL_SCRIPT: [&str; 28] = [
+    "on run argv",
+    "set want to item 1 of argv",
+    "if application id \"com.apple.Terminal\" is not running then return \"gone\"",
+    "try",
+    "tell application id \"com.apple.Terminal\"",
+    "repeat with w in windows",
+    "set ts to {}",
+    "try",
+    "set ts to tabs of w",
+    "on error number n",
+    "if n is -1743 then error number n",
+    "end try",
+    "repeat with t in ts",
+    "if (tty of t) is want then",
+    "set selected of t to true",
+    "set index of w to 1",
+    "activate",
+    "return \"ok\"",
+    "end if",
+    "end repeat",
+    "end repeat",
+    "end tell",
+    "on error number n",
+    "if n is -1743 then return \"denied\"",
+    "return \"failed\"",
+    "end try",
+    "return \"gone\"",
+    "end run",
+];
+
+#[derive(Debug, PartialEq)]
+pub enum Jumped {
+    Focused(Method),
+    Fallback {
+        app: Option<&'static str>,
+        front: bool,
+        command: Option<String>,
+        copied: bool,
+    },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum JumpError {
+    Unsupported,
+    Gone,
+    Denied,
+    Detached,
+    Failed,
+}
+
+impl JumpError {
+    pub fn word(self) -> &'static str {
+        match self {
+            JumpError::Unsupported => "unsupported",
+            JumpError::Gone => "gone",
+            JumpError::Denied => "denied",
+            JumpError::Detached => "detached",
+            JumpError::Failed => "failed",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Method {
@@ -295,6 +392,273 @@ pub fn fill(list: &mut List, h: &Host) {
 /// Helper for `Session` target extraction if needed outside `sessions`.
 pub fn target_of(s: &Session) -> Target {
     s.target.clone().unwrap_or_default()
+}
+
+pub fn copy_text(run: Runner, h: &Host, text: &str) -> bool {
+    let Some((program, args)) = clipboard(h) else {
+        return false;
+    };
+    run(
+        &Spec {
+            program,
+            args,
+            stdin: Some(text.as_bytes()),
+            cwd: None,
+            env: &[],
+            quiet: true,
+        },
+        COPY_TIMEOUT,
+    )
+    .is_ok()
+}
+
+fn open_front(run: Runner, bundle: &str) -> bool {
+    run(
+        &Spec {
+            program: "open",
+            args: &["-b", bundle],
+            stdin: None,
+            cwd: None,
+            env: &[],
+            quiet: true,
+        },
+        TOOL_TIMEOUT,
+    )
+    .is_ok()
+}
+
+fn run_tool(run: Runner, program: &str, args: &[&str]) -> Result<Vec<u8>, RunError> {
+    run(
+        &Spec {
+            program,
+            args,
+            stdin: None,
+            cwd: None,
+            env: &[],
+            quiet: false,
+        },
+        TOOL_TIMEOUT,
+    )
+}
+
+fn tmux_call(run: Runner, socket: Option<&str>, rest: &[&str]) -> Result<Vec<u8>, RunError> {
+    let mut args = Vec::with_capacity(rest.len() + 2);
+    if let Some(s) = socket {
+        args.push("-S");
+        args.push(s);
+    }
+    args.extend_from_slice(rest);
+    run_tool(run, "tmux", &args)
+}
+
+fn jump_tmux(run: Runner, t: &Target) -> Result<Jumped, JumpError> {
+    let pane = t.tmux_pane.as_deref().ok_or(JumpError::Failed)?;
+    let sock = t.tmux_socket.as_deref();
+    match tmux_call(
+        run,
+        sock,
+        &["display-message", "-p", "-t", pane, "#{pane_tty}"],
+    ) {
+        Ok(out) => {
+            if let Some(want) = t.tty.as_deref() {
+                if String::from_utf8_lossy(&out).trim() != want {
+                    return Err(JumpError::Gone);
+                }
+            }
+        }
+        Err(RunError::Failed) => return Err(JumpError::Gone),
+        Err(RunError::NotFound | RunError::TimedOut) => return Err(JumpError::Failed),
+    }
+    match tmux_call(run, sock, &["switch-client", "-t", pane]) {
+        Ok(_) => {}
+        Err(RunError::Failed) => return Err(JumpError::Detached),
+        Err(RunError::NotFound | RunError::TimedOut) => return Err(JumpError::Failed),
+    }
+    tmux_call(run, sock, &["select-window", "-t", pane]).map_err(|_| JumpError::Failed)?;
+    tmux_call(run, sock, &["select-pane", "-t", pane]).map_err(|_| JumpError::Failed)?;
+    Ok(Jumped::Focused(Method::Tmux))
+}
+
+fn jump_applescript(
+    run: Runner,
+    script: &[&str],
+    arg: &str,
+    m: Method,
+) -> Result<Jumped, JumpError> {
+    let mut args = Vec::with_capacity(script.len() * 2 + 1);
+    for line in script {
+        args.push("-e");
+        args.push(line);
+    }
+    args.push(arg);
+    let out = run(
+        &Spec {
+            program: "osascript",
+            args: &args,
+            stdin: None,
+            cwd: None,
+            env: &[],
+            quiet: false,
+        },
+        OSASCRIPT_TIMEOUT,
+    )
+    .map_err(|_| JumpError::Failed)?;
+    match String::from_utf8_lossy(&out).trim() {
+        "ok" => Ok(Jumped::Focused(m)),
+        "gone" => Err(JumpError::Gone),
+        "denied" => Err(JumpError::Denied),
+        _ => Err(JumpError::Failed),
+    }
+}
+
+fn jump_wezterm(run: Runner, h: &Host, t: &Target) -> Result<Jumped, JumpError> {
+    let pane = t.wezterm_pane.as_deref().ok_or(JumpError::Failed)?;
+    let out = run_tool(run, "wezterm", &["cli", "list", "--format", "json"])
+        .map_err(|_| JumpError::Failed)?;
+    let list: Vec<Value> = serde_json::from_slice(&out).map_err(|_| JumpError::Failed)?;
+    let item = list
+        .iter()
+        .find(|v| {
+            v.get("pane_id")
+                .and_then(Value::as_u64)
+                .map(|n| n.to_string())
+                .as_deref()
+                == Some(pane)
+        })
+        .ok_or(JumpError::Gone)?;
+    if let Some(want) = t.tty.as_deref() {
+        if item.get("tty_name").and_then(Value::as_str) != Some(want) {
+            return Err(JumpError::Gone);
+        }
+    }
+    run_tool(run, "wezterm", &["cli", "activate-pane", "--pane-id", pane])
+        .map_err(|_| JumpError::Failed)?;
+    if h.mac {
+        let _ = open_front(run, "com.github.wez.wezterm");
+    }
+    Ok(Jumped::Focused(Method::Wezterm))
+}
+
+fn jump_kitty(run: Runner, h: &Host, t: &Target) -> Result<Jumped, JumpError> {
+    let win = t.kitty_window.as_deref().ok_or(JumpError::Failed)?;
+    let sock = t.kitty_listen_on.as_deref().ok_or(JumpError::Failed)?;
+    let matcher = format!("id:{win}");
+    run_tool(
+        run,
+        "kitty",
+        &["@", "--to", sock, "focus-window", "--match", &matcher],
+    )
+    .map_err(|_| JumpError::Failed)?;
+    if h.mac {
+        let _ = open_front(run, "net.kovidgoyal.kitty");
+    }
+    Ok(Jumped::Focused(Method::Kitty))
+}
+
+pub fn jump(
+    run: Runner,
+    h: &Host,
+    t: &Target,
+    listed: bool,
+    attach: Option<&str>,
+) -> Result<Jumped, JumpError> {
+    match method(t, h, listed) {
+        Some(Method::Tmux) => jump_tmux(run, t),
+        Some(Method::Iterm2) => jump_applescript(
+            run,
+            &ITERM_SCRIPT,
+            t.iterm_id.as_deref().unwrap_or(""),
+            Method::Iterm2,
+        ),
+        Some(Method::Terminal) => jump_applescript(
+            run,
+            &TERMINAL_SCRIPT,
+            t.tty.as_deref().unwrap_or(""),
+            Method::Terminal,
+        ),
+        Some(Method::Wezterm) => jump_wezterm(run, h, t),
+        Some(Method::Kitty) => jump_kitty(run, h, t),
+        None => {
+            let app = front_app(t, h);
+            let command = attach.map(String::from);
+            if app.is_none() && command.is_none() {
+                return Err(JumpError::Unsupported);
+            }
+            let front = app.is_some_and(|a| open_front(run, a.bundle));
+            let copied = command.as_deref().is_some_and(|c| copy_text(run, h, c));
+            Ok(Jumped::Fallback {
+                app: app.map(|a| a.name),
+                front,
+                command,
+                copied,
+            })
+        }
+    }
+}
+
+pub fn new_tab_method(t: &Target, h: &Host) -> Option<Method> {
+    match method(t, h, true) {
+        Some(m @ (Method::Tmux | Method::Wezterm | Method::Kitty)) => Some(m),
+        _ => None,
+    }
+}
+
+pub fn open_tab(
+    run: Runner,
+    h: &Host,
+    t: &Target,
+    cwd: &str,
+    claude: &str,
+    sid: &str,
+) -> Result<Method, JumpError> {
+    match new_tab_method(t, h).ok_or(JumpError::Unsupported)? {
+        Method::Tmux => {
+            tmux_call(
+                run,
+                t.tmux_socket.as_deref(),
+                &["new-window", "-c", cwd, "--", claude, "-r", sid],
+            )
+            .map_err(|_| JumpError::Failed)?;
+            Ok(Method::Tmux)
+        }
+        Method::Wezterm => {
+            run_tool(
+                run,
+                "wezterm",
+                &["cli", "spawn", "--cwd", cwd, "--", claude, "-r", sid],
+            )
+            .map_err(|_| JumpError::Failed)?;
+            if h.mac {
+                let _ = open_front(run, "com.github.wez.wezterm");
+            }
+            Ok(Method::Wezterm)
+        }
+        Method::Kitty => {
+            let sock = t.kitty_listen_on.as_deref().ok_or(JumpError::Unsupported)?;
+            run_tool(
+                run,
+                "kitty",
+                &[
+                    "@",
+                    "--to",
+                    sock,
+                    "launch",
+                    "--type=tab",
+                    "--cwd",
+                    cwd,
+                    claude,
+                    "-r",
+                    sid,
+                ],
+            )
+            .map_err(|_| JumpError::Failed)?;
+            if h.mac {
+                let _ = open_front(run, "net.kovidgoyal.kitty");
+            }
+            Ok(Method::Kitty)
+        }
+        Method::Iterm2 | Method::Terminal => Err(JumpError::Unsupported),
+    }
 }
 
 #[cfg(test)]
@@ -701,5 +1065,577 @@ mod tests {
                 .jump,
             Some(Method::Tmux)
         );
+    }
+
+    use crate::testutil::Rec;
+
+    fn subcmd<'a>(args: &'a [&'a str]) -> Option<&'a str> {
+        if args.first() == Some(&"-S") {
+            args.get(2).copied()
+        } else {
+            args.first().copied()
+        }
+    }
+
+    #[test]
+    fn tmux_exact_args() {
+        let all = all_host();
+        for socket in [None, Some("/tmp/tmux-501/work")] {
+            let rec = Rec::new(|prog, args| {
+                if prog == "tmux" && subcmd(args) == Some("display-message") {
+                    Ok(b"/dev/ttys012\n".to_vec())
+                } else {
+                    Ok(vec![])
+                }
+            });
+            let run = |s: &Spec, d| rec.run(s, d);
+            let mut v = json!({"tmux_pane": "%7", "tty": "/dev/ttys012"});
+            if let Some(s) = socket {
+                v["tmux_socket"] = json!(s);
+            }
+            let r = jump(&run, &all, &target(v), true, None);
+            assert_eq!(r, Ok(Jumped::Focused(Method::Tmux)));
+            let c = rec.calls.borrow();
+            let prefix: Vec<&str> = socket.map_or(vec![], |s| vec!["-S", s]);
+            let want = [
+                vec!["display-message", "-p", "-t", "%7", "#{pane_tty}"],
+                vec!["switch-client", "-t", "%7"],
+                vec!["select-window", "-t", "%7"],
+                vec!["select-pane", "-t", "%7"],
+            ];
+            assert_eq!(c.len(), 4);
+            for (i, w) in want.iter().enumerate() {
+                let mut expected: Vec<String> = prefix.iter().map(|s| s.to_string()).collect();
+                expected.extend(w.iter().map(|s| s.to_string()));
+                assert_eq!(c[i].0, "tmux");
+                assert_eq!(c[i].1, expected);
+                assert_eq!(c[i].4, TOOL_TIMEOUT);
+            }
+        }
+    }
+
+    #[test]
+    fn tmux_wrong_tty_is_gone() {
+        let rec = Rec::new(|_, _| Ok(b"/dev/ttys999\n".to_vec()));
+        let run = |s: &Spec, d| rec.run(s, d);
+        let r = jump(
+            &run,
+            &all_host(),
+            &target(json!({"tmux_pane": "%7", "tty": "/dev/ttys012"})),
+            true,
+            None,
+        );
+        assert_eq!(r, Err(JumpError::Gone));
+        assert_eq!(rec.calls.borrow().len(), 1);
+    }
+
+    #[test]
+    fn tmux_missing_pane_is_gone() {
+        let rec = Rec::new(|_, _| Err(RunError::Failed));
+        let run = |s: &Spec, d| rec.run(s, d);
+        let r = jump(
+            &run,
+            &all_host(),
+            &target(json!({"tmux_pane": "%7"})),
+            true,
+            None,
+        );
+        assert_eq!(r, Err(JumpError::Gone));
+        assert_eq!(rec.calls.borrow().len(), 1);
+    }
+
+    #[test]
+    fn tmux_detached() {
+        let rec = Rec::new(|_, args| {
+            if subcmd(args) == Some("switch-client") {
+                Err(RunError::Failed)
+            } else {
+                Ok(b"/dev/ttys012\n".to_vec())
+            }
+        });
+        let run = |s: &Spec, d| rec.run(s, d);
+        let r = jump(
+            &run,
+            &all_host(),
+            &target(json!({"tmux_pane": "%7", "tty": "/dev/ttys012"})),
+            true,
+            None,
+        );
+        assert_eq!(r, Err(JumpError::Detached));
+        assert_eq!(rec.calls.borrow().len(), 2);
+        assert!(!rec
+            .calls
+            .borrow()
+            .iter()
+            .any(|c| c.1.iter().any(|a| a == "select-window")));
+    }
+
+    #[test]
+    fn missing_tool_is_failed() {
+        for err in [RunError::NotFound, RunError::TimedOut] {
+            let rec = Rec::new(move |_, _| {
+                Err(match err {
+                    RunError::NotFound => RunError::NotFound,
+                    RunError::TimedOut => RunError::TimedOut,
+                    RunError::Failed => RunError::Failed,
+                })
+            });
+            let run = |s: &Spec, d| rec.run(s, d);
+            let r = jump(
+                &run,
+                &all_host(),
+                &target(json!({"tmux_pane": "%7"})),
+                true,
+                None,
+            );
+            assert_eq!(r, Err(JumpError::Failed));
+            assert_eq!(rec.calls.borrow().len(), 1);
+        }
+        let rec = Rec::new(|_, _| Err(RunError::NotFound));
+        let run = |s: &Spec, d| rec.run(s, d);
+        let r = jump(
+            &run,
+            &all_host(),
+            &target(json!({"program": "WezTerm", "wezterm_pane": "3"})),
+            true,
+            None,
+        );
+        assert_eq!(r, Err(JumpError::Failed));
+        assert_eq!(rec.calls.borrow().len(), 1);
+    }
+
+    fn check_applescript_outcomes(t: &Target, script: &[&str], last_arg: &str, m: Method) {
+        let cases: [(&str, Result<Jumped, JumpError>); 4] = [
+            ("ok\n", Ok(Jumped::Focused(m))),
+            ("gone\n", Err(JumpError::Gone)),
+            ("denied\n", Err(JumpError::Denied)),
+            ("what\n", Err(JumpError::Failed)),
+        ];
+        let mut expected_args = Vec::with_capacity(script.len() * 2 + 1);
+        for l in script {
+            expected_args.push("-e".to_string());
+            expected_args.push((*l).to_string());
+        }
+        expected_args.push(last_arg.to_string());
+
+        for (out, want) in cases {
+            let bytes = out.as_bytes().to_vec();
+            let rec = Rec::new(move |_, _| Ok(bytes.clone()));
+            let run = |s: &Spec, d| rec.run(s, d);
+            assert_eq!(jump(&run, &all_host(), t, true, None), want);
+            let c = rec.calls.borrow();
+            assert_eq!(c.len(), 1);
+            assert_eq!(c[0].0, "osascript");
+            assert_eq!(c[0].4, OSASCRIPT_TIMEOUT);
+            assert_eq!(c[0].1, expected_args);
+        }
+
+        let rec = Rec::new(|_, _| Err(RunError::TimedOut));
+        let run = |s: &Spec, d| rec.run(s, d);
+        assert_eq!(
+            jump(&run, &all_host(), t, true, None),
+            Err(JumpError::Failed)
+        );
+        assert_eq!(rec.calls.borrow()[0].1, expected_args);
+    }
+
+    #[test]
+    fn iterm_outcomes() {
+        let t = target(json!({
+            "program": "iTerm.app",
+            "iterm_session": "w0t2p0:5E1B0C6A-7D2F-4A39-9B84-3C6F1D0E2A57"
+        }));
+        check_applescript_outcomes(
+            &t,
+            &ITERM_SCRIPT,
+            "5E1B0C6A-7D2F-4A39-9B84-3C6F1D0E2A57",
+            Method::Iterm2,
+        );
+    }
+
+    #[test]
+    fn terminal_outcomes() {
+        let t = target(json!({"program": "Apple_Terminal", "tty": "/dev/ttys004"}));
+        check_applescript_outcomes(&t, &TERMINAL_SCRIPT, "/dev/ttys004", Method::Terminal);
+    }
+
+    #[test]
+    fn terminal_unlisted_falls_back() {
+        let t = target(json!({"program": "Apple_Terminal", "tty": "/dev/ttys004"}));
+        let rec = Rec::new(|_, _| Ok(vec![]));
+        let run = |s: &Spec, d| rec.run(s, d);
+        let r = jump(&run, &all_host(), &t, false, Some("claude attach e93a"));
+        assert_eq!(
+            r,
+            Ok(Jumped::Fallback {
+                app: Some("Terminal"),
+                front: true,
+                command: Some("claude attach e93a".into()),
+                copied: true,
+            })
+        );
+        let c = rec.calls.borrow();
+        assert_eq!(c.len(), 2);
+        assert_eq!(c[0].0, "open");
+        assert_eq!(c[0].1, ["-b", "com.apple.Terminal"]);
+        assert_eq!(c[1].0, "pbcopy");
+        assert!(!c.iter().any(|x| x.0 == "osascript"));
+    }
+
+    #[test]
+    fn applescript_gets_ids_only() {
+        let t = target(json!({
+            "program": "iTerm.app",
+            "label": "iTerm2 · tab 3",
+            "iterm_session": "w0t2p0:5E1B0C6A-7D2F-4A39-9B84-3C6F1D0E2A57"
+        }));
+        let rec = Rec::new(|_, _| Ok(b"ok\n".to_vec()));
+        let run = |s: &Spec, d| rec.run(s, d);
+        let _ = jump(&run, &all_host(), &t, true, None);
+        let c = rec.calls.borrow();
+        let args = &c[0].1;
+        for a in args {
+            assert!(
+                a == "-e"
+                    || ITERM_SCRIPT.contains(&a.as_str())
+                    || a == "5E1B0C6A-7D2F-4A39-9B84-3C6F1D0E2A57"
+            );
+            assert!(!a.contains("tab 3") && !a.contains("iTerm.app"));
+        }
+    }
+
+    #[test]
+    fn wezterm_exact_args() {
+        let t = target(json!({
+            "program": "WezTerm",
+            "wezterm_pane": "3",
+            "tty": "/dev/ttys007"
+        }));
+        let rec = Rec::new(|prog, args| {
+            if prog == "wezterm" && args.get(1) == Some(&"list") {
+                Ok(br#"[{"pane_id":3,"tty_name":"/dev/ttys007"}]"#.to_vec())
+            } else {
+                Ok(vec![])
+            }
+        });
+        let run = |s: &Spec, d| rec.run(s, d);
+        assert_eq!(
+            jump(&run, &all_host(), &t, true, None),
+            Ok(Jumped::Focused(Method::Wezterm))
+        );
+        let c = rec.calls.borrow();
+        assert_eq!(c.len(), 3);
+        assert_eq!(c[0].0, "wezterm");
+        assert_eq!(c[0].1, ["cli", "list", "--format", "json"]);
+        assert_eq!(c[1].0, "wezterm");
+        assert_eq!(c[1].1, ["cli", "activate-pane", "--pane-id", "3"]);
+        assert_eq!((c[2].0.as_str(), c[2].3), ("open", true));
+        assert_eq!(c[2].1, ["-b", "com.github.wez.wezterm"]);
+    }
+
+    #[test]
+    fn wezterm_wrong_tty_is_gone() {
+        let t = target(json!({
+            "program": "WezTerm",
+            "wezterm_pane": "3",
+            "tty": "/dev/ttys007"
+        }));
+        let cases: Vec<(Result<Vec<u8>, RunError>, JumpError)> = vec![
+            (
+                Ok(br#"[{"pane_id":3,"tty_name":"/dev/ttys001"}]"#.to_vec()),
+                JumpError::Gone,
+            ),
+            (Ok(b"[]".to_vec()), JumpError::Gone),
+            (Err(RunError::Failed), JumpError::Failed),
+        ];
+        for (ans, want) in cases {
+            let rec = Rec::new(move |_, _| match &ans {
+                Ok(v) => Ok(v.clone()),
+                Err(_) => Err(RunError::Failed),
+            });
+            let run = |s: &Spec, d| rec.run(s, d);
+            assert_eq!(jump(&run, &all_host(), &t, true, None), Err(want));
+            assert_eq!(rec.calls.borrow().len(), 1);
+        }
+    }
+
+    #[test]
+    fn kitty_exact_args() {
+        let t = target(json!({
+            "kitty_window": "1",
+            "kitty_listen_on": "unix:/tmp/kitty-77"
+        }));
+        let rec = Rec::new(|_, _| Ok(vec![]));
+        let run = |s: &Spec, d| rec.run(s, d);
+        assert_eq!(
+            jump(&run, &all_host(), &t, true, None),
+            Ok(Jumped::Focused(Method::Kitty))
+        );
+        let c = rec.calls.borrow();
+        assert_eq!(c.len(), 2);
+        assert_eq!(c[0].0, "kitty");
+        assert_eq!(
+            c[0].1,
+            [
+                "@",
+                "--to",
+                "unix:/tmp/kitty-77",
+                "focus-window",
+                "--match",
+                "id:1"
+            ]
+        );
+        assert_eq!(c[1].0, "open");
+        assert_eq!(c[1].1, ["-b", "net.kovidgoyal.kitty"]);
+
+        let fail = Rec::new(|_, _| Err(RunError::Failed));
+        let run = |s: &Spec, d| fail.run(s, d);
+        assert_eq!(
+            jump(&run, &all_host(), &t, true, None),
+            Err(JumpError::Failed)
+        );
+        assert_eq!(fail.calls.borrow().len(), 1);
+    }
+
+    #[test]
+    fn fallback_front_and_copy() {
+        let rec = Rec::new(|_, _| Ok(vec![]));
+        let run = |s: &Spec, d| rec.run(s, d);
+        let r = jump(
+            &run,
+            &all_host(),
+            &target(json!({"program": "ghostty"})),
+            true,
+            Some("claude attach e93a"),
+        );
+        assert_eq!(
+            r,
+            Ok(Jumped::Fallback {
+                app: Some("Ghostty"),
+                front: true,
+                command: Some("claude attach e93a".into()),
+                copied: true,
+            })
+        );
+        let c = rec.calls.borrow();
+        assert_eq!(c.len(), 2);
+        assert_eq!(
+            (c[0].0.as_str(), c[0].3, c[0].4),
+            ("open", true, TOOL_TIMEOUT)
+        );
+        assert_eq!(c[0].1, ["-b", "com.mitchellh.ghostty"]);
+        assert_eq!(
+            (c[1].0.as_str(), c[1].2.as_deref(), c[1].3, c[1].4),
+            (
+                "pbcopy",
+                Some(b"claude attach e93a".as_slice()),
+                true,
+                COPY_TIMEOUT
+            )
+        );
+    }
+
+    #[test]
+    fn vscode_brings_no_app_forward() {
+        let rec = Rec::new(|_, _| Ok(vec![]));
+        let run = |s: &Spec, d| rec.run(s, d);
+        let r = jump(
+            &run,
+            &all_host(),
+            &target(json!({"program": "vscode"})),
+            true,
+            Some("claude attach e93a"),
+        );
+        assert_eq!(
+            r,
+            Ok(Jumped::Fallback {
+                app: None,
+                front: false,
+                command: Some("claude attach e93a".into()),
+                copied: true,
+            })
+        );
+        let c = rec.calls.borrow();
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].0, "pbcopy");
+    }
+
+    #[test]
+    fn nothing_to_do_runs_nothing() {
+        let rec = Rec::new(|_, _| Ok(vec![]));
+        let run = |s: &Spec, d| rec.run(s, d);
+        assert_eq!(
+            jump(
+                &run,
+                &all_host(),
+                &target(json!({"program": "vscode"})),
+                true,
+                None
+            ),
+            Err(JumpError::Unsupported)
+        );
+        let mut linux = all_host();
+        linux.mac = false;
+        assert_eq!(
+            jump(
+                &run,
+                &linux,
+                &target(json!({"program": "ghostty"})),
+                true,
+                None
+            ),
+            Err(JumpError::Unsupported)
+        );
+        assert!(rec.calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn linux_without_display_copies_nothing() {
+        let rec = Rec::new(|_, _| Ok(vec![]));
+        let run = |s: &Spec, d| rec.run(s, d);
+        let mut linux = all_host();
+        linux.mac = false;
+        let r = jump(
+            &run,
+            &linux,
+            &target(json!({"program": "ghostty"})),
+            true,
+            Some("claude attach e93a"),
+        );
+        assert_eq!(
+            r,
+            Ok(Jumped::Fallback {
+                app: None,
+                front: false,
+                command: Some("claude attach e93a".into()),
+                copied: false,
+            })
+        );
+        assert!(rec.calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn xclip_runs_quiet() {
+        let rec = Rec::new(|_, _| Ok(vec![]));
+        let run = |s: &Spec, d| rec.run(s, d);
+        let h = Host {
+            mac: false,
+            found: vec!["xclip"],
+            wayland: false,
+            display: true,
+        };
+        assert!(copy_text(&run, &h, "claude attach e93a"));
+        let c = rec.calls.borrow();
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].0, "xclip");
+        assert_eq!(c[0].1, ["-selection", "clipboard"]);
+        assert_eq!(c[0].2.as_deref(), Some(b"claude attach e93a".as_slice()));
+        assert!(c[0].3);
+    }
+
+    #[test]
+    fn open_tab_exact_args() {
+        let all = all_host();
+        let cwd = "/home/u/api";
+        let claude = "/opt/fake/claude";
+        let sid = "l-2";
+
+        let rec = Rec::new(|_, _| Ok(vec![]));
+        let run = |s: &Spec, d| rec.run(s, d);
+        assert_eq!(
+            open_tab(
+                &run,
+                &all,
+                &target(json!({"tmux_pane": "%7", "tmux_socket": "/tmp/s"})),
+                cwd,
+                claude,
+                sid
+            ),
+            Ok(Method::Tmux)
+        );
+        assert_eq!(
+            rec.calls.borrow()[0].1,
+            [
+                "-S",
+                "/tmp/s",
+                "new-window",
+                "-c",
+                cwd,
+                "--",
+                claude,
+                "-r",
+                sid
+            ]
+        );
+
+        let rec = Rec::new(|_, _| Ok(vec![]));
+        let run = |s: &Spec, d| rec.run(s, d);
+        assert_eq!(
+            open_tab(
+                &run,
+                &all,
+                &target(json!({"program": "WezTerm", "wezterm_pane": "3"})),
+                cwd,
+                claude,
+                sid
+            ),
+            Ok(Method::Wezterm)
+        );
+        let c = rec.calls.borrow();
+        assert_eq!(c[0].0, "wezterm");
+        assert_eq!(
+            c[0].1,
+            ["cli", "spawn", "--cwd", cwd, "--", claude, "-r", sid]
+        );
+        assert_eq!(c[1].0, "open");
+        assert_eq!(c[1].1, ["-b", "com.github.wez.wezterm"]);
+
+        let rec = Rec::new(|_, _| Ok(vec![]));
+        let run = |s: &Spec, d| rec.run(s, d);
+        assert_eq!(
+            open_tab(
+                &run,
+                &all,
+                &target(json!({"kitty_window": "1", "kitty_listen_on": "unix:/tmp/k"})),
+                cwd,
+                claude,
+                sid
+            ),
+            Ok(Method::Kitty)
+        );
+        let c = rec.calls.borrow();
+        assert_eq!(c[0].0, "kitty");
+        assert_eq!(
+            c[0].1,
+            [
+                "@",
+                "--to",
+                "unix:/tmp/k",
+                "launch",
+                "--type=tab",
+                "--cwd",
+                cwd,
+                claude,
+                "-r",
+                sid
+            ]
+        );
+        assert_eq!(c[1].0, "open");
+        assert_eq!(c[1].1, ["-b", "net.kovidgoyal.kitty"]);
+
+        for t in [
+            target(json!({"program": "iTerm.app", "iterm_session": "w0t0p0:AB"})),
+            target(json!({"program": "Apple_Terminal", "tty": "/dev/ttys004"})),
+            target(json!({"program": "ghostty"})),
+            target(json!({})),
+        ] {
+            let rec = Rec::new(|_, _| Ok(vec![]));
+            let run = |s: &Spec, d| rec.run(s, d);
+            assert_eq!(
+                open_tab(&run, &all, &t, cwd, claude, sid),
+                Err(JumpError::Unsupported)
+            );
+            assert!(rec.calls.borrow().is_empty());
+        }
     }
 }

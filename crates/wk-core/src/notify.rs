@@ -104,6 +104,7 @@ pub fn secret(cx: &SendCtx, name: &str) -> Option<String> {
                 stdin: None,
                 cwd: None,
                 env: &[],
+                quiet: false,
             },
             Duration::from_secs(2),
         )
@@ -139,6 +140,7 @@ pub fn slack_linked(run: Runner, root: &Path, keychain: bool) -> bool {
             stdin: None,
             cwd: None,
             env: &[],
+            quiet: false,
         },
         Duration::from_secs(2),
     )
@@ -179,6 +181,7 @@ pub fn desktop(cx: &SendCtx, title: &str, body: &str) -> bool {
                 stdin: None,
                 cwd: None,
                 env: &[],
+                quiet: false,
             },
             t,
         )
@@ -190,6 +193,7 @@ pub fn desktop(cx: &SendCtx, title: &str, body: &str) -> bool {
                 stdin: None,
                 cwd: None,
                 env: &[],
+                quiet: false,
             },
             t,
         )
@@ -238,6 +242,7 @@ pub fn slack_to(cx: &SendCtx, url: &str, text: &str) -> bool {
             stdin: Some(conf.as_bytes()),
             cwd: None,
             env: &[],
+            quiet: false,
         },
         Duration::from_secs(20),
     );
@@ -260,37 +265,11 @@ pub fn send(cx: &SendCtx, channels: &[Channel], m: &Message) -> Vec<(Channel, bo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testutil::tempdir;
+    use crate::testutil::{tempdir, Rec};
     use serde_json::json;
-    use std::cell::RefCell;
 
     const S0: i64 = 1_764_847_920;
     const URL: &str = "https://hooks.slack.com/services/T000/B000/secretTOKEN";
-
-    type Call = (String, Vec<String>, Option<Vec<u8>>);
-    type Answer = Box<dyn Fn(&str) -> Result<Vec<u8>, RunError>>;
-
-    struct Rec {
-        calls: RefCell<Vec<Call>>,
-        answer: Answer,
-    }
-
-    impl Rec {
-        fn new(answer: impl Fn(&str) -> Result<Vec<u8>, RunError> + 'static) -> Rec {
-            Rec {
-                calls: RefCell::new(Vec::new()),
-                answer: Box::new(answer),
-            }
-        }
-        fn run(&self, s: &Spec, _t: Duration) -> Result<Vec<u8>, RunError> {
-            self.calls.borrow_mut().push((
-                s.program.to_string(),
-                s.args.iter().map(|a| a.to_string()).collect(),
-                s.stdin.map(|b| b.to_vec()),
-            ));
-            (self.answer)(s.program)
-        }
-    }
 
     fn session() -> Map<String, Value> {
         json!({"cwd": "/home/u/api", "state": "needs-you", "mission": "fix flaky test",
@@ -376,7 +355,7 @@ mod tests {
 
     #[test]
     fn osascript_args_exact() {
-        let rec = Rec::new(|_| Ok(vec![]));
+        let rec = Rec::by_program(|_| Ok(vec![]));
         let run = |s: &Spec, t| rec.run(s, t);
         let d = tempdir();
         assert!(desktop(&ctx(&run, d.path(), true, false), "T", "B"));
@@ -400,13 +379,13 @@ mod tests {
 
     #[test]
     fn notify_send_on_linux() {
-        let rec = Rec::new(|_| Ok(vec![]));
+        let rec = Rec::by_program(|_| Ok(vec![]));
         let run = |s: &Spec, t| rec.run(s, t);
         let d = tempdir();
         assert!(desktop(&ctx(&run, d.path(), false, false), "T", "B"));
         assert_eq!(rec.calls.borrow()[0].0, "notify-send");
         assert_eq!(rec.calls.borrow()[0].1, ["T", "B"]);
-        let missing = Rec::new(|_| Err(RunError::NotFound));
+        let missing = Rec::by_program(|_| Err(RunError::NotFound));
         let run = |s: &Spec, t| missing.run(s, t);
         assert!(!desktop(&ctx(&run, d.path(), false, false), "T", "B"));
     }
@@ -414,7 +393,7 @@ mod tests {
     #[test]
     fn slack_url_never_in_argv() {
         let d = with_secret(URL);
-        let rec = Rec::new(|_| Ok(b"200".to_vec()));
+        let rec = Rec::by_program(|_| Ok(b"200".to_vec()));
         let run = |s: &Spec, t| rec.run(s, t);
         assert!(slack(&ctx(&run, d.path(), true, false), "hi \"there\" <x>"));
         let c = rec.calls.borrow();
@@ -462,13 +441,13 @@ mod tests {
             "https://hooks.slack.com/services/",
         ] {
             let d = with_secret(bad);
-            let rec = Rec::new(|_| Ok(b"200".to_vec()));
+            let rec = Rec::by_program(|_| Ok(b"200".to_vec()));
             let run = |s: &Spec, t| rec.run(s, t);
             assert!(!slack(&ctx(&run, d.path(), false, false), "x"), "{bad}");
             assert!(rec.calls.borrow().is_empty(), "{bad}");
         }
         let d = tempdir();
-        let rec = Rec::new(|_| Ok(b"200".to_vec()));
+        let rec = Rec::by_program(|_| Ok(b"200".to_vec()));
         let run = |s: &Spec, t| rec.run(s, t);
         assert!(!slack(&ctx(&run, d.path(), false, false), "x"));
         assert!(rec.calls.borrow().is_empty());
@@ -477,10 +456,10 @@ mod tests {
     #[test]
     fn slack_needs_200() {
         let d = with_secret(URL);
-        let rec = Rec::new(|_| Ok(b"404".to_vec()));
+        let rec = Rec::by_program(|_| Ok(b"404".to_vec()));
         let run = |s: &Spec, t| rec.run(s, t);
         assert!(!slack(&ctx(&run, d.path(), false, false), "x"));
-        let rec = Rec::new(|_| Err(RunError::Failed));
+        let rec = Rec::by_program(|_| Err(RunError::Failed));
         let run = |s: &Spec, t| rec.run(s, t);
         assert!(!slack(&ctx(&run, d.path(), false, false), "x"));
     }
@@ -494,7 +473,7 @@ mod tests {
         assert!(!use_keychain(false, &none));
 
         let d = with_secret(URL);
-        let rec = Rec::new(|_| Ok(format!("{URL}\n").into_bytes()));
+        let rec = Rec::by_program(|_| Ok(format!("{URL}\n").into_bytes()));
         let run = |s: &Spec, t| rec.run(s, t);
         let kc = use_keychain(true, &none);
         assert_eq!(
@@ -529,13 +508,13 @@ mod tests {
     #[test]
     fn slack_link_checked_without_reading_it() {
         let d = with_secret(URL);
-        let none = Rec::new(|_| Ok(vec![]));
+        let none = Rec::by_program(|_| Ok(vec![]));
         let run = |s: &Spec, t| none.run(s, t);
         assert!(slack_linked(&run, d.path(), false));
         assert!(!slack_linked(&run, tempdir().path(), false));
         assert!(none.calls.borrow().is_empty());
 
-        let found = Rec::new(|_| Ok(b"attributes".to_vec()));
+        let found = Rec::by_program(|_| Ok(b"attributes".to_vec()));
         let run = |s: &Spec, t| found.run(s, t);
         assert!(slack_linked(&run, tempdir().path(), true));
         let c = found.calls.borrow();
@@ -551,7 +530,7 @@ mod tests {
             ]
         );
         assert!(!c[0].1.iter().any(|a| a == "-w" || a == "-g"));
-        let missing = Rec::new(|_| Err(RunError::Failed));
+        let missing = Rec::by_program(|_| Err(RunError::Failed));
         let run = |s: &Spec, t| missing.run(s, t);
         assert!(!slack_linked(&run, d.path(), true));
     }
@@ -559,7 +538,7 @@ mod tests {
     #[test]
     fn send_reports_each_channel() {
         let d = with_secret(URL);
-        let rec = Rec::new(|p| {
+        let rec = Rec::by_program(|p| {
             if p == "curl" {
                 Ok(b"500".to_vec())
             } else {

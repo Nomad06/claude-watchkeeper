@@ -1,6 +1,42 @@
 //! Test helpers (std only).
+use crate::proc::{RunError, Spec};
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
+
+pub type Call = (String, Vec<String>, Option<Vec<u8>>, bool, Duration);
+pub type Answer = Box<dyn Fn(&str, &[&str]) -> Result<Vec<u8>, RunError>>;
+
+/// A recording `proc::Runner` for unit tests.
+pub struct Rec {
+    pub calls: RefCell<Vec<Call>>,
+    answer: Answer,
+}
+
+impl Rec {
+    pub fn new(answer: impl Fn(&str, &[&str]) -> Result<Vec<u8>, RunError> + 'static) -> Rec {
+        Rec {
+            calls: RefCell::new(Vec::new()),
+            answer: Box::new(answer),
+        }
+    }
+
+    pub fn by_program(answer: impl Fn(&str) -> Result<Vec<u8>, RunError> + 'static) -> Rec {
+        Self::new(move |p, _| answer(p))
+    }
+
+    pub fn run(&self, s: &Spec, t: Duration) -> Result<Vec<u8>, RunError> {
+        self.calls.borrow_mut().push((
+            s.program.to_string(),
+            s.args.iter().map(|a| a.to_string()).collect(),
+            s.stdin.map(|b| b.to_vec()),
+            s.quiet,
+            t,
+        ));
+        (self.answer)(s.program, s.args)
+    }
+}
 
 pub struct TempDir(PathBuf);
 
