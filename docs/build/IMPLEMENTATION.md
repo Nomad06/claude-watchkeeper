@@ -79,7 +79,7 @@ Unix domain socket at `~/.claude/watchkeeper/agent.sock`, mode 0600, newline-del
   - the peer's uid must be ours
 - The socket mode is 0600.
 
-The last column says when an op is served: `yes` means M2, and anything else names the milestone and what the op answers until then.
+The last column says when an op is served: `yes` means M2, and anything else names the milestone that serves it (`M9: unsupported` means the op answers `unsupported` until M9).
 
 | op | fields | response | M2 |
 |----|--------|----------|----|
@@ -344,7 +344,7 @@ Each milestone is one branch `m<N>-<slug>` and one PR that can ship on its own. 
 
 `capabilities.jump` is the first match, from the recorded `terminal`, the platform and the tools on `PATH`, without starting a process:
 
-1. A valid `tmux_pane` and `tmux` found: `tmux`. A session recorded inside tmux never uses its emulator's ids.
+1. A valid `tmux_pane`: `tmux` if `tmux` is found, else `null`. A session recorded inside tmux never uses its emulator's ids.
 2. `program` is `iTerm.app`, a valid unique id, macOS, `osascript` found: `iterm2`.
 3. `program` is `Apple_Terminal`, a valid `tty`, macOS, `osascript` found, and the sid listed by a good poll: `terminal`.
 4. `program` is `WezTerm`, a valid `wezterm_pane`, `wezterm` found: `wezterm`.
