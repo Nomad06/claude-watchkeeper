@@ -43,7 +43,7 @@ fn list_json() {
     assert_eq!(code, 0);
     let v: serde_json::Value = serde_json::from_str(&out).unwrap();
     let a = v.as_array().unwrap();
-    assert_eq!(a.len(), 17);
+    assert_eq!(a.len(), 19);
     assert_eq!(
         a[10],
         serde_json::json!({
@@ -163,6 +163,13 @@ fn set_default_and_empty_are_written_as_values() {
         "notify=desktop\nquiet_hours=\nlogbook_summary=ai\n"
     );
     let (_, out, _) = run(&fx, &["config", "list"]);
-    assert!(out.ends_with("logbook_summary    ai              Haiku writes a 4-line summary (uses your plan)\n\n• changed from the default\n"));
+    assert!(out.contains("logbook_summary    ai              Haiku writes a 4-line summary (uses your plan)\n"));
     assert!(out.contains("   quiet_hours        "));
+    assert!(out.ends_with("\n\n• changed from the default\n"));
+
+    assert_eq!(run(&fx, &["config", "set", "slack_mode", "app"]).0, 0);
+    assert_eq!(run(&fx, &["config", "set", "digest", "9:05"]).0, 0);
+    assert_eq!(run(&fx, &["config", "get", "slack_mode"]).1, "app\n");
+    assert_eq!(run(&fx, &["config", "get", "digest"]).1, "09:05\n");
+    assert_eq!(run(&fx, &["config", "set", "digest", "25:00"]).0, 1);
 }

@@ -4,6 +4,7 @@
 use crate::agents::Agent;
 use crate::config::Config;
 use crate::copy;
+use crate::notify;
 use crate::problems::Problem;
 use crate::proc::RunError;
 use crate::sessions::List;
@@ -377,60 +378,64 @@ fn desktop_check(p: &Probe, on: bool) -> Check {
     check("desktop", Level::Ok, title, copy::DOCTOR_ON)
 }
 
-fn slack_missing() -> Check {
+fn slack_missing(app: bool) -> Check {
     check(
         "slack",
         Level::Error,
-        copy::DOCTOR_SLACK_MISSING_TITLE,
+        if app {
+            copy::DOCTOR_SLACK_APP_MISSING_TITLE
+        } else {
+            copy::DOCTOR_SLACK_MISSING_TITLE
+        },
         copy::DOCTOR_SLACK_MISSING_DETAIL,
     )
 }
 
-/// Existence only: the secret's value is never read.
-fn slack_check(p: &Probe) -> Check {
+/// Existence only: secret values are never read.
+fn slack_check(p: &Probe, cfg: &Config) -> Check {
+    let app = cfg.get("slack_mode") == Some("app");
+    let names: &[&str] = if app {
+        &[
+            notify::SLACK_BOT_SECRET,
+            notify::SLACK_APP_SECRET,
+            notify::SLACK_CHANNEL_SECRET,
+        ]
+    } else {
+        &["slack-webhook"]
+    };
+    let ok_title = if app {
+        copy::DOCTOR_SLACK_APP_TITLE
+    } else {
+        copy::DOCTOR_SLACK_OK_TITLE
+    };
     let keychain = p.mac && (p.env)("WATCHKEEPER_SECRET_BACKEND").as_deref() != Some("file");
     if keychain {
-        let args = [
-            "find-generic-password",
-            "-s",
-            "claude-watchkeeper",
-            "-a",
-            "slack-webhook",
-        ];
-        return match (p.run)("security", &args) {
-            Ok(_) => check(
-                "slack",
-                Level::Ok,
-                copy::DOCTOR_SLACK_OK_TITLE,
-                copy::DOCTOR_SLACK_IN_KEYCHAIN,
-            ),
-            Err(_) => slack_missing(),
+        let all_ok = names.iter().all(|name| {
+            let args = ["find-generic-password", "-s", "claude-watchkeeper", "-a", name];
+            (p.run)("security", &args).is_ok()
+        });
+        return if all_ok {
+            check("slack", Level::Ok, ok_title, copy::DOCTOR_SLACK_IN_KEYCHAIN)
+        } else {
+            slack_missing(app)
         };
     }
-    let path = p.root.join("secrets/slack-webhook");
-    let Ok(meta) = std::fs::metadata(&path) else {
-        return slack_missing();
-    };
-    if !meta.is_file() {
-        return slack_missing();
-    }
-    if meta.permissions().mode() & 0o077 != 0 {
-        return Check {
-            fix_command: Some(copy::doctor_chmod_fix(&path.display().to_string())),
-            ..check(
-                "slack",
-                Level::Warn,
-                copy::DOCTOR_SLACK_OK_TITLE,
-                copy::DOCTOR_SLACK_FILE_OPEN,
-            )
+    for name in names {
+        let path = p.root.join("secrets").join(name);
+        let Ok(meta) = std::fs::metadata(&path) else {
+            return slack_missing(app);
         };
+        if !meta.is_file() {
+            return slack_missing(app);
+        }
+        if meta.permissions().mode() & 0o077 != 0 {
+            return Check {
+                fix_command: Some(copy::doctor_chmod_fix(&path.display().to_string())),
+                ..check("slack", Level::Warn, ok_title, copy::DOCTOR_SLACK_FILE_OPEN)
+            };
+        }
     }
-    check(
-        "slack",
-        Level::Ok,
-        copy::DOCTOR_SLACK_OK_TITLE,
-        copy::DOCTOR_SLACK_IN_FILE,
-    )
+    check("slack", Level::Ok, ok_title, copy::DOCTOR_SLACK_IN_FILE)
 }
 
 /// The checks in spec §7 order.
@@ -452,7 +457,7 @@ pub fn checks(
     out.extend(menu_bar_check(p));
     out.push(desktop_check(p, desktop));
     if slack {
-        out.push(slack_check(p));
+        out.push(slack_check(p, cfg));
     }
     if let Some(pr) = list
         .problems
@@ -1039,5 +1044,48 @@ mod tests {
         );
         assert_eq!(j["ok"], false);
         assert_eq!(j["level"], "warn");
+    }
+
+    #[test]
+    fn slack_app_mode_check() {
+        let w = World::new();
+        let d = w.root().join("secrets");
+        std::fs::create_dir_all(&d).unwrap();
+        // Missing all tokens -> error
+        let c = w.go(Ok(Vec::new()), &no_list(), "notify=slack\nslack_mode=app\n");
+        let x = find(&c, "slack");
+        assert_eq!(x.level, Level::Error);
+        assert_eq!(x.title, copy::DOCTOR_SLACK_APP_MISSING_TITLE);
+
+        // Only 2 of 3 tokens -> still error
+        for name in [notify::SLACK_BOT_SECRET, notify::SLACK_APP_SECRET] {
+            let f = d.join(name);
+            std::fs::write(&f, "secret\n").unwrap();
+            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let c = w.go(Ok(Vec::new()), &no_list(), "notify=slack\nslack_mode=app\n");
+        assert_eq!(find(&c, "slack").level, Level::Error);
+
+        // Channel token open mode (0644) -> warn with chmod fix
+        let ch = d.join(notify::SLACK_CHANNEL_SECRET);
+        std::fs::write(&ch, "C01234567\n").unwrap();
+        std::fs::set_permissions(&ch, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let c = w.go(Ok(Vec::new()), &no_list(), "notify=slack\nslack_mode=app\n");
+        let x = find(&c, "slack");
+        assert_eq!(x.level, Level::Warn);
+        assert_eq!(x.title, copy::DOCTOR_SLACK_APP_TITLE);
+        assert!(x.fix_command.as_deref().unwrap().contains("chmod 600"));
+
+        // All 3 at 0600 -> ok
+        std::fs::set_permissions(&ch, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let c = w.go(Ok(Vec::new()), &no_list(), "notify=slack\nslack_mode=app\n");
+        let x = find(&c, "slack");
+        assert_eq!(x.level, Level::Ok);
+        assert_eq!(x.title, copy::DOCTOR_SLACK_APP_TITLE);
+        assert_eq!(x.detail, copy::DOCTOR_SLACK_IN_FILE);
+
+        // Webhook mode remains separate and still reports missing webhook
+        let c = w.go(Ok(Vec::new()), &no_list(), "notify=slack\nslack_mode=webhook\n");
+        assert_eq!(find(&c, "slack").title, copy::DOCTOR_SLACK_MISSING_TITLE);
     }
 }

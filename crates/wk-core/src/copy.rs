@@ -113,6 +113,22 @@ pub const NOTIFY_SOUND_REFUSED: &str =
 pub const NOTIFY_SOUND_DESCRIPTION: &str = "Mac banner sound (or none)";
 pub const NATIVE_NOTIFICATIONS_DESCRIPTION: &str = "Mac app banners (auto, on, or off)";
 
+pub const SLACK_MODE_DESCRIPTION: &str = "webhook link, or app for threads and Mute";
+pub const DIGEST_DESCRIPTION_OFF: &str = "no daily Slack summary (e.g. 18:00)";
+pub const DIGEST_REFUSED: &str = "Use HH:MM (24-hour, e.g. 18:00) or off";
+
+pub fn digest_set(hhmm: &str) -> String {
+    format!("daily Slack summary at {hhmm}")
+}
+
+pub const DOCTOR_SLACK_APP_TITLE: &str = "Slack app";
+pub const DOCTOR_SLACK_APP_MISSING_TITLE: &str = "Slack app tokens are missing";
+pub const SLACK_APP_MUTE_BUTTON: &str = "Mute this session";
+pub const SLACK_APP_PERMISSION_CONTEXT: &str =
+    "Permission prompts are answered on your computer, never from Slack.";
+pub const SLACK_APP_FINISHED_CONTEXT: &str = "Sent because \"finishes\" is turned on";
+pub const SLACK_APP_MUTED_CONTEXT: &str = "🔕 Muted — no more pings for this session.";
+
 pub fn quiet_all_day_set(days: &str) -> String {
     format!("no pings all day on {days}")
 }
