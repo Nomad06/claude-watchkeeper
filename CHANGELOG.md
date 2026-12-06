@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Slack app mode (`watchkeeper` agent & setup):** adds optional `slack_mode=app` using `docs/build/spec/slack-app-manifest.yml` (`slack-bot-token`, `slack-app-token`, and `slack-channel` stored in Keychain or `0600` files, configured via `install.sh --notifications` choices 5 & 6 and checked by `doctor`): posts Block Kit session alerts with `In <terminal>` context and a **Mute this session** button handled over outbound Socket Mode (`tungstenite` + `rustls`), sends reminders into the message's thread (`slack_posted` event), edits the message and replies in thread when answered, and posts a daily Slack summary when `digest=HH:MM` is set. Legacy `slack_mode=webhook` stays unchanged.
+
 - **Terminal app, actions (`watchkeeper`):** wires every interactive action across screens `01`, `02`, `04`–`08`: `↵`/`Ctrl-J`/`n` jump to session terminal, `p` pause/resume pings, `m` mute/unmute, `a`/`y` clipboard copy (`pbcopy`/`wl-copy`/`xclip` locally, OSC 52 over SSH), `:` Command Palette (`04`), `?` Help overlay, `3 Signals` (`06`: toggle channels, `notify_detail`, `notify_done`, pause, test ping, Slack setup copy), and `4 Settings & Doctor` (`07`: inline `config_set` validation, `d` reset default, `o` open file, `r` doctor recheck + disk usage stats).
 
 - **Terminal app, read-only (`watchkeeper`):** running `watchkeeper` with no arguments opens a full-screen `ratatui` + `crossterm` terminal UI (`01-watch`, `02-session` without reply box pre-M9, `05-logbook`, and responsive compact `80×24` / `< 80` layouts) fed over `agent.sock` with seamless direct-file fallback, generated tokens (`cargo xtask tokens` -> `crates/wk-tui/src/tokens.rs`), `ansi256` + `NO_COLOR` support, and `< 20 MiB` RSS at `164×34`.

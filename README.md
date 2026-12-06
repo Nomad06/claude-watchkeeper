@@ -161,7 +161,7 @@ A `~` before the time means nobody has looked at the session for a while. Colors
 curl -fsSL https://raw.githubusercontent.com/Nomad06/claude-watchkeeper/main/install.sh | bash -s -- --uninstall
 ```
 
-This stops the watchkeeper agent and removes its login service, removes `~/Applications/Watchkeeper.app`, removes the `watchkeeper` command and its link in `~/.local/bin` (a file of that name that isn't ours is left alone), stops pending reminders and deletes your Slack link from the Keychain. Add `--purge` at the end to also delete the saved session data and the logbook.
+This stops the watchkeeper agent and removes its login service, removes `~/Applications/Watchkeeper.app`, removes the `watchkeeper` command and its link in `~/.local/bin` (a file of that name that isn't ours is left alone), stops pending reminders and deletes your Slack webhook link and app tokens from the Keychain. Add `--purge` at the end to also delete the saved session data and the logbook.
 To switch watchkeeper off without uninstalling, use `/plugin` inside Claude Code.
 
 ## Notifications
@@ -176,7 +176,10 @@ curl -fsSL https://raw.githubusercontent.com/Nomad06/claude-watchkeeper/main/ins
 
 You can also trigger *Send a test notification* from Settings or pause alerts for 1 hour from the Watchkeeper panel.
 
-**Slack** needs a Slack "incoming webhook" link, which can only post into the one channel you pick. The setup walks you through it: create an app at [api.slack.com/apps](https://api.slack.com/apps) → *Incoming Webhooks* → *Add New Webhook to Workspace* → pick a channel (a private channel or your own DM) → paste the link. Some workspaces only let admins add apps; then ask your Slack admin, or stay with Mac notifications.
+**Slack** supports two modes (pick either one during `install.sh --notifications`):
+
+- **Webhook mode (default):** creates one "incoming webhook" URL (`https://hooks.slack.com/...`) that posts plain messages into a single channel with no threads, edits, or buttons.
+- **App mode (`slack_mode=app`):** create a Slack app from [the manifest](docs/build/spec/slack-app-manifest.yml) at [api.slack.com/apps](https://api.slack.com/apps) (*Create New App → From a manifest*), invite `@Watchkeeper` to one channel, and paste your bot token (`xoxb-…`), app-level token (`xapp-…` for Socket Mode), and channel ID. The background agent holds an outbound Socket Mode connection (no public server needed), sends reminders into the session's thread, updates the original message when you answer, provides a **Mute this session** button, and can post a daily Logbook summary when `digest=HH:MM` is set (e.g. `digest=18:00`). Slack never receives your prompts, transcript, paths, or any control to reply or approve commands.
 
 ## Logbook
 
