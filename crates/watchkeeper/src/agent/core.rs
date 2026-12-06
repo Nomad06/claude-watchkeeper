@@ -13,12 +13,25 @@ use wk_core::localtime::{self, Tm};
 use wk_core::proc::{self, Runner};
 use wk_core::schedule::{self, Action, Inputs, Plan, Trigger, Watch};
 use wk_core::steps::{self, Channel};
-use wk_core::{events, logbook, notify, paths, rules};
+use wk_core::{events, logbook, notify, paths, rules, settings};
 
 /// The scheduler ignores stamps older than this (`schedule::plan`).
 const WEEK: i64 = 604_800;
 /// The most bytes read from one session file.
 const MAX_FILE: u64 = 1 << 20;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SlackThread {
+    pub sid: String,
+    pub stamp: i64,
+    pub channel: String,
+    pub ts: String,
+    pub posted_at: i64,
+    pub first_wait: i64,
+    pub folder: String,
+    pub state: String,
+    pub is_permission: bool,
+}
 
 /// What a tick leaves to `effects::perform`: a step taken, not yet done.
 #[derive(Debug, Clone, PartialEq)]
@@ -36,6 +49,19 @@ pub enum Effect {
         sid: String,
         stamp: i64,
         ended: bool,
+    },
+    SlackAnswered {
+        thread: SlackThread,
+    },
+    SlackDigest {
+        date: String,
+        digest_time: String,
+    },
+    SlackMuted {
+        sid: String,
+        channel: String,
+        ts: String,
+        original_text: Option<String>,
     },
 }
 
@@ -169,6 +195,8 @@ pub(crate) fn read_session(p: &Path) -> Option<Map<String, Value>> {
 struct Seen {
     records: HashMap<(String, i64), Vec<Record>>,
     announced: Vec<(String, i64, u32)>,
+    slack_threads: HashMap<(String, i64), SlackThread>,
+    slack_answered: HashSet<(String, i64)>,
 }
 
 impl Seen {
@@ -198,6 +226,48 @@ impl Seen {
             "ping_scheduled" => {
                 self.announced.push((sid.to_string(), stamp, level()?));
                 return Some(());
+            }
+            "slack_posted" => {
+                let ts = e.get("ts")?.as_str()?.to_string();
+                let channel = e
+                    .get("channel")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let folder = e
+                    .get("folder")
+                    .and_then(Value::as_str)
+                    .unwrap_or("session")
+                    .to_string();
+                let state = e
+                    .get("state")
+                    .and_then(Value::as_str)
+                    .unwrap_or("needs-you")
+                    .to_string();
+                let is_permission = e.get("reason").and_then(Value::as_str) == Some("permission");
+                let first_wait = e
+                    .get("first_wait")
+                    .and_then(Value::as_i64)
+                    .unwrap_or_else(|| at.saturating_sub(stamp));
+                self.slack_threads.insert(
+                    (sid.to_string(), stamp),
+                    SlackThread {
+                        sid: sid.to_string(),
+                        stamp,
+                        channel,
+                        ts,
+                        posted_at: at,
+                        first_wait,
+                        folder,
+                        state,
+                        is_permission,
+                    },
+                );
+                return Some(());
+            }
+            "slack_answered" => {
+                self.slack_answered.insert((sid.to_string(), stamp));
+                (Key::SlackAnswered, "done".to_string())
             }
             "ping_sent" => {
                 let chs: Vec<&str> = e
@@ -259,21 +329,43 @@ fn lines(p: &Path) -> Vec<Value> {
 
 /// Reads every daily events file from the oldest stamp the scheduler keeps
 /// through today (at most 8, given the 7-day cutoff).
-fn read_seen(root: &Path, now: i64, watches: &[Watch], since: i64) -> Seen {
+fn read_seen(root: &Path, now: i64, watches: &[Watch], since: i64, app_mode: bool) -> Seen {
     let mut seen = Seen::default();
     let oldest = watches
         .iter()
         .filter(|w| !w.sdk && w.stamp >= since && now.saturating_sub(w.stamp) <= WEEK)
         .map(|w| w.stamp)
         .min();
-    if let Some(oldest) = oldest {
-        for p in event_files(root, &day(oldest), &day(now)) {
+    let from = if app_mode {
+        let week_back = now.saturating_sub(WEEK).max(since);
+        Some(oldest.map_or(week_back, |o| o.min(week_back)))
+    } else {
+        oldest
+    };
+    if let Some(start) = from {
+        for p in event_files(root, &day(start), &day(now)) {
             for e in lines(&p) {
                 seen.add(&e);
             }
         }
     }
     seen
+}
+
+/// Finds the `slack_posted` thread metadata for `(sid, stamp)` if present.
+pub(crate) fn find_slack_thread(
+    root: &Path,
+    sid: &str,
+    stamp: i64,
+    now: i64,
+) -> Option<SlackThread> {
+    let mut seen = Seen::default();
+    for p in event_files(root, &day(stamp), &day(now)) {
+        for e in lines(&p) {
+            seen.add(&e);
+        }
+    }
+    seen.slack_threads.remove(&(sid.to_string(), stamp))
 }
 
 /// The ledger's records of `(sid, stamp)` and the events', the ledger's
@@ -367,12 +459,13 @@ impl Core {
         let since = agent_since(root, now);
         let disabled = root.join("disabled").exists();
         let cfg = Config::load(root);
+        let app_mode = cfg.get("slack_mode") == Some("app");
         let folder_rules = rules::load(root);
         let paused_until = read_epoch(&root.join("state/pause_until"));
         let sent = sent_today(root, now);
         let watches = read_watches(root);
         // 2. what was taken: the ledger and the events
-        let mut seen = read_seen(root, now, &watches, since);
+        let mut seen = read_seen(root, now, &watches, since, app_mode);
         let muted = |sid: &str| paths::mute_path(root, sid).exists();
         let local_fn = |at: i64| local(at);
         let plan_now = |seen: &Seen| {
@@ -465,8 +558,51 @@ impl Core {
             );
         }
         // 7. plan again: what comes after the steps just taken (ruling R2-8)
-        let plan = plan_now(&seen);
+        let mut plan = plan_now(&seen);
         self.announce(&plan, &watches, &seen, now);
+        // 7b. Slack app mode: detect answered threads and schedule daily digest.
+        if app_mode && !disabled {
+            let mut open_threads: Vec<&SlackThread> = seen
+                .slack_threads
+                .values()
+                .filter(|t| {
+                    matches!(t.state.as_str(), "needs-you" | "blocked")
+                        && t.stamp >= since
+                        && now.saturating_sub(t.stamp) <= WEEK
+                        && !seen.slack_answered.contains(&(t.sid.clone(), t.stamp))
+                })
+                .collect();
+            open_threads.sort_by(|a, b| a.sid.cmp(&b.sid).then(a.stamp.cmp(&b.stamp)));
+            for t in open_threads {
+                let answered = match watches.iter().find(|w| w.sid == t.sid) {
+                    Some(w) => {
+                        w.stamp != t.stamp || !matches!(w.state.as_str(), "needs-you" | "blocked")
+                    }
+                    None => true,
+                };
+                if answered && take(root, &t.sid, t.stamp, Key::SlackAnswered, now) {
+                    effects.push(Effect::SlackAnswered { thread: t.clone() });
+                }
+            }
+
+            if steps::channels(&cfg).contains(&Channel::Slack) {
+                if let Some((hh, mm)) = cfg.get("digest").and_then(settings::parse_digest) {
+                    let tm = local(now);
+                    let into_day = i64::from(tm.hour) * 3600
+                        + i64::from(tm.minute) * 60
+                        + i64::from(tm.second);
+                    let digest_due = (now - into_day) + i64::from(hh) * 3600 + i64::from(mm) * 60;
+                    if now < digest_due {
+                        plan.wake_at = Some(plan.wake_at.map_or(digest_due, |w| w.min(digest_due)));
+                    } else if digest_due >= since && claim_digest(root, now) {
+                        effects.push(Effect::SlackDigest {
+                            date: day(now),
+                            digest_time: format!("{hh:02}:{mm:02}"),
+                        });
+                    }
+                }
+            }
+        }
         // 8. housekeeping, once per local day
         let today = day(now);
         if self.housekept.as_deref() != Some(today.as_str()) {
@@ -508,21 +644,52 @@ impl Core {
     }
 }
 
-/// Old events, logbook days, daily counts and dead ledger files.
+fn claim_digest(root: &Path, now: i64) -> bool {
+    let state = root.join("state");
+    if std::fs::create_dir_all(&state).is_err() {
+        return false;
+    }
+    let path = state.join(format!("digest-{}", compact_day(now)));
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o644)
+        .open(path)
+    {
+        Ok(mut f) => {
+            let _ = f.write_all(format!("{now}\n").as_bytes());
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// Old events, logbook days, daily counts, digest claims and dead ledger files.
 fn housekeep(root: &Path, now: i64, cfg: &Config, watches: &[Watch]) {
     let days = cfg.num("logbook_days", 30);
     // The events dedup reads up to 8 days back (Decision 2).
     events::prune(root, now, days.max(8));
     logbook::prune(root, now, days);
-    let cutoff = compact_day(now.saturating_sub(3 * 86400));
+    let sent_cutoff = compact_day(now.saturating_sub(3 * 86400));
+    let digest_cutoff = compact_day(now.saturating_sub(8 * 86400));
     if let Ok(rd) = std::fs::read_dir(root.join("state")) {
         for e in rd.flatten() {
             let name = e.file_name();
-            let Some(date) = name.to_str().and_then(|n| n.strip_prefix("sent-")) else {
+            let Some(name_str) = name.to_str() else {
                 continue;
             };
-            if date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit()) && date < cutoff.as_str()
-            {
+            let expired = if let Some(date) = name_str.strip_prefix("sent-") {
+                date.len() == 8
+                    && date.bytes().all(|b| b.is_ascii_digit())
+                    && date < sent_cutoff.as_str()
+            } else if let Some(date) = name_str.strip_prefix("digest-") {
+                date.len() == 8
+                    && date.bytes().all(|b| b.is_ascii_digit())
+                    && date < digest_cutoff.as_str()
+            } else {
+                false
+            };
+            if expired {
                 let _ = std::fs::remove_file(e.path());
             }
         }
@@ -558,7 +725,12 @@ pub(crate) fn signals_with(
     run: Runner,
 ) -> Signals {
     let on = steps::channels(cfg);
-    let connected = notify::slack_linked(run, root, keychain);
+    let app_mode = cfg.get("slack_mode") == Some("app");
+    let connected = if app_mode {
+        notify::slack_app_linked(run, root, keychain)
+    } else {
+        notify::slack_linked(run, root, keychain)
+    };
     Signals {
         paused_until: read_epoch(&root.join("state/pause_until")).filter(|p| *p > now),
         quiet_until: plan.quiet_until,
@@ -577,7 +749,7 @@ pub(crate) fn signals_with(
             },
         ],
         slack: Slack {
-            mode: "webhook",
+            mode: if app_mode { "app" } else { "webhook" },
             connected,
             stored_in: connected.then_some(if keychain { "keychain" } else { "file" }),
             channel_name: None,

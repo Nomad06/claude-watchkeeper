@@ -246,6 +246,7 @@ fn design_state() -> AppState {
                     on: true,
                 },
             ],
+            slack_mode: "webhook".into(),
             slack_connected: true,
             slack_channel: Some("#claude-pings".into()),
             last_test_at: Some(NOW - 330 * 60),

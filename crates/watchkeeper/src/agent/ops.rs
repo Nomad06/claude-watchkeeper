@@ -5,8 +5,9 @@
 //! and nothing sends input into a session.
 
 use super::core::{self, read_session};
-use super::effects::{record_send, EffectCtx};
+use super::effects::{record_send, EffectCtx, SlackPing};
 use super::fit;
+use super::slack;
 use super::AgentState;
 use serde_json::{json, Map, Value};
 use std::io::Write;
@@ -19,6 +20,7 @@ use wk_core::ledger::{self, Key};
 use wk_core::notify::{self, SendCtx};
 use wk_core::problems::Problem;
 use wk_core::schedule::Watch;
+use wk_core::slack_app;
 use wk_core::steps::{self, Channel};
 use wk_core::{copy, events, jump, logbook, paths, rules, sessions, settings, transcript};
 
@@ -113,7 +115,7 @@ pub(crate) enum Handled {
 }
 
 /// An error answer: the code, and the words for `invalid`.
-struct Fail(&'static str, Option<String>);
+pub(crate) struct Fail(&'static str, Option<String>);
 
 type Out = Result<Map<String, Value>, Fail>;
 
@@ -536,7 +538,12 @@ fn resume_command(root: &Path, req: &Map<String, Value>) -> Out {
 fn mute(root: &Path, req: &Map<String, Value>, now: i64) -> Out {
     let sid = sid(req)?;
     let on = req.get("on").and_then(Value::as_bool).ok_or_else(bad)?;
-    if !session_path(root, sid).is_file() {
+    mute_session(root, sid, on, now)?;
+    ok()
+}
+
+pub(crate) fn mute_session(root: &Path, sid: &str, on: bool, now: i64) -> Result<(), Fail> {
+    if !logbook::safe_id(sid) || !session_path(root, sid).is_file() {
         return Err(not_found());
     }
     let p = paths::mute_path(root, sid);
@@ -557,7 +564,7 @@ fn mute(root: &Path, req: &Map<String, Value>, now: i64) -> Out {
     f.insert("sid".into(), sid.into());
     f.insert("on".into(), on.into());
     let _ = events::append(root, now, "muted", f);
-    ok()
+    Ok(())
 }
 
 /// `state/pause_until`, as `dispatch.sh pause` writes it.
@@ -825,10 +832,24 @@ fn test_notify(cx: &EffectCtx, ch: Channel, now: i64) -> Out {
                 notify::desktop_with_sound(&sc, copy::TEST_TITLE, copy::TEST_BODY, sound)
             }
         }
-        Channel::Slack => match notify::slack_link(&sc) {
-            Some(url) => notify::slack_to(&sc, &url, copy::TEST_SLACK),
-            None => return Err(Fail("no_link", None)),
-        },
+        Channel::Slack => {
+            let cfg = Config::load(cx.root);
+            if cfg.get("slack_mode") == Some("app") {
+                match notify::slack_app_post_creds(&sc) {
+                    Some((bot_token, channel)) => slack::chat_post_message(
+                        &bot_token,
+                        &slack_app::test_message_payload(&channel),
+                    )
+                    .is_ok(),
+                    None => return Err(Fail("no_link", None)),
+                }
+            } else {
+                match notify::slack_link(&sc) {
+                    Some(url) => notify::slack_to(&sc, &url, copy::TEST_SLACK),
+                    None => return Err(Fail("no_link", None)),
+                }
+            }
+        }
     };
     let mut f = Map::new();
     f.insert("channel".into(), ch.word().into());
@@ -927,6 +948,17 @@ fn notify_now_send(cx: &EffectCtx, c: &Claimed, now: i64) -> Out {
     let minimal = cfg.get("notify_detail") == Some("minimal");
     let msg = notify::message(&c.file, now, minimal);
     let banner = super::effects::session_banner(&cfg, &c.sid, &c.file, now, c.k, minimal);
+    let sp = SlackPing {
+        sid: &c.sid,
+        stamp: c.stamp,
+        level: c.k,
+        file: &c.file,
+        now,
+        folder: &c.folder,
+        state: &c.state,
+        reason: c.file.get("reason").and_then(Value::as_str).unwrap_or(""),
+        legacy_text: &msg.slack,
+    };
     let sent = super::effects::send_channels(
         &send_ctx(cx),
         cx.native,
@@ -934,6 +966,7 @@ fn notify_now_send(cx: &EffectCtx, c: &Claimed, now: i64) -> Out {
         &c.channels,
         &msg,
         Some(&banner),
+        Some(&sp),
     );
     if sent.is_empty() {
         let _ = ledger::release(root, &c.sid, c.stamp, key);

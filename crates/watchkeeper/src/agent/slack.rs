@@ -93,39 +93,40 @@ fn parse_endpoint(url: &str, allow_loopback_plaintext: bool) -> Result<Endpoint,
     }
 
     let default_port: u16 = if tls { 443 } else { 80 };
-    let (connect_host, server_host, host_header, port) = if let Some(inner) = authority.strip_prefix('[') {
-        let Some((h, tail)) = inner.split_once(']') else {
-            return Err("invalid IPv6 host".into());
-        };
-        let port = if let Some(p) = tail.strip_prefix(':') {
-            p.parse::<u16>().map_err(|_| "invalid port".to_string())?
-        } else if tail.is_empty() {
-            default_port
+    let (connect_host, server_host, host_header, port) =
+        if let Some(inner) = authority.strip_prefix('[') {
+            let Some((h, tail)) = inner.split_once(']') else {
+                return Err("invalid IPv6 host".into());
+            };
+            let port = if let Some(p) = tail.strip_prefix(':') {
+                p.parse::<u16>().map_err(|_| "invalid port".to_string())?
+            } else if tail.is_empty() {
+                default_port
+            } else {
+                return Err("invalid IPv6 authority".into());
+            };
+            let hh = if port == default_port {
+                format!("[{h}]")
+            } else {
+                format!("[{h}]:{port}")
+            };
+            (h.to_string(), h.to_string(), hh, port)
+        } else if let Some((h, p)) = authority.rsplit_once(':') {
+            let port = p.parse::<u16>().map_err(|_| "invalid port".to_string())?;
+            let hh = if port == default_port {
+                h.to_string()
+            } else {
+                format!("{h}:{port}")
+            };
+            (h.to_string(), h.to_string(), hh, port)
         } else {
-            return Err("invalid IPv6 authority".into());
+            (
+                authority.to_string(),
+                authority.to_string(),
+                authority.to_string(),
+                default_port,
+            )
         };
-        let hh = if port == default_port {
-            format!("[{h}]")
-        } else {
-            format!("[{h}]:{port}")
-        };
-        (h.to_string(), h.to_string(), hh, port)
-    } else if let Some((h, p)) = authority.rsplit_once(':') {
-        let port = p.parse::<u16>().map_err(|_| "invalid port".to_string())?;
-        let hh = if port == default_port {
-            h.to_string()
-        } else {
-            format!("{h}:{port}")
-        };
-        (h.to_string(), h.to_string(), hh, port)
-    } else {
-        (
-            authority.to_string(),
-            authority.to_string(),
-            authority.to_string(),
-            default_port,
-        )
-    };
 
     if connect_host.is_empty() {
         return Err("empty host".into());
@@ -243,7 +244,9 @@ pub(crate) fn post_json(method: &str, token: &str, payload: &Value) -> Result<Va
     let base_override = std::env::var("WATCHKEEPER_SLACK_API_BASE").ok();
     let base = api_base_from(base_override.as_deref());
     let url = format!("{base}/{method}");
-    let allow_plain = base_override.as_deref().is_some_and(|s| !s.trim().is_empty());
+    let allow_plain = base_override
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty());
     let ep = parse_endpoint(&url, allow_plain)?;
 
     let body = serde_json::to_vec(payload).map_err(|e| format!("encode error: {e}"))?;
@@ -320,7 +323,8 @@ pub(crate) fn post_json(method: &str, token: &str, payload: &Value) -> Result<Va
         raw_body.to_vec()
     };
 
-    let v: Value = serde_json::from_slice(&decoded).map_err(|_| "invalid Slack JSON".to_string())?;
+    let v: Value =
+        serde_json::from_slice(&decoded).map_err(|_| "invalid Slack JSON".to_string())?;
     if v.get("ok") != Some(&Value::Bool(true)) {
         let err = v
             .get("error")
@@ -411,14 +415,11 @@ fn socket_mode_loop(creds: &SlackAppCreds, stop: &AtomicBool, tx: &Sender<Msg>) 
     let mut backoff_secs = 1u64;
     while !stop.load(Ordering::Relaxed) {
         let loopback = api_base().starts_with("http://");
-        match apps_connections_open(&creds.app_token) {
-            Ok(wss_url) => {
-                let reconnected = run_one_socket(&wss_url, loopback, stop, tx);
-                if reconnected {
-                    backoff_secs = 1;
-                }
+        if let Ok(wss_url) = apps_connections_open(&creds.app_token) {
+            let reconnected = run_one_socket(&wss_url, loopback, stop, tx);
+            if reconnected {
+                backoff_secs = 1;
             }
-            Err(_) => {}
         }
         if stop.load(Ordering::Relaxed) {
             break;
@@ -474,7 +475,10 @@ fn run_one_socket(wss_url: &str, allow_plain: bool, stop: &AtomicBool, tx: &Send
             Ok(tungstenite::Message::Close(_)) => break,
             Ok(_) => {}
             Err(tungstenite::Error::Io(e))
-                if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted) =>
+                if matches!(
+                    e.kind(),
+                    ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+                ) =>
             {
                 continue;
             }

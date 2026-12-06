@@ -145,7 +145,11 @@ fn render_channels_box(state: &AppState, area: Rect, buf: &mut Buffer, mode: Col
         .slack_channel
         .as_deref()
         .unwrap_or(if sig.slack_connected {
-            "webhook linked"
+            if sig.slack_mode == "app" {
+                "app linked"
+            } else {
+                "webhook linked"
+            }
         } else {
             "not linked"
         });

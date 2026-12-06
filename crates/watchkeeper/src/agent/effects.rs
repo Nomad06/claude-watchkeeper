@@ -1,8 +1,9 @@
 //! Doing a step the tick took: a ping through the senders, or a logbook entry.
 //! Each settles its ledger claim and logs its event; no session text is logged.
 
-use super::core::{ping_fields, read_session, sent_path, Effect};
+use super::core::{self, ping_fields, read_session, sent_path, Effect, SlackThread};
 use super::server::Outbox;
+use super::slack;
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 use std::io::Write;
@@ -11,11 +12,13 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use wk_core::config::Config;
 use wk_core::ledger::{self, Key};
+use wk_core::localtime;
 use wk_core::notify::{self, Banner, BannerOpts, Message, SendCtx};
 use wk_core::proc::Runner;
 use wk_core::schedule::Watch;
+use wk_core::slack_app::{self, DigestEntry};
 use wk_core::steps::{self, Channel};
-use wk_core::{events, logbook, paths, transcript};
+use wk_core::{events, logbook, paths, rules, sessions, transcript};
 
 /// Coordinates `post_notification` delivery and 2s `ack` fallback between worker threads
 /// and the socket loop thread.
@@ -130,6 +133,14 @@ pub fn perform(cx: &EffectCtx, e: &Effect, now: i64) {
             ..
         } => ping(cx, sid, *stamp, *key, *level, *minutes, channels, now),
         Effect::Logbook { sid, stamp, ended } => entry(cx, sid, *stamp, *ended, now),
+        Effect::SlackAnswered { thread } => slack_answered(cx, thread, now),
+        Effect::SlackDigest { date, digest_time } => slack_digest(cx, date, digest_time, now),
+        Effect::SlackMuted {
+            sid,
+            channel,
+            ts,
+            original_text,
+        } => slack_muted(cx, sid, channel, ts, original_text.as_deref(), now),
     }
 }
 
@@ -168,7 +179,26 @@ fn ping(
         mac: cx.mac,
         keychain: cx.keychain,
     };
-    let ok = send_channels(&sc, cx.native, &cfg, channels, &msg, Some(&banner));
+    let sp = SlackPing {
+        sid,
+        stamp,
+        level,
+        file: &file,
+        now,
+        folder: &w.folder,
+        state: &w.state,
+        reason: &w.reason,
+        legacy_text: &msg.slack,
+    };
+    let ok = send_channels(
+        &sc,
+        cx.native,
+        &cfg,
+        channels,
+        &msg,
+        Some(&banner),
+        Some(&sp),
+    );
     let mut f = ping_fields(sid, &w.folder, stamp, level);
     let catch_up = matches!(key, Key::CatchUp(_));
     if ok.is_empty() {
@@ -202,8 +232,20 @@ fn ping(
     let _ = events::append(cx.root, now, "ping_sent", f);
 }
 
+pub(crate) struct SlackPing<'a> {
+    pub sid: &'a str,
+    pub stamp: i64,
+    pub level: u32,
+    pub file: &'a Map<String, Value>,
+    pub now: i64,
+    pub folder: &'a str,
+    pub state: &'a str,
+    pub reason: &'a str,
+    pub legacy_text: &'a str,
+}
+
 /// Sends `channels`, routing macOS `Desktop` pings through `post_notification` + 2s `ack`
-/// with AppleScript fallback, and live Linux daemon pings through `notify-send` banner format.
+/// with AppleScript fallback, and Slack through either app mode or legacy webhook mode.
 pub(crate) fn send_channels(
     sc: &SendCtx,
     native: Option<&NativeDeliverer>,
@@ -211,17 +253,327 @@ pub(crate) fn send_channels(
     channels: &[Channel],
     legacy: &Message,
     banner: Option<&Banner>,
+    slack_ping: Option<&SlackPing<'_>>,
 ) -> Vec<Channel> {
     channels
         .iter()
         .filter_map(|&ch| {
             let ok = match ch {
                 Channel::Desktop => send_desktop(sc, native, cfg, legacy, banner),
-                Channel::Slack => notify::slack(sc, &legacy.slack),
+                Channel::Slack => match slack_ping {
+                    Some(sp) => send_slack(sc, cfg, sp),
+                    None => notify::slack(sc, &legacy.slack),
+                },
             };
             ok.then_some(ch)
         })
         .collect()
+}
+
+pub(crate) fn send_slack(sc: &SendCtx, cfg: &Config, sp: &SlackPing<'_>) -> bool {
+    if cfg.get("slack_mode") != Some("app") {
+        return notify::slack(sc, sp.legacy_text);
+    }
+    let Some((bot_token, channel)) = notify::slack_app_post_creds(sc) else {
+        return false;
+    };
+    let minimal = cfg.get("notify_detail") == Some("minimal");
+    if sp.state != "done" {
+        if let Some(thread) = core::find_slack_thread(sc.root, sp.sid, sp.stamp, sp.now) {
+            let folder_rules = rules::load(sc.root);
+            let rule = rules::find(&folder_rules, sp.folder).filter(|r| r.when == rules::When::Now);
+            let steps_list = steps::for_folder(cfg, rule);
+            let last_slack = steps_list
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| s.channels.contains(&Channel::Slack))
+                .map(|(i, s)| (i as u32 + 1, s))
+                .max_by_key(|(lvl, _)| *lvl);
+            let last_rem =
+                last_slack
+                    .filter(|(last_lvl, _)| sp.level < *last_lvl)
+                    .map(|(_, last)| {
+                        let at = sp.stamp + (last.minutes as i64) * 60;
+                        localtime::hhmm(&core::local(at))
+                    });
+            let payload = slack_app::reminder_payload(
+                &thread.channel,
+                &thread.ts,
+                sp.now.saturating_sub(sp.stamp),
+                last_rem.as_deref(),
+            );
+            return slack::chat_post_message(&bot_token, &payload).is_ok();
+        }
+    }
+
+    let payload = slack_app::first_ping_payload(&channel, sp.sid, sp.file, sp.now, minimal);
+    match slack::chat_post_message(&bot_token, &payload) {
+        Ok(ts) => {
+            let mut f = Map::new();
+            f.insert("sid".into(), sp.sid.into());
+            f.insert("stamp".into(), sp.stamp.into());
+            f.insert("channel".into(), channel.into());
+            f.insert("ts".into(), ts.clone().into());
+            f.insert("thread_ts".into(), ts.into());
+            f.insert("folder".into(), sp.folder.into());
+            f.insert("state".into(), sp.state.into());
+            f.insert("reason".into(), sp.reason.into());
+            f.insert("first_wait".into(), sp.now.saturating_sub(sp.stamp).into());
+            let _ = events::append(sc.root, sp.now, "slack_posted", f);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+fn effect_send_ctx<'a>(cx: &'a EffectCtx) -> SendCtx<'a> {
+    SendCtx {
+        run: cx.run,
+        root: cx.root,
+        mac: cx.mac,
+        keychain: cx.keychain,
+    }
+}
+
+fn slack_answered(cx: &EffectCtx, thread: &SlackThread, now: i64) {
+    let sc = effect_send_ctx(cx);
+    let Some((bot_token, default_channel)) = notify::slack_app_post_creds(&sc) else {
+        let _ = ledger::settle(
+            cx.root,
+            &thread.sid,
+            thread.stamp,
+            Key::SlackAnswered,
+            now,
+            "failed",
+        );
+        return;
+    };
+    let channel = if thread.channel.is_empty() {
+        default_channel
+    } else {
+        thread.channel.clone()
+    };
+    let cfg = Config::load(cx.root);
+    let minimal = cfg.get("notify_detail") == Some("minimal");
+    let file = read_session(&session_file(cx.root, &thread.sid));
+    let answered_hhmm = localtime::hhmm(&core::local(now));
+    let total_wait = now.saturating_sub(thread.stamp);
+    let upd = slack_app::answered_update_payload(
+        &channel,
+        &thread.ts,
+        file.as_ref(),
+        &thread.folder,
+        &thread.state,
+        thread.is_permission,
+        thread.first_wait,
+        &answered_hhmm,
+        total_wait,
+        minimal,
+    );
+    let th = slack_app::answered_thread_payload(&channel, &thread.ts, total_wait);
+    let upd_ok = slack::chat_update(&bot_token, &upd).is_ok();
+    let th_ok = slack::chat_post_message(&bot_token, &th).is_ok();
+    if upd_ok || th_ok {
+        let _ = ledger::settle(
+            cx.root,
+            &thread.sid,
+            thread.stamp,
+            Key::SlackAnswered,
+            now,
+            "done",
+        );
+        let mut f = Map::new();
+        f.insert("sid".into(), thread.sid.as_str().into());
+        f.insert("stamp".into(), thread.stamp.into());
+        f.insert("ts".into(), thread.ts.as_str().into());
+        let _ = events::append(cx.root, now, "slack_answered", f);
+    } else {
+        let _ = ledger::settle(
+            cx.root,
+            &thread.sid,
+            thread.stamp,
+            Key::SlackAnswered,
+            now,
+            "failed",
+        );
+    }
+}
+
+fn slack_muted(
+    cx: &EffectCtx,
+    sid: &str,
+    channel: &str,
+    ts: &str,
+    original_text: Option<&str>,
+    now: i64,
+) {
+    let sc = effect_send_ctx(cx);
+    let Some((bot_token, _)) = notify::slack_app_post_creds(&sc) else {
+        return;
+    };
+    let cfg = Config::load(cx.root);
+    let minimal = cfg.get("notify_detail") == Some("minimal");
+    let file = read_session(&session_file(cx.root, sid));
+    let folder = file
+        .as_ref()
+        .and_then(|f| f.get("cwd").and_then(Value::as_str))
+        .and_then(sessions::folder_name)
+        .unwrap_or("session");
+    let upd = slack_app::muted_update_payload(
+        channel,
+        ts,
+        original_text,
+        file.as_ref(),
+        folder,
+        now,
+        minimal,
+    );
+    let _ = slack::chat_update(&bot_token, &upd);
+}
+
+fn digest_entries(root: &Path, date: &str) -> Vec<DigestEntry> {
+    let mut entries = Vec::new();
+    let mut seen_sids = HashSet::new();
+    let data_dir = root.join("logbook/data").join(date);
+    if let Ok(rd) = std::fs::read_dir(&data_dir) {
+        let mut items: Vec<(i64, String, DigestEntry)> = Vec::new();
+        for e in rd.flatten() {
+            let Some(m) = read_session(&e.path()) else {
+                continue;
+            };
+            let Some(sid) = m
+                .get("sid")
+                .or_else(|| m.get("session_id"))
+                .and_then(Value::as_str)
+            else {
+                continue;
+            };
+            let folder = m
+                .get("folder")
+                .and_then(Value::as_str)
+                .map(String::from)
+                .or_else(|| {
+                    m.get("cwd")
+                        .and_then(Value::as_str)
+                        .and_then(sessions::folder_name)
+                        .map(String::from)
+                })
+                .unwrap_or_else(|| "session".into());
+            let state = m
+                .get("state")
+                .and_then(Value::as_str)
+                .unwrap_or("done")
+                .to_string();
+            let reason = m.get("reason").and_then(Value::as_str).unwrap_or("");
+            let still_open = reason == "idle" || state != "done";
+            // Privacy: only read status-line `mission`, never `mission_guess`.
+            let mission = m
+                .get("mission")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let next = m
+                .get("next")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(String::from);
+            let started = m.get("started_at").and_then(Value::as_i64).unwrap_or(0);
+            seen_sids.insert(sid.to_string());
+            items.push((
+                started,
+                sid.to_string(),
+                DigestEntry {
+                    folder,
+                    state,
+                    mission,
+                    next,
+                    still_open,
+                },
+            ));
+        }
+        items.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+        entries.extend(items.into_iter().map(|(_, _, e)| e));
+    }
+
+    if let Ok(rd) = std::fs::read_dir(root.join("sessions")) {
+        let mut live_items: Vec<(i64, String, DigestEntry)> = Vec::new();
+        for e in rd.flatten() {
+            let Some(name) = e.file_name().into_string().ok() else {
+                continue;
+            };
+            let Some(sid) = name.strip_suffix(".json") else {
+                continue;
+            };
+            if seen_sids.contains(sid) {
+                continue;
+            }
+            let Some(m) = read_session(&e.path()) else {
+                continue;
+            };
+            if m.get("sdk") == Some(&Value::Bool(true)) {
+                continue;
+            }
+            let state = m.get("state").and_then(Value::as_str).unwrap_or("idle");
+            if state == "ended" {
+                continue;
+            }
+            let updated = m.get("updated_at").and_then(Value::as_i64).unwrap_or(0);
+            if core::day(updated) != date {
+                continue;
+            }
+            let folder = m
+                .get("cwd")
+                .and_then(Value::as_str)
+                .and_then(sessions::folder_name)
+                .unwrap_or("session")
+                .to_string();
+            let mission = m
+                .get("mission")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let next = m
+                .get("next")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(String::from);
+            live_items.push((
+                updated,
+                sid.to_string(),
+                DigestEntry {
+                    folder,
+                    state: state.to_string(),
+                    mission,
+                    next,
+                    still_open: state != "done",
+                },
+            ));
+        }
+        live_items.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+        entries.extend(live_items.into_iter().map(|(_, _, e)| e));
+    }
+    entries
+}
+
+fn slack_digest(cx: &EffectCtx, date: &str, digest_time: &str, now: i64) {
+    let entries = digest_entries(cx.root, date);
+    if entries.is_empty() {
+        return;
+    }
+    let sc = effect_send_ctx(cx);
+    let Some((bot_token, channel)) = notify::slack_app_post_creds(&sc) else {
+        return;
+    };
+    let cfg = Config::load(cx.root);
+    let minimal = cfg.get("notify_detail") == Some("minimal");
+    let tm = core::local(now);
+    let payload = slack_app::digest_payload(&channel, &tm, digest_time, &entries, minimal);
+    let ok = slack::chat_post_message(&bot_token, &payload).is_ok();
+    let mut f = Map::new();
+    f.insert("date".into(), date.into());
+    f.insert("count".into(), (entries.len() as u64).into());
+    f.insert("ok".into(), ok.into());
+    let _ = events::append(cx.root, now, "digest_sent", f);
 }
 
 pub(crate) fn send_desktop(

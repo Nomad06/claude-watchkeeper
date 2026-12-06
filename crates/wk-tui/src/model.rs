@@ -217,6 +217,7 @@ pub struct SignalsItem {
     pub sent_today: u64,
     pub daily_max: u64,
     pub channels: Vec<ChannelItem>,
+    pub slack_mode: String,
     pub slack_connected: bool,
     pub slack_channel: Option<String>,
     pub last_test_at: Option<i64>,
@@ -669,6 +670,7 @@ pub fn parse_signals(v: &Value) -> SignalsItem {
         sent_today: v.get("sent_today").and_then(Value::as_u64).unwrap_or(0),
         daily_max: v.get("daily_max").and_then(Value::as_u64).unwrap_or(20),
         channels,
+        slack_mode: clean_opt(v.pointer("/slack/mode")).unwrap_or_else(|| "webhook".into()),
         slack_connected: v
             .pointer("/slack/connected")
             .and_then(Value::as_bool)
@@ -988,6 +990,7 @@ pub fn load_from_files_with(
             sent_today: 0,
             daily_max,
             channels,
+            slack_mode: cfg.get("slack_mode").unwrap_or("webhook").into(),
             slack_connected: false,
             slack_channel: None,
             ..Default::default()
