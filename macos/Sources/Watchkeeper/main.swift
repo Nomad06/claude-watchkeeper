@@ -1,4 +1,11 @@
-import WatchkeeperCore
+import AppKit
 
-// Replaced in Step 5 with the AppKit status bar entry point.
-_ = Tokens.Sizes.popoverWidth
+MainActor.assumeIsolated {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let delegate = AppDelegate()
+    app.delegate = delegate
+    withExtendedLifetime(delegate) {
+        app.run()
+    }
+}
