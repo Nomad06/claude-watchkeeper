@@ -44,7 +44,9 @@ pub fn load_list(read_tail: bool) -> Loaded {
         read_tail,
     };
     let mut list = sessions::build(&inputs, agents.clone());
-    wk_core::jump::fill(&mut list, &wk_core::jump::Host::here());
+    let host = wk_core::jump::Host::here();
+    wk_core::jump::fill(&mut list, &host);
+    wk_core::reply::fill(&mut list, &host, cfg.get("reply") == Some("1"));
     let cache = Cache {
         at: now,
         counts: list.counts(),

@@ -258,7 +258,12 @@ pub(crate) fn serve_loop(root: PathBuf, listener: std::os::unix::net::UnixListen
                 Some(Arc::clone(&native)),
             )?,
             logbook_tx: worker("logbook", root.clone(), tx.clone(), None)?,
-            terminal_tx: worker("terminal", root.clone(), tx.clone(), None)?,
+            terminal_tx: worker(
+                "terminal",
+                root.clone(),
+                tx.clone(),
+                Some(Arc::clone(&native)),
+            )?,
             socket_mode: None,
             last_socket_sync: None,
             core: Core::new(root.clone()),
@@ -503,7 +508,9 @@ impl AgentState {
             ops::Job::TestNotify(_) | ops::Job::NotifyNow(_) | ops::Job::DemoNotify(_) => {
                 &self.sender_tx
             }
-            ops::Job::Jump(_) | ops::Job::OpenTab(_) => &self.terminal_tx,
+            ops::Job::Jump(_) | ops::Job::OpenTab(_) | ops::Job::Reply(_) | ops::Job::Answer(_) => {
+                &self.terminal_tx
+            }
         };
         let id = req.get("id").cloned().unwrap_or(Value::Null);
         let work = Work::Job {
@@ -672,7 +679,9 @@ impl AgentState {
                 l
             }
         };
-        wk_core::jump::fill(&mut list, &wk_core::jump::Host::here());
+        let host = wk_core::jump::Host::here();
+        wk_core::jump::fill(&mut list, &host);
+        wk_core::reply::fill(&mut list, &host, cfg.get("reply") == Some("1"));
         list
     }
 
