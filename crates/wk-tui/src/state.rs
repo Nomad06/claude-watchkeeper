@@ -1,12 +1,14 @@
-//! Read-only UI state machine, filtering, grouping, and key handling.
+//! Interactive UI state machine, modes, command palette, and M7 action dispatch.
 
 use crate::model::{
-    format_hhmmss, format_ymd, shift_ymd, AppData, HistorySegmentItem, LogbookDayItem,
-    LogbookEntryItem, SessionItem, StateKind, TranscriptTurnItem,
+    format_hhmm, format_hhmmss, format_ymd, shift_ymd, AppData, DataStatsItem, DoctorCheckItem,
+    HistorySegmentItem, LogbookDayItem, LogbookEntryItem, SessionItem, SettingItem, StateKind,
+    TranscriptTurnItem,
 };
 use crate::source::{SourceCmd, SourceEvent};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::collections::BTreeMap;
+use wk_core::fmt::age;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -26,25 +28,50 @@ pub enum GroupBy {
 pub enum InputMode {
     Normal,
     Filter,
+    Palette,
+    ValueEdit,
+    Help,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignalsFocus {
+    Channels,
+    Limits,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PaletteKind {
+    SessionJump(String),
+    ActionJumpLongest,
+    ActionTogglePause,
+    ActionTestNotify,
+    ActionOpenLogbook,
+    ActionOpenSignals,
+    ActionOpenSettings,
+    ActionRunDoctor,
+    CopyResume(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaletteEntry {
+    pub group: &'static str,
+    pub label: String,
+    pub detail: String,
+    pub right: String,
+    pub state: Option<StateKind>,
+    pub kind: PaletteKind,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Quit,
-    LoadDetail(String),
-    LoadLogbook(String),
-    None,
+    Copy { label: String, text: String },
+    Toast { message: String, is_error: bool },
+    Source(SourceCmd),
 }
 
-impl Action {
-    pub fn into_source_cmd(self) -> Option<SourceCmd> {
-        match self {
-            Self::LoadDetail(sid) => Some(SourceCmd::LoadDetail(sid)),
-            Self::LoadLogbook(date) => Some(SourceCmd::LoadLogbook(date)),
-            Self::Quit | Self::None => None,
-        }
-    }
-}
+const SLACK_SETUP_CMD: &str =
+    "curl -fsSL https://raw.githubusercontent.com/Nomad06/claude-watchkeeper/main/install.sh | bash -s -- --notifications";
 
 #[derive(Debug, Clone)]
 pub struct AppState {
@@ -67,11 +94,30 @@ pub struct AppState {
     pub logbook_path: String,
     pub logbook_days: u64,
     pub logbook_after: u64,
+    pub settings: Vec<SettingItem>,
+    pub settings_selected: usize,
+    pub config_path: String,
+    pub edit_draft: String,
+    pub edit_error: Option<String>,
+    pub doctor_checked_at: Option<i64>,
+    pub doctor_checks: Vec<DoctorCheckItem>,
+    pub data_stats: DataStatsItem,
+    pub signals_focus: SignalsFocus,
+    pub signals_channel_idx: usize,
+    pub palette_query: String,
+    pub palette_selected: usize,
+    pub notify_sound: String,
+    pub notify_detail: String,
+    pub notify_done: bool,
+    pub quiet_hours: String,
+    pub notify_steps_display: Vec<u64>,
     pub mode: InputMode,
     pub connected: bool,
     pub now: i64,
     pub tz_offset_secs: Option<i32>,
     pub home_dir: Option<String>,
+    pub is_mac: bool,
+    pub toast: Option<(String, bool)>,
     pub should_quit: bool,
 }
 
@@ -98,11 +144,30 @@ impl AppState {
             logbook_path: String::new(),
             logbook_days: 30,
             logbook_after: 60,
+            settings: Vec::new(),
+            settings_selected: 0,
+            config_path: "~/.claude/watchkeeper/config".to_string(),
+            edit_draft: String::new(),
+            edit_error: None,
+            doctor_checked_at: None,
+            doctor_checks: Vec::new(),
+            data_stats: DataStatsItem::default(),
+            signals_focus: SignalsFocus::Channels,
+            signals_channel_idx: 0,
+            palette_query: String::new(),
+            palette_selected: 0,
+            notify_sound: "Glass".to_string(),
+            notify_detail: "mission".to_string(),
+            notify_done: false,
+            quiet_hours: String::new(),
+            notify_steps_display: vec![10, 30, 90],
             mode: InputMode::Normal,
             connected: false,
             now,
             tz_offset_secs,
             home_dir: std::env::var("HOME").ok(),
+            is_mac: cfg!(target_os = "macos"),
+            toast: None,
             should_quit: false,
         }
     }
@@ -156,11 +221,81 @@ impl AppState {
                 self.logbook_after = after_min;
                 self.clamp_selections();
             }
-            SourceEvent::Settings(_)
-            | SourceEvent::Doctor { .. }
-            | SourceEvent::DataStats(_)
-            | SourceEvent::ActionFeedback { .. }
-            | SourceEvent::ConfigError { .. } => {}
+            SourceEvent::Settings(list) => {
+                self.settings = list;
+                self.sync_settings_cache();
+                self.clamp_selections();
+            }
+            SourceEvent::Doctor { checked_at, checks } => {
+                self.doctor_checked_at = Some(checked_at);
+                self.doctor_checks = checks;
+            }
+            SourceEvent::DataStats(stats) => {
+                self.data_stats = stats;
+            }
+            SourceEvent::ActionFeedback { message, is_error } => {
+                self.toast = Some((message, is_error));
+                if !is_error {
+                    self.edit_error = None;
+                }
+            }
+            SourceEvent::ConfigError { key, message } => {
+                self.edit_error = Some(format!("{key}: {message}"));
+                self.toast = Some((message, true));
+            }
+        }
+    }
+
+    fn sync_settings_cache(&mut self) {
+        let get = |k: &str| {
+            self.settings
+                .iter()
+                .find(|s| s.key == k)
+                .map(|s| s.value.as_str())
+        };
+        if let Some(v) = get("notify_sound") {
+            self.notify_sound = if v.is_empty() { "Glass" } else { v }.to_string();
+        }
+        if let Some(v) = get("notify_detail") {
+            self.notify_detail = if v == "minimal" { "minimal" } else { "mission" }.to_string();
+        }
+        if let Some(v) = get("notify_done") {
+            self.notify_done = v == "1";
+        }
+        if let Some(v) = get("quiet_hours") {
+            self.quiet_hours = v.to_string();
+        }
+        let mut mins = Vec::new();
+        if let Some(raw_steps) = get("notify_steps") {
+            for part in raw_steps.split(',') {
+                if let Some((m, _)) = part.split_once(':') {
+                    if let Ok(n) = m.trim().parse::<u64>() {
+                        if n > 0 && !mins.contains(&n) {
+                            mins.push(n);
+                        }
+                    }
+                }
+            }
+        }
+        if mins.is_empty() {
+            if let Some(after) = get("notify_after").and_then(|v| v.parse::<u64>().ok()) {
+                if after > 0 {
+                    mins.push(after);
+                }
+            }
+            if let Some(rep) = get("notify_repeat") {
+                for p in rep.split(',') {
+                    if let Ok(n) = p.trim().parse::<u64>() {
+                        if n > 0 && !mins.contains(&n) {
+                            mins.push(n);
+                        }
+                    }
+                }
+            }
+        }
+        if !mins.is_empty() {
+            mins.sort_unstable();
+            self.notify_steps_display = mins;
         }
     }
 
@@ -268,6 +403,15 @@ impl AppState {
             .or_else(|| rows.into_iter().next())
     }
 
+    pub fn longest_waiting_session(&self) -> Option<SessionItem> {
+        self.data
+            .sessions
+            .iter()
+            .filter(|s| matches!(s.state, StateKind::NeedsYou | StateKind::Blocked))
+            .max_by_key(|s| (s.wait_secs(self.now), s.state == StateKind::NeedsYou))
+            .cloned()
+    }
+
     pub fn filtered_logbook(&self) -> Vec<LogbookEntryItem> {
         let q = self.logbook_filter.trim().to_ascii_lowercase();
         self.logbook_entries
@@ -291,6 +435,111 @@ impl AppState {
             .or_else(|| rows.into_iter().next())
     }
 
+    pub fn selected_setting(&self) -> Option<&SettingItem> {
+        self.settings.get(self.settings_selected)
+    }
+
+    pub fn palette_items(&self) -> Vec<PaletteEntry> {
+        let q = self.palette_query.trim().to_ascii_lowercase();
+        let matches = |hay: &str| q.is_empty() || hay.to_ascii_lowercase().contains(&q);
+        let mut out = Vec::new();
+
+        for s in self.visible_watch_rows() {
+            let hay = format!("{} {} {}", s.folder, s.mission, s.state.lower_word());
+            if matches(&hay) {
+                let raw_age = s.age_text(self.now);
+                let age_cell = if s.stale {
+                    format!("~{raw_age}")
+                } else {
+                    raw_age
+                };
+                out.push(PaletteEntry {
+                    group: "sessions · jump",
+                    label: s.folder.clone(),
+                    detail: if s.reason == "permission" {
+                        format!("permission? {}", s.mission)
+                    } else {
+                        s.mission.clone()
+                    },
+                    right: age_cell,
+                    state: Some(s.state),
+                    kind: PaletteKind::SessionJump(s.sid.clone()),
+                });
+            }
+        }
+
+        let longest_label = match self.longest_waiting_session() {
+            Some(s) => format!("Jump to the session that has waited longest · {}", s.folder),
+            None => "Jump to the session that has waited longest".to_string(),
+        };
+        let pause_label = if self.data.signals.paused_until.is_some() {
+            "Resume pings".to_string()
+        } else {
+            "Pause pings for 1 hour".to_string()
+        };
+        let actions = [
+            (longest_label, "n", PaletteKind::ActionJumpLongest),
+            (pause_label, "p", PaletteKind::ActionTogglePause),
+            (
+                "Send a test notification".to_string(),
+                "t",
+                PaletteKind::ActionTestNotify,
+            ),
+            (
+                "Open today's logbook".to_string(),
+                "2",
+                PaletteKind::ActionOpenLogbook,
+            ),
+            (
+                "Change notification settings…".to_string(),
+                "3",
+                PaletteKind::ActionOpenSignals,
+            ),
+            (
+                "All settings & doctor".to_string(),
+                "4",
+                PaletteKind::ActionOpenSettings,
+            ),
+            (
+                "Run doctor checks again".to_string(),
+                "r",
+                PaletteKind::ActionRunDoctor,
+            ),
+        ];
+        for (label, shortcut, kind) in actions {
+            if matches(&label) {
+                out.push(PaletteEntry {
+                    group: "actions",
+                    label,
+                    detail: String::new(),
+                    right: shortcut.to_string(),
+                    state: None,
+                    kind,
+                });
+            }
+        }
+
+        for e in &self.logbook_entries {
+            let hay = format!("{} {} resume", e.folder, e.mission);
+            if matches(&hay) {
+                let start = e
+                    .started_at
+                    .map(|at| format_hhmm(at, self.tz_offset_secs))
+                    .unwrap_or_else(|| "??:??".into());
+                let end = format_hhmm(e.ended_at, self.tz_offset_secs);
+                out.push(PaletteEntry {
+                    group: "closed today · copy resume command",
+                    label: e.folder.clone(),
+                    detail: e.mission.clone(),
+                    right: format!("{start} → {end}"),
+                    state: None,
+                    kind: PaletteKind::CopyResume(e.resume_cmd.clone()),
+                });
+            }
+        }
+        out
+    }
+
     fn clamp_selections(&mut self) {
         let w_len = self.visible_watch_rows().len();
         if w_len == 0 {
@@ -304,6 +553,18 @@ impl AppState {
         } else if self.logbook_selected >= l_len {
             self.logbook_selected = l_len - 1;
         }
+        let s_len = self.settings.len();
+        if s_len == 0 {
+            self.settings_selected = 0;
+        } else if self.settings_selected >= s_len {
+            self.settings_selected = s_len - 1;
+        }
+        let p_len = self.palette_items().len();
+        if p_len == 0 {
+            self.palette_selected = 0;
+        } else if self.palette_selected >= p_len {
+            self.palette_selected = p_len - 1;
+        }
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) -> Vec<Action> {
@@ -312,41 +573,28 @@ impl AppState {
             return vec![Action::Quit];
         }
 
-        if self.mode == InputMode::Filter {
-            let target = match self.tab {
-                Tab::Logbook => &mut self.logbook_filter,
-                _ => &mut self.watch_filter,
-            };
-            match key.code {
-                KeyCode::Esc => {
-                    target.clear();
-                    self.mode = InputMode::Normal;
-                    self.clamp_selections();
-                }
-                KeyCode::Enter => {
-                    self.mode = InputMode::Normal;
-                    self.clamp_selections();
-                }
-                KeyCode::Backspace => {
-                    target.pop();
-                    self.clamp_selections();
-                }
-                KeyCode::Char(c)
-                    if !key.modifiers.contains(KeyModifiers::CONTROL)
-                        && !key.modifiers.contains(KeyModifiers::ALT) =>
-                {
-                    target.push(c);
-                    self.clamp_selections();
-                }
-                _ => {}
-            }
-            return vec![];
+        match self.mode {
+            InputMode::Filter => return self.handle_filter_key(key),
+            InputMode::Palette => return self.handle_palette_key(key),
+            InputMode::ValueEdit => return self.handle_value_edit_key(key),
+            InputMode::Help => return self.handle_help_key(key),
+            InputMode::Normal => {}
         }
 
         match key.code {
             KeyCode::Char('q') => {
                 self.should_quit = true;
                 return vec![Action::Quit];
+            }
+            KeyCode::Char(':') => {
+                self.palette_query.clear();
+                self.palette_selected = 0;
+                self.mode = InputMode::Palette;
+                return vec![];
+            }
+            KeyCode::Char('?') => {
+                self.mode = InputMode::Help;
+                return vec![];
             }
             KeyCode::Char('1') => {
                 self.tab = Tab::Watch;
@@ -356,17 +604,22 @@ impl AppState {
             KeyCode::Char('2') => {
                 self.tab = Tab::Logbook;
                 self.open_sid = None;
-                return vec![Action::LoadLogbook(self.logbook_date.clone())];
+                return vec![Action::Source(SourceCmd::LoadLogbook(
+                    self.logbook_date.clone(),
+                ))];
             }
             KeyCode::Char('3') => {
                 self.tab = Tab::Signals;
                 self.open_sid = None;
-                return vec![];
+                return vec![Action::Source(SourceCmd::LoadSettings)];
             }
             KeyCode::Char('4') => {
                 self.tab = Tab::Settings;
                 self.open_sid = None;
-                return vec![];
+                return vec![
+                    Action::Source(SourceCmd::LoadSettings),
+                    Action::Source(SourceCmd::RunDoctor),
+                ];
             }
             _ => {}
         }
@@ -374,27 +627,250 @@ impl AppState {
         match self.tab {
             Tab::Watch => self.handle_watch_key(key),
             Tab::Logbook => self.handle_logbook_key(key),
-            Tab::Signals | Tab::Settings => vec![],
+            Tab::Signals => self.handle_signals_key(key),
+            Tab::Settings => self.handle_settings_key(key),
         }
     }
 
+    fn handle_filter_key(&mut self, key: KeyEvent) -> Vec<Action> {
+        let target = match self.tab {
+            Tab::Logbook => &mut self.logbook_filter,
+            _ => &mut self.watch_filter,
+        };
+        match key.code {
+            KeyCode::Esc => {
+                target.clear();
+                self.mode = InputMode::Normal;
+                self.clamp_selections();
+            }
+            KeyCode::Enter => {
+                self.mode = InputMode::Normal;
+                self.clamp_selections();
+            }
+            KeyCode::Backspace => {
+                target.pop();
+                self.clamp_selections();
+            }
+            KeyCode::Char(c)
+                if !key.modifiers.contains(KeyModifiers::CONTROL)
+                    && !key.modifiers.contains(KeyModifiers::ALT) =>
+            {
+                target.push(c);
+                self.clamp_selections();
+            }
+            _ => {}
+        }
+        vec![]
+    }
+
+    fn handle_help_key(&mut self, key: KeyEvent) -> Vec<Action> {
+        if matches!(key.code, KeyCode::Esc | KeyCode::Char('?')) {
+            self.mode = InputMode::Normal;
+        }
+        vec![]
+    }
+
+    fn handle_palette_key(&mut self, key: KeyEvent) -> Vec<Action> {
+        let items = self.palette_items();
+        match key.code {
+            KeyCode::Esc => {
+                self.mode = InputMode::Normal;
+                vec![]
+            }
+            KeyCode::Up => {
+                if self.palette_selected > 0 {
+                    self.palette_selected -= 1;
+                }
+                vec![]
+            }
+            KeyCode::Down => {
+                if !items.is_empty() && self.palette_selected + 1 < items.len() {
+                    self.palette_selected += 1;
+                }
+                vec![]
+            }
+            KeyCode::Backspace => {
+                self.palette_query.pop();
+                self.palette_selected = 0;
+                vec![]
+            }
+            KeyCode::Enter => {
+                self.mode = InputMode::Normal;
+                let Some(entry) = items.get(self.palette_selected).cloned() else {
+                    return vec![];
+                };
+                self.run_palette_entry(entry)
+            }
+            KeyCode::Char(c)
+                if !key.modifiers.contains(KeyModifiers::CONTROL)
+                    && !key.modifiers.contains(KeyModifiers::ALT) =>
+            {
+                self.palette_query.push(c);
+                self.palette_selected = 0;
+                vec![]
+            }
+            _ => vec![],
+        }
+    }
+
+    fn run_palette_entry(&mut self, entry: PaletteEntry) -> Vec<Action> {
+        match entry.kind {
+            PaletteKind::SessionJump(sid) => vec![Action::Source(SourceCmd::Jump(sid))],
+            PaletteKind::ActionJumpLongest => self.jump_longest_action(),
+            PaletteKind::ActionTogglePause => vec![self.toggle_pause_action()],
+            PaletteKind::ActionTestNotify => vec![Action::Source(SourceCmd::TestNotify {
+                channel: "desktop".to_string(),
+            })],
+            PaletteKind::ActionOpenLogbook => {
+                self.tab = Tab::Logbook;
+                self.open_sid = None;
+                vec![Action::Source(SourceCmd::LoadLogbook(
+                    self.logbook_date.clone(),
+                ))]
+            }
+            PaletteKind::ActionOpenSignals => {
+                self.tab = Tab::Signals;
+                self.open_sid = None;
+                vec![Action::Source(SourceCmd::LoadSettings)]
+            }
+            PaletteKind::ActionOpenSettings => {
+                self.tab = Tab::Settings;
+                self.open_sid = None;
+                vec![
+                    Action::Source(SourceCmd::LoadSettings),
+                    Action::Source(SourceCmd::RunDoctor),
+                ]
+            }
+            PaletteKind::ActionRunDoctor => {
+                self.tab = Tab::Settings;
+                self.open_sid = None;
+                vec![Action::Source(SourceCmd::RunDoctor)]
+            }
+            PaletteKind::CopyResume(cmd) => vec![Action::Copy {
+                label: "resume command".to_string(),
+                text: cmd,
+            }],
+        }
+    }
+
+    fn handle_value_edit_key(&mut self, key: KeyEvent) -> Vec<Action> {
+        match key.code {
+            KeyCode::Esc => {
+                self.mode = InputMode::Normal;
+                self.edit_error = None;
+                vec![]
+            }
+            KeyCode::Enter => {
+                self.mode = InputMode::Normal;
+                let Some(setting) = self.settings.get(self.settings_selected) else {
+                    return vec![];
+                };
+                let key_name = setting.key.clone();
+                let value = self.edit_draft.clone();
+                vec![Action::Source(SourceCmd::ConfigSet {
+                    key: key_name,
+                    value,
+                })]
+            }
+            KeyCode::Backspace => {
+                self.edit_draft.pop();
+                vec![]
+            }
+            KeyCode::Char(c)
+                if !key.modifiers.contains(KeyModifiers::CONTROL)
+                    && !key.modifiers.contains(KeyModifiers::ALT) =>
+            {
+                self.edit_draft.push(c);
+                vec![]
+            }
+            _ => vec![],
+        }
+    }
+
+    fn toggle_pause_action(&self) -> Action {
+        Action::Source(SourceCmd::TogglePause {
+            pause: self.data.signals.paused_until.is_none(),
+        })
+    }
+
+    fn jump_longest_action(&mut self) -> Vec<Action> {
+        if let Some(s) = self.longest_waiting_session() {
+            vec![Action::Source(SourceCmd::Jump(s.sid))]
+        } else {
+            self.toast = Some(("No session is waiting".to_string(), false));
+            vec![Action::Toast {
+                message: "No session is waiting".to_string(),
+                is_error: false,
+            }]
+        }
+    }
+
+    fn copy_selected_attach(&mut self) -> Vec<Action> {
+        let Some(s) = self.selected_session() else {
+            return vec![];
+        };
+        if let Some(cmd) = s.attach_cmd {
+            vec![Action::Copy {
+                label: "attach command".to_string(),
+                text: cmd,
+            }]
+        } else {
+            self.toast = Some((
+                "No short ID for attach; press y for resume".to_string(),
+                false,
+            ));
+            vec![Action::Toast {
+                message: "No short ID for attach; press y for resume".to_string(),
+                is_error: false,
+            }]
+        }
+    }
+
+    fn copy_selected_resume(&self) -> Vec<Action> {
+        let Some(s) = self.selected_session() else {
+            return vec![];
+        };
+        vec![Action::Copy {
+            label: "resume command".to_string(),
+            text: s.resume_cmd,
+        }]
+    }
+
     fn handle_watch_key(&mut self, key: KeyEvent) -> Vec<Action> {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if self.open_sid.is_some() {
-            match key.code {
-                KeyCode::Esc => {
+            match (key.code, ctrl) {
+                (KeyCode::Esc, _) => {
                     self.open_sid = None;
                     self.detail_scroll = 0;
                 }
-                KeyCode::Up | KeyCode::Char('k') => {
+                (KeyCode::Up, _) | (KeyCode::Char('k'), false) => {
                     self.detail_scroll = self.detail_scroll.saturating_add(1);
                 }
-                KeyCode::Down | KeyCode::Char('j') => {
+                (KeyCode::Down, _) | (KeyCode::Char('j'), false) => {
                     self.detail_scroll = self.detail_scroll.saturating_sub(1);
                 }
-                KeyCode::Char('l') => {
+                (KeyCode::Char('j'), true) => {
+                    if let Some(s) = self.selected_session() {
+                        return vec![Action::Source(SourceCmd::Jump(s.sid))];
+                    }
+                }
+                (KeyCode::Char('a'), false) => return self.copy_selected_attach(),
+                (KeyCode::Char('y'), false) => return self.copy_selected_resume(),
+                (KeyCode::Char('m'), false) => {
+                    if let Some(s) = self.selected_session() {
+                        return vec![Action::Source(SourceCmd::ToggleMute {
+                            sid: s.sid,
+                            on: !s.muted,
+                        })];
+                    }
+                }
+                (KeyCode::Char('l'), false) => {
                     self.tab = Tab::Logbook;
                     self.open_sid = None;
-                    return vec![Action::LoadLogbook(self.logbook_date.clone())];
+                    return vec![Action::Source(SourceCmd::LoadLogbook(
+                        self.logbook_date.clone(),
+                    ))];
                 }
                 _ => {}
             }
@@ -402,34 +878,51 @@ impl AppState {
         }
 
         let len = self.visible_watch_rows().len();
-        match key.code {
-            KeyCode::Up | KeyCode::Char('k') => {
+        match (key.code, ctrl) {
+            (KeyCode::Up, _) | (KeyCode::Char('k'), false) => {
                 if self.selected_watch > 0 {
                     self.selected_watch -= 1;
                 }
             }
-            KeyCode::Down | KeyCode::Char('j') => {
+            (KeyCode::Down, _) | (KeyCode::Char('j'), false) => {
                 if len > 0 && self.selected_watch + 1 < len {
                     self.selected_watch += 1;
                 }
             }
-            KeyCode::Char('g') => {
+            (KeyCode::Enter, _) => {
+                if let Some(s) = self.selected_session() {
+                    return vec![Action::Source(SourceCmd::Jump(s.sid))];
+                }
+            }
+            (KeyCode::Char('o'), false) => {
+                if let Some(s) = self.selected_session() {
+                    let sid = s.sid.clone();
+                    self.open_sid = Some(sid.clone());
+                    self.detail_sid = sid.clone();
+                    self.detail_scroll = 0;
+                    return vec![Action::Source(SourceCmd::LoadDetail(sid))];
+                }
+            }
+            (KeyCode::Char('n'), false) => return self.jump_longest_action(),
+            (KeyCode::Char('g'), false) => {
                 self.group_by = match self.group_by {
                     GroupBy::State => GroupBy::Folder,
                     GroupBy::Folder => GroupBy::State,
                 };
                 self.selected_watch = 0;
             }
-            KeyCode::Char('/') => {
+            (KeyCode::Char('/'), false) => {
                 self.mode = InputMode::Filter;
             }
-            KeyCode::Char('o') | KeyCode::Enter => {
+            (KeyCode::Char('p'), false) => return vec![self.toggle_pause_action()],
+            (KeyCode::Char('a'), false) => return self.copy_selected_attach(),
+            (KeyCode::Char('y'), false) => return self.copy_selected_resume(),
+            (KeyCode::Char('m'), false) => {
                 if let Some(s) = self.selected_session() {
-                    let sid = s.sid.clone();
-                    self.open_sid = Some(sid.clone());
-                    self.detail_sid = sid.clone();
-                    self.detail_scroll = 0;
-                    return vec![Action::LoadDetail(sid)];
+                    return vec![Action::Source(SourceCmd::ToggleMute {
+                        sid: s.sid,
+                        on: !s.muted,
+                    })];
                 }
             }
             _ => {}
@@ -453,13 +946,40 @@ impl AppState {
             KeyCode::Left | KeyCode::Char('h') => {
                 self.logbook_date = shift_ymd(&self.logbook_date, -1);
                 self.logbook_selected = 0;
-                return vec![Action::LoadLogbook(self.logbook_date.clone())];
+                return vec![Action::Source(SourceCmd::LoadLogbook(
+                    self.logbook_date.clone(),
+                ))];
             }
             KeyCode::Right | KeyCode::Char('l') => {
                 if self.logbook_date < self.today_date {
                     self.logbook_date = shift_ymd(&self.logbook_date, 1);
                     self.logbook_selected = 0;
-                    return vec![Action::LoadLogbook(self.logbook_date.clone())];
+                    return vec![Action::Source(SourceCmd::LoadLogbook(
+                        self.logbook_date.clone(),
+                    ))];
+                }
+            }
+            KeyCode::Enter => {
+                if let Some(e) = self.selected_logbook_entry() {
+                    return vec![Action::Source(SourceCmd::ResumeInNewTab {
+                        sid: e.sid,
+                        resume_cmd: e.resume_cmd,
+                    })];
+                }
+            }
+            KeyCode::Char('y') => {
+                if let Some(e) = self.selected_logbook_entry() {
+                    return vec![Action::Copy {
+                        label: "resume command".to_string(),
+                        text: e.resume_cmd,
+                    }];
+                }
+            }
+            KeyCode::Char('o') => {
+                if !self.logbook_path.is_empty() {
+                    return vec![Action::Source(SourceCmd::OpenFile(
+                        self.logbook_path.clone(),
+                    ))];
                 }
             }
             KeyCode::Char('/') => {
@@ -468,6 +988,136 @@ impl AppState {
             _ => {}
         }
         vec![]
+    }
+
+    fn handle_signals_key(&mut self, key: KeyEvent) -> Vec<Action> {
+        match key.code {
+            KeyCode::Tab => {
+                self.signals_focus = match self.signals_focus {
+                    SignalsFocus::Channels => SignalsFocus::Limits,
+                    SignalsFocus::Limits => SignalsFocus::Channels,
+                };
+            }
+            KeyCode::Up | KeyCode::Char('k') | KeyCode::Down | KeyCode::Char('j') => {
+                if self.signals_focus == SignalsFocus::Channels
+                    && self.data.signals.channels.len() > 1
+                {
+                    self.signals_channel_idx = 1 - self.signals_channel_idx.min(1);
+                }
+            }
+            KeyCode::Char(' ') => match self.signals_focus {
+                SignalsFocus::Channels => {
+                    let desktop_on = self
+                        .data
+                        .signals
+                        .channels
+                        .iter()
+                        .find(|c| c.id == "desktop")
+                        .is_some_and(|c| c.on);
+                    let slack_on = self
+                        .data
+                        .signals
+                        .channels
+                        .iter()
+                        .find(|c| c.id == "slack")
+                        .is_some_and(|c| c.on);
+                    let (mut d, mut s) = (desktop_on, slack_on);
+                    if self.signals_channel_idx == 0 {
+                        d = !d;
+                    } else {
+                        s = !s;
+                    }
+                    let val = match (d, s) {
+                        (true, true) => "desktop,slack",
+                        (true, false) => "desktop",
+                        (false, true) => "slack",
+                        (false, false) => "none",
+                    };
+                    return vec![Action::Source(SourceCmd::ConfigSet {
+                        key: "notify".to_string(),
+                        value: val.to_string(),
+                    })];
+                }
+                SignalsFocus::Limits => {
+                    let next = if self.notify_detail == "minimal" {
+                        "mission"
+                    } else {
+                        "minimal"
+                    };
+                    self.notify_detail = next.to_string();
+                    return vec![Action::Source(SourceCmd::ConfigSet {
+                        key: "notify_detail".to_string(),
+                        value: next.to_string(),
+                    })];
+                }
+            },
+            KeyCode::Char('p') => return vec![self.toggle_pause_action()],
+            KeyCode::Char('t') => {
+                return vec![Action::Source(SourceCmd::TestNotify {
+                    channel: "desktop".to_string(),
+                })];
+            }
+            KeyCode::Char('d') => {
+                let next = if self.notify_done { "0" } else { "1" };
+                self.notify_done = !self.notify_done;
+                return vec![Action::Source(SourceCmd::ConfigSet {
+                    key: "notify_done".to_string(),
+                    value: next.to_string(),
+                })];
+            }
+            KeyCode::Char('s') => {
+                return vec![Action::Copy {
+                    label: "Slack setup command".to_string(),
+                    text: SLACK_SETUP_CMD.to_string(),
+                }];
+            }
+            _ => {}
+        }
+        vec![]
+    }
+
+    fn handle_settings_key(&mut self, key: KeyEvent) -> Vec<Action> {
+        let len = self.settings.len();
+        match key.code {
+            KeyCode::Up | KeyCode::Char('k') => {
+                if self.settings_selected > 0 {
+                    self.settings_selected -= 1;
+                }
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                if len > 0 && self.settings_selected + 1 < len {
+                    self.settings_selected += 1;
+                }
+            }
+            KeyCode::Enter => {
+                if let Some(st) = self.settings.get(self.settings_selected) {
+                    self.edit_draft = st.value.clone();
+                    self.edit_error = None;
+                    self.mode = InputMode::ValueEdit;
+                }
+            }
+            KeyCode::Char('d') => {
+                if let Some(st) = self.settings.get(self.settings_selected) {
+                    return vec![Action::Source(SourceCmd::ConfigReset {
+                        key: st.key.clone(),
+                    })];
+                }
+            }
+            KeyCode::Char('o') => {
+                return vec![Action::Source(SourceCmd::OpenFile(
+                    self.config_path.clone(),
+                ))];
+            }
+            KeyCode::Char('r') => {
+                return vec![Action::Source(SourceCmd::RunDoctor)];
+            }
+            _ => {}
+        }
+        vec![]
+    }
+
+    pub fn format_duration(&self, secs: i64) -> String {
+        age(secs)
     }
 }
 
@@ -484,8 +1134,31 @@ mod tests {
         KeyEvent::new(code, KeyModifiers::NONE)
     }
 
+    fn ctrl(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::CONTROL)
+    }
+
     fn sample_state() -> AppState {
         let mut st = AppState::new(1_764_847_920, Some(0));
+        st.logbook_path = "/tmp/logbook/2025-12-04.md".into();
+        st.settings = vec![
+            SettingItem {
+                key: "notify_after".into(),
+                value: "10".into(),
+                default: "10".into(),
+                group: "signals".into(),
+                description: "minutes".into(),
+                changed: false,
+            },
+            SettingItem {
+                key: "notify_done".into(),
+                value: "0".into(),
+                default: "0".into(),
+                group: "signals".into(),
+                description: "when done".into(),
+                changed: false,
+            },
+        ];
         st.data = AppData {
             sessions: vec![
                 SessionItem {
@@ -530,8 +1203,8 @@ mod tests {
                     reason: "permission".into(),
                     mission: "upgrade Stripe SDK".into(),
                     next: Some("Bash(npm run migrate)".into()),
-                    since: Some(1_764_847_920 - 180),
-                    stale: false,
+                    since: Some(1_764_847_920 - 1800),
+                    stale: true,
                     muted: false,
                     started_at: None,
                     logbook_due_at: None,
@@ -555,84 +1228,236 @@ mod tests {
                 quiet_until: None,
                 sent_today: 7,
                 daily_max: 20,
-                channels: vec![ChannelItem {
-                    id: "desktop".into(),
-                    label: "Mac".into(),
-                    on: true,
-                }],
-                slack_connected: false,
-                slack_channel: None,
+                channels: vec![
+                    ChannelItem {
+                        id: "desktop".into(),
+                        label: "Mac".into(),
+                        on: true,
+                    },
+                    ChannelItem {
+                        id: "slack".into(),
+                        label: "Slack".into(),
+                        on: true,
+                    },
+                ],
+                slack_connected: true,
+                slack_channel: Some("#claude-pings".into()),
                 ..Default::default()
             },
             problems: vec![],
         };
-        st
-    }
-
-    #[test]
-    fn filter_mode_captures_q_and_digits_instead_of_commands() {
-        let mut st = sample_state();
-        st.handle_key(key(KeyCode::Char('/')));
-        assert_eq!(st.mode, InputMode::Filter);
-
-        // 'q' and '2' must type into the filter box, NOT quit or switch tabs!
-        let acts = st.handle_key(key(KeyCode::Char('q')));
-        assert!(acts.is_empty());
-        assert!(!st.should_quit);
-        st.handle_key(key(KeyCode::Char('2')));
-        assert_eq!(st.tab, Tab::Watch);
-        assert_eq!(st.watch_filter, "q2");
-
-        st.handle_key(key(KeyCode::Esc));
-        assert_eq!(st.mode, InputMode::Normal);
-        assert_eq!(st.watch_filter, "");
-    }
-
-    #[test]
-    fn navigation_tabs_detail_and_logbook_days() {
-        let mut st = sample_state();
-        st.handle_key(key(KeyCode::Down));
-        assert_eq!(st.selected_watch, 1);
-
-        let acts = st.handle_key(key(KeyCode::Char('o')));
-        assert_eq!(acts, vec![Action::LoadDetail("b41a0000".into())]);
-        assert_eq!(st.open_sid.as_deref(), Some("b41a0000"));
-
-        st.handle_key(key(KeyCode::Esc));
-        assert_eq!(st.open_sid, None);
-
-        st.handle_key(key(KeyCode::Char('g')));
-        assert_eq!(st.group_by, GroupBy::Folder);
-        assert_eq!(st.visible_watch_rows()[0].folder, "billing");
-
-        let today = st.today_date.clone();
-        let acts = st.handle_key(key(KeyCode::Char('2')));
-        assert_eq!(st.tab, Tab::Logbook);
-        assert_eq!(acts, vec![Action::LoadLogbook(today.clone())]);
-
-        let prev = shift_ymd(&today, -1);
-        let acts = st.handle_key(key(KeyCode::Left));
-        assert_eq!(st.logbook_date, prev);
-        assert_eq!(acts, vec![Action::LoadLogbook(prev)]);
-
-        let acts = st.handle_key(key(KeyCode::Right));
-        assert_eq!(st.logbook_date, today);
-        assert_eq!(acts, vec![Action::LoadLogbook(today)]);
-
-        let _ = LogbookEntryItem {
-            sid: "x".into(),
-            folder: "x".into(),
-            cwd: ".".into(),
-            mission: "m".into(),
+        st.logbook_entries = vec![LogbookEntryItem {
+            sid: "6f1c".into(),
+            folder: "api".into(),
+            cwd: "/Users/you/code/api".into(),
+            mission: "fix test".into(),
             state: StateKind::Done,
             reason: "ended".into(),
             next: None,
             started_at: None,
-            ended_at: 0,
-            resume_cmd: "cd '.' && claude -r x".into(),
+            ended_at: 1_764_840_000,
+            resume_cmd: "cd '/Users/you/code/api' && claude -r 6f1c".into(),
             summary: None,
             summary_model: None,
-        };
+        }];
+        st
+    }
+
+    #[test]
+    fn text_entry_modes_isolate_global_shortcuts() {
+        let mut st = sample_state();
+        for trigger in [KeyCode::Char('/'), KeyCode::Char(':')] {
+            st.mode = InputMode::Normal;
+            st.handle_key(key(trigger));
+            for ch in ['q', '1', 'd', 'p'] {
+                let acts = st.handle_key(key(KeyCode::Char(ch)));
+                assert!(acts.is_empty());
+                assert!(!st.should_quit);
+                assert_eq!(st.tab, Tab::Watch);
+            }
+            st.handle_key(key(KeyCode::Esc));
+            assert_eq!(st.mode, InputMode::Normal);
+        }
+
+        // ValueEdit on Settings tab also captures 'q', 'd', 'r', digits
+        st.handle_key(key(KeyCode::Char('4')));
+        st.handle_key(key(KeyCode::Enter));
+        assert_eq!(st.mode, InputMode::ValueEdit);
+        st.handle_key(key(KeyCode::Backspace));
+        st.handle_key(key(KeyCode::Backspace));
+        st.handle_key(key(KeyCode::Char('5')));
+        st.handle_key(key(KeyCode::Char('q')));
+        assert!(!st.should_quit);
+        assert_eq!(st.edit_draft, "5q");
+        st.handle_key(key(KeyCode::Esc));
+        assert_eq!(st.mode, InputMode::Normal);
+    }
+
+    #[test]
+    fn watch_and_detail_action_keys_dispatch_expected_commands() {
+        let mut st = sample_state();
+        // Enter jumps selected session (docs)
+        assert_eq!(
+            st.handle_key(key(KeyCode::Enter)),
+            vec![Action::Source(SourceCmd::Jump("7c2e91f0".into()))]
+        );
+        // 'n' jumps longest waiting (billing waits 30m vs docs 12m)
+        assert_eq!(
+            st.handle_key(key(KeyCode::Char('n'))),
+            vec![Action::Source(SourceCmd::Jump("b41a0000".into()))]
+        );
+        // 'm', 'p', 'a', 'y'
+        assert_eq!(
+            st.handle_key(key(KeyCode::Char('m'))),
+            vec![Action::Source(SourceCmd::ToggleMute {
+                sid: "7c2e91f0".into(),
+                on: true,
+            })]
+        );
+        assert_eq!(
+            st.handle_key(key(KeyCode::Char('p'))),
+            vec![Action::Source(SourceCmd::TogglePause { pause: true })]
+        );
+        assert_eq!(
+            st.handle_key(key(KeyCode::Char('a'))),
+            vec![Action::Copy {
+                label: "attach command".into(),
+                text: "claude attach 7c2e".into(),
+            }]
+        );
+        assert_eq!(
+            st.handle_key(key(KeyCode::Char('y'))),
+            vec![Action::Copy {
+                label: "resume command".into(),
+                text: "cd '/Users/you/code/docs' && claude -r 7c2e91f0".into(),
+            }]
+        );
+
+        // 'o' opens session detail; Ctrl-J jumps from detail; 'Esc' closes
+        assert_eq!(
+            st.handle_key(key(KeyCode::Char('o'))),
+            vec![Action::Source(SourceCmd::LoadDetail("7c2e91f0".into()))]
+        );
+        assert_eq!(
+            st.handle_key(ctrl(KeyCode::Char('j'))),
+            vec![Action::Source(SourceCmd::Jump("7c2e91f0".into()))]
+        );
+        assert_eq!(
+            st.handle_key(key(KeyCode::Char('m'))),
+            vec![Action::Source(SourceCmd::ToggleMute {
+                sid: "7c2e91f0".into(),
+                on: true,
+            })]
+        );
+        st.handle_key(key(KeyCode::Esc));
+        assert_eq!(st.open_sid, None);
+    }
+
+    #[test]
+    fn signals_settings_palette_and_logbook_actions_work() {
+        let mut st = sample_state();
+        // Signals tab
+        st.handle_key(key(KeyCode::Char('3')));
+        assert_eq!(st.tab, Tab::Signals);
+        assert_eq!(
+            st.handle_key(key(KeyCode::Char(' '))),
+            vec![Action::Source(SourceCmd::ConfigSet {
+                key: "notify".into(),
+                value: "slack".into(),
+            })]
+        );
+        st.handle_key(key(KeyCode::Tab));
+        assert_eq!(st.signals_focus, SignalsFocus::Limits);
+        assert_eq!(
+            st.handle_key(key(KeyCode::Char(' '))),
+            vec![Action::Source(SourceCmd::ConfigSet {
+                key: "notify_detail".into(),
+                value: "minimal".into(),
+            })]
+        );
+        assert_eq!(
+            st.handle_key(key(KeyCode::Char('t'))),
+            vec![Action::Source(SourceCmd::TestNotify {
+                channel: "desktop".into(),
+            })]
+        );
+        assert_eq!(
+            st.handle_key(key(KeyCode::Char('d'))),
+            vec![Action::Source(SourceCmd::ConfigSet {
+                key: "notify_done".into(),
+                value: "1".into(),
+            })]
+        );
+        assert_eq!(
+            st.handle_key(key(KeyCode::Char('s'))),
+            vec![Action::Copy {
+                label: "Slack setup command".into(),
+                text: SLACK_SETUP_CMD.into(),
+            }]
+        );
+
+        // Settings tab
+        st.handle_key(key(KeyCode::Char('4')));
+        assert_eq!(st.tab, Tab::Settings);
+        assert_eq!(
+            st.handle_key(key(KeyCode::Char('d'))),
+            vec![Action::Source(SourceCmd::ConfigReset {
+                key: "notify_after".into(),
+            })]
+        );
+        assert_eq!(
+            st.handle_key(key(KeyCode::Char('o'))),
+            vec![Action::Source(SourceCmd::OpenFile(
+                "~/.claude/watchkeeper/config".into()
+            ))]
+        );
+        assert_eq!(
+            st.handle_key(key(KeyCode::Char('r'))),
+            vec![Action::Source(SourceCmd::RunDoctor)]
+        );
+        st.handle_key(key(KeyCode::Enter));
+        assert_eq!(st.mode, InputMode::ValueEdit);
+        st.edit_draft = "15".into();
+        assert_eq!(
+            st.handle_key(key(KeyCode::Enter)),
+            vec![Action::Source(SourceCmd::ConfigSet {
+                key: "notify_after".into(),
+                value: "15".into(),
+            })]
+        );
+
+        // Palette + Help
+        st.handle_key(key(KeyCode::Char('?')));
+        assert_eq!(st.mode, InputMode::Help);
+        st.handle_key(key(KeyCode::Esc));
+        assert_eq!(st.mode, InputMode::Normal);
+
+        st.handle_key(key(KeyCode::Char(':')));
+        assert_eq!(st.mode, InputMode::Palette);
+        for c in "pause".chars() {
+            st.handle_key(key(KeyCode::Char(c)));
+        }
+        let acts = st.handle_key(key(KeyCode::Enter));
+        assert_eq!(
+            acts,
+            vec![Action::Source(SourceCmd::TogglePause { pause: true })]
+        );
+
+        // Logbook tab
+        st.handle_key(key(KeyCode::Char('2')));
+        assert_eq!(
+            st.handle_key(key(KeyCode::Enter)),
+            vec![Action::Source(SourceCmd::ResumeInNewTab {
+                sid: "6f1c".into(),
+                resume_cmd: "cd '/Users/you/code/api' && claude -r 6f1c".into(),
+            })]
+        );
+        assert_eq!(
+            st.handle_key(key(KeyCode::Char('o'))),
+            vec![Action::Source(SourceCmd::OpenFile(
+                "/tmp/logbook/2025-12-04.md".into()
+            ))]
+        );
     }
 
     #[test]

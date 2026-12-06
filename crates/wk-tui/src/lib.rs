@@ -7,8 +7,9 @@ pub mod source;
 pub mod state;
 pub mod tokens;
 
+use crate::clipboard::CopyResult;
 use crate::source::{LiveSource, SourceEvent};
-use crate::state::AppState;
+use crate::state::{Action, AppState};
 use crate::tokens::{detect_color_mode, ColorMode};
 use crossterm::{
     event::{self, Event},
@@ -106,6 +107,7 @@ pub fn run(root: &Path) -> io::Result<()> {
     let (tx, rx) = mpsc::channel::<SourceEvent>();
     let live = LiveSource::start(root.to_path_buf(), tx);
     let mut state = AppState::new(wk_core::now(), None);
+    state.config_path = root.join("config").display().to_string();
 
     loop {
         while let Ok(ev) = rx.try_recv() {
@@ -120,8 +122,23 @@ pub fn run(root: &Path) -> io::Result<()> {
         if event::poll(Duration::from_millis(250))? {
             if let Event::Key(key) = event::read()? {
                 for act in state.handle_key(key) {
-                    if let Some(cmd) = act.into_source_cmd() {
-                        live.send(cmd);
+                    match act {
+                        Action::Quit => {}
+                        Action::Copy { label, text } => match clipboard::copy_to_clipboard(&text) {
+                            CopyResult::Local => {
+                                state.toast = Some((format!("Copied {label}"), false));
+                            }
+                            CopyResult::Osc52 => {
+                                state.toast = Some((format!("Copied {label} via OSC 52"), false));
+                            }
+                            CopyResult::Failed => {
+                                state.toast = Some((format!("Couldn't copy {label}"), true));
+                            }
+                        },
+                        Action::Toast { message, is_error } => {
+                            state.toast = Some((message, is_error));
+                        }
+                        Action::Source(cmd) => live.send(cmd),
                     }
                 }
             }
