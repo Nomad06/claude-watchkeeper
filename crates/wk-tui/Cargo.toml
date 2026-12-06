@@ -1,0 +1,11 @@
+[package]
+name = "wk-tui"
+version = "0.2.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+wk-core = { path = "../wk-core" }
+serde_json = { version = "1", features = ["preserve_order"] }
+ratatui = { version = "0.29", default-features = false, features = ["crossterm"] }
+crossterm = { version = "0.28", default-features = false, features = ["events"] }
