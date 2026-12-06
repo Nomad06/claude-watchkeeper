@@ -113,6 +113,8 @@ pub struct Session {
     /// True when the last `claude agents` poll succeeded and listed this sid.
     pub listed: bool,
     pub jump: Option<crate::jump::Method>,
+    pub reply_capable: bool,
+    pub answer_capable: bool,
     pub tail: Tail,
 }
 
@@ -146,16 +148,20 @@ impl Session {
             "capabilities".into(),
             json!({
                 "jump": self.jump.map(crate::jump::Method::word),
-                "reply": false,
-                "answer": false
+                "reply": self.reply_capable,
+                "answer": self.answer_capable
             }),
         );
         if self.reason == "permission" {
             if let Some(t) = &self.tail.pending_tool {
-                m.insert(
-                    "permission".into(),
-                    json!({"tool": t.tool, "input": t.input}),
-                );
+                let mut pm = Map::new();
+                pm.insert("tool".into(), t.tool.as_str().into());
+                pm.insert("input".into(), t.input.as_str().into());
+                if let Some(rule) = crate::reply::always_rule(&t.tool, &t.input) {
+                    pm.insert("always_rule".into(), rule.into());
+                }
+                pm.insert("rule_file".into(), crate::reply::RULE_FILE.into());
+                m.insert("permission".into(), Value::Object(pm));
             }
         }
         if let Some(r) = &self.tail.last_reply {
@@ -408,6 +414,8 @@ fn session(inp: &Inputs, base: Base, file: Option<Map<String, Value>>) -> Sessio
         target,
         listed: base.listed,
         jump: None,
+        reply_capable: false,
+        answer_capable: false,
         tail,
     }
 }
@@ -1009,7 +1017,12 @@ mod tests {
                 "started_at": NOW - 3600, "stamp": NOW - 120,
                 "terminal": {"label": "tab 2", "program": "TestTerm", "tmux_pane": null},
                 "capabilities": {"jump": null, "reply": false, "answer": false},
-                "permission": {"tool": "Bash", "input": "make migrate"},
+                "permission": {
+                    "tool": "Bash",
+                    "input": "make migrate",
+                    "always_rule": "Bash(make migrate:*)",
+                    "rule_file": ".claude/settings.local.json"
+                },
                 "last_reply": "Ready. Run the migration now?",
                 "last_reply_at": at,
                 "question": "Run the migration now?"

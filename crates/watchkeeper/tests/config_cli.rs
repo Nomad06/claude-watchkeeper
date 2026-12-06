@@ -43,17 +43,17 @@ fn list_json() {
     assert_eq!(code, 0);
     let v: serde_json::Value = serde_json::from_str(&out).unwrap();
     let a = v.as_array().unwrap();
-    assert_eq!(a.len(), 19);
+    assert_eq!(a.len(), 20);
     assert_eq!(
-        a[10],
+        a[11],
         serde_json::json!({
             "key": "quiet_hours", "value": "22-8", "default": "",
             "group": "signals", "description": "no pings from 22:00 to 08:00",
             "changed": true
         })
     );
-    assert_eq!(a[4]["changed"], false);
-    assert_eq!(a[4]["value"], "10");
+    assert_eq!(a[5]["changed"], false);
+    assert_eq!(a[5]["value"], "10");
 }
 
 #[test]
@@ -174,4 +174,7 @@ fn set_default_and_empty_are_written_as_values() {
     assert_eq!(run(&fx, &["config", "get", "slack_mode"]).1, "app\n");
     assert_eq!(run(&fx, &["config", "get", "digest"]).1, "09:05\n");
     assert_eq!(run(&fx, &["config", "set", "digest", "25:00"]).0, 1);
+    assert_eq!(run(&fx, &["config", "set", "reply", "1"]).0, 0);
+    assert_eq!(run(&fx, &["config", "get", "reply"]).1, "1\n");
+    assert_eq!(run(&fx, &["config", "set", "reply", "yes"]).0, 1);
 }

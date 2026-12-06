@@ -10,6 +10,8 @@ const FORBIDDEN: [&str; 7] = [
     "set-buffer",
 ];
 
+const ALWAYS_FORBIDDEN: [&str; 4] = ["do script", "keystroke", "paste-buffer", "set-buffer"];
+
 fn collect_rs(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return;
@@ -40,12 +42,34 @@ fn never_types() {
     );
     for file in files {
         let text = std::fs::read_to_string(&file).unwrap();
-        for needle in FORBIDDEN {
+        let is_reply = file.file_name().is_some_and(|n| n == "reply.rs")
+            && file.to_string_lossy().contains("wk-core/src/reply.rs");
+        let banned: &[&str] = if is_reply {
+            &ALWAYS_FORBIDDEN
+        } else {
+            &FORBIDDEN
+        };
+        for needle in banned {
             assert!(
                 !text.contains(needle),
                 "forbidden input pattern {needle:?} found in {}",
                 file.display()
             );
+        }
+        let fname = file.to_string_lossy();
+        if fname.contains("slack_app.rs") || fname.contains("agent/slack.rs") {
+            for slack_forbidden in [
+                "reply_sent",
+                "prompt_answered",
+                "\"op\":\"reply\"",
+                "\"op\":\"answer\"",
+            ] {
+                assert!(
+                    !text.contains(slack_forbidden),
+                    "Slack module {} must never contain {slack_forbidden:?}",
+                    file.display()
+                );
+            }
         }
     }
 }

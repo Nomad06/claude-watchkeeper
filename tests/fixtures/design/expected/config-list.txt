@@ -1,6 +1,7 @@
 watch
    stale_minutes      15              mark a session stale after this many minutes
    enforce_footer     0               1 = if Claude forgets the status line, ask once
+   reply              0               1 = allow replying and answering permissions from Watchkeeper
 
 signals
 •  notify             desktop,slack   desktop, slack, desktop,slack or none

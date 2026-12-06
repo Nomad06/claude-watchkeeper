@@ -57,7 +57,9 @@
     },
     "permission": {
       "tool": "Bash",
-      "input": "npm run migrate"
+      "input": "npm run migrate",
+      "always_rule": "Bash(npm run migrate:*)",
+      "rule_file": ".claude/settings.local.json"
     }
   },
   {
