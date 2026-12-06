@@ -376,6 +376,7 @@ public struct BannerCardPreview: View {
                     Text(payload.title)
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundColor(titleColor)
+                        .fixedSize(horizontal: false, vertical: true)
                     if let sub = payload.subtitle, !sub.isEmpty {
                         Text(sub)
                             .font(
@@ -385,12 +386,14 @@ public struct BannerCardPreview: View {
                             )
                             .foregroundColor(titleColor)
                             .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     if !payload.body.isEmpty {
                         Text(payload.body)
                             .font(.system(size: Tokens.TypeScale.bodySmall))
                             .foregroundColor(bodyColor)
                             .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
 

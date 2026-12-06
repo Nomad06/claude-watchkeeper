@@ -159,15 +159,15 @@ To switch watchkeeper off without uninstalling, use `/plugin` inside Claude Code
 
 ## Notifications
 
-A session that waits for you (a question, a permission prompt, or it says it is blocked) sends a notification after 10 minutes, and reminders after 30 and 90 minutes. Replying to the session cancels them. Finished sessions stay quiet unless you ask for them (`notify_done=1`).
+A session that waits for you (a question, a permission prompt, or it says it is blocked) sends a native Mac banner (`UNUserNotificationCenter`, with Jump / Mute / Show / Logbook actions and system sound `notify_sound`, default `Glass`) after 10 minutes, and reminders after 30 and 90 minutes. Replying to the session cancels and dismisses the pending banner automatically. Finished sessions stay quiet unless you ask for them (`notify_done=1`), and `native_notifications=off` falls back to basic banners.
 
-**Change the setup** any time: click the menu bar → 🔔 Notifications → *Change notification settings…*, or run:
+**Change the setup** any time: click Watchkeeper in the menu bar → sliders icon (top-right) to open the **Settings** window (channels, sound, triggers, quiet hours & quiet days, reminder timeline, daily limits, folder rules, and live Mac/Slack preview), or run:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Nomad06/claude-watchkeeper/main/install.sh | bash -s -- --notifications
 ```
 
-The same menu has *Send a test notification* and *Pause for 1 hour*.
+You can also trigger *Send a test notification* from Settings or pause alerts for 1 hour from the Watchkeeper panel.
 
 **Slack** needs a Slack "incoming webhook" link, which can only post into the one channel you pick. The setup walks you through it: create an app at [api.slack.com/apps](https://api.slack.com/apps) → *Incoming Webhooks* → *Add New Webhook to Workspace* → pick a channel (a private channel or your own DM) → paste the link. Some workspaces only let admins add apps; then ask your Slack admin, or stay with Mac notifications.
 
@@ -236,7 +236,7 @@ No. Non-interactive runs (`claude -p` and the SDK) don't get the status line.
 About 25 output tokens per reply for the status line. Watchkeeper makes no other model calls, unless you turn on `logbook_summary=ai` (one small Haiku call per session).
 
 **I don't get Mac notifications.**
-Click the menu bar → 🔔 Notifications → *Send a test notification*. If nothing appears, open System Settings → Notifications, find *Script Editor* and allow notifications. Also check that Focus / Do Not Disturb is off.
+Open Watchkeeper → sliders (Settings) → Notifications → *Send test*. If nothing appears, open **System Settings → Notifications**, find **Watchkeeper** and allow notifications. Also check that Focus / Do Not Disturb is off.
 
 **My Mac was asleep. Do I get a flood of messages?**
 No. After waking up you get at most one message per waiting session, and never more than `notify_daily_max` a day.

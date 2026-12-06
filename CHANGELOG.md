@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Native Mac notifications and Settings window (`Watchkeeper.app`):** adds native `UNUserNotificationCenter` notification banners (`n2`) driven by `agent.sock` `post_notification` / `dismiss_notification` events (with state attachment tiles, `Jump` / `Mute` / `Show` / `Logbook` actions, `notify_sound` default `Glass`, `native_notifications` `auto|on|off`, 2-second ack with `osascript` fallback, and automatic dismissal when answered), `watchkeeper agent --demo <type>` for exercising banners, and the dark `Settings` window (`n1`: channels, triggers, quiet hours/days, reminder timeline, daily limits, per-folder rules, live Mac/Slack banner preview, General, Logbook, Status line, and Doctor sections).
+
 - **Native macOS menu bar app (`Watchkeeper.app`):** replaces the SwiftBar plugin with a native macOS 13+ AppKit/SwiftUI `NSStatusItem` + `NSPanel` client of `agent.sock` (status precedence badge, Sessions/Logbook tabs, session detail with permission card & state timeline, 14-day logbook chart & search, `⌥⌘W` hotkey, and login item toggle). `install.sh` installs `Watchkeeper.app` into `~/Applications`, cleans up any legacy SwiftBar plugin stub, skips `jq` on macOS once the binary, agent, and app are all installed, and `watchkeeper doctor` now checks `Watchkeeper.app`.
 - `watchkeeper jump <sid|folder>` and `watchkeeper next` bring a session's tmux pane, iTerm2 or Terminal tab, WezTerm pane or kitty window to the front. Other terminals: the app comes forward and the attach command is copied.
 - The agent now serves `jump` and `open_in_new_tab` (resumes a closed session in a new tab for tmux, WezTerm and kitty; elsewhere offers the resume command).

@@ -499,14 +499,16 @@ public struct SettingsView: View {
                 }
             }
 
-            HStack(spacing: 4) {
-                stepChip("Mac", active: step.desktop) {
-                    settings.steps[idx].desktop.toggle()
-                    Task { await settings.saveSteps() }
-                }
-                stepChip("Slack", active: step.slack) {
-                    settings.steps[idx].slack.toggle()
-                    Task { await settings.saveSteps() }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 4) {
+                    stepChip("Mac", active: step.desktop) {
+                        settings.steps[idx].desktop.toggle()
+                        Task { await settings.saveSteps() }
+                    }
+                    stepChip("Slack", active: step.slack) {
+                        settings.steps[idx].slack.toggle()
+                        Task { await settings.saveSteps() }
+                    }
                 }
                 if idx == total - 1 {
                     stepChip("Through Focus", active: step.focus) {
@@ -543,6 +545,7 @@ public struct SettingsView: View {
             Text(title)
                 .font(.system(size: Tokens.TypeScale.meta, weight: active ? .semibold : .regular))
                 .foregroundColor(active ? Tokens.Colors.onAccent : Tokens.Colors.textMuted)
+                .fixedSize(horizontal: true, vertical: false)
                 .padding(.horizontal, 7)
                 .frame(height: 22)
                 .background(active ? Tokens.Colors.accent : Color.clear)
@@ -638,7 +641,9 @@ public struct SettingsView: View {
                     Text(describeRule(rule))
                         .font(.system(size: Tokens.TypeScale.bodySmall))
                         .foregroundColor(Tokens.Colors.textSecondary)
-                    Spacer()
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
                     Button("Edit") {
                         editingRuleIndex = idx
                         ruleFolder = rule.folder
