@@ -118,6 +118,8 @@ pub struct PingStepItem {
 pub struct PermissionItem {
     pub tool: String,
     pub input: String,
+    pub always_rule: Option<String>,
+    pub rule_file: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -140,6 +142,8 @@ pub struct SessionItem {
     pub terminal_program: Option<String>,
     pub attach_cmd: Option<String>,
     pub resume_cmd: String,
+    pub can_reply: bool,
+    pub can_answer: bool,
     pub permission: Option<PermissionItem>,
     pub last_reply: Option<String>,
     pub last_reply_at: Option<i64>,
@@ -501,10 +505,20 @@ pub fn parse_session(v: &Value) -> Option<SessionItem> {
     let terminal_program = term.and_then(|t| clean_opt(t.get("program")));
     let attach_cmd = short.as_ref().map(|s| format!("claude attach {s}"));
     let resume_cmd = logbook::resume_cmd(&cwd, &sid);
+    let can_reply = v
+        .pointer("/capabilities/reply")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let can_answer = v
+        .pointer("/capabilities/answer")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let permission = v.get("permission").and_then(|p| {
         Some(PermissionItem {
             tool: clean_opt(p.get("tool"))?,
             input: clean_opt(p.get("input")).unwrap_or_default(),
+            always_rule: clean_opt(p.get("always_rule")),
+            rule_file: clean_opt(p.get("rule_file")),
         })
     });
     let last_reply = clean_opt(v.get("last_reply"));
@@ -565,6 +579,8 @@ pub fn parse_session(v: &Value) -> Option<SessionItem> {
         terminal_program,
         attach_cmd,
         resume_cmd,
+        can_reply,
+        can_answer,
         permission,
         last_reply,
         last_reply_at,
@@ -902,7 +918,10 @@ pub fn load_from_files_with(
         stale_minutes: sessions::stale_minutes(&env, &cfg),
         read_tail: true,
     };
-    let list = sessions::build(&inp, agents);
+    let mut list = sessions::build(&inp, agents);
+    let host = wk_core::jump::Host::here();
+    wk_core::jump::fill(&mut list, &host);
+    wk_core::reply::fill(&mut list, &host, cfg.get("reply") == Some("1"));
     let paused_until = std::fs::read_to_string(root.join("state/pause_until"))
         .ok()
         .and_then(|s| s.trim().parse::<i64>().ok())
@@ -954,10 +973,14 @@ pub fn load_from_files_with(
                 .and_then(|t| t.program.as_deref().map(clean)),
             attach_cmd: s.short.as_ref().map(|sh| format!("claude attach {sh}")),
             resume_cmd: logbook::resume_cmd(&s.cwd, &s.sid),
+            can_reply: s.reply_capable,
+            can_answer: s.answer_capable,
             permission: if s.reason == "permission" {
                 s.tail.pending_tool.as_ref().map(|t| PermissionItem {
                     tool: clean(&t.tool),
                     input: clean(&t.input),
+                    always_rule: wk_core::reply::always_rule(&t.tool, &t.input),
+                    rule_file: Some(wk_core::reply::RULE_FILE.to_string()),
                 })
             } else {
                 None

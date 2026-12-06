@@ -1,7 +1,8 @@
 //! Command palette (`04-command-palette.png`) and `?` Help modal overlays.
 
-use super::{fill_rect, pad_right, render_key_bar, sty, truncate_chars};
-use crate::state::{AppState, Tab};
+use super::{boxed_block, fill_rect, pad_right, render_key_bar, sty, truncate_chars};
+use crate::model::compact_home_path;
+use crate::state::{AppState, InputMode, PendingSend, Tab};
 use crate::tokens::{self, ColorMode};
 use ratatui::{
     buffer::Buffer,
@@ -303,12 +304,13 @@ pub fn render_help(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMo
         )),
     ];
 
+    let any_reply = state
+        .data
+        .sessions
+        .iter()
+        .any(|s| s.can_reply || s.can_answer);
     for (k, desc) in raw_keys {
-        // Pre-M9: omit reply key until M9.
-        if *k == "r" && desc.contains("reply") {
-            continue;
-        }
-        if *desc == "send reply" {
+        if !any_reply && ((*k == "r" && desc.contains("reply")) || *desc == "send reply") {
             continue;
         }
         lines.push(Line::from(vec![
@@ -362,6 +364,296 @@ pub fn render_help(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMo
         };
         render_key_bar(
             &[("?", "toggle", false), ("esc", "close", true)],
+            key_bar_area,
+            buf,
+            mode,
+        );
+    }
+}
+
+pub fn render_permission(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
+    let Some(s) = state.permission_session() else {
+        return;
+    };
+    dim_backdrop(area, buf, mode);
+    let modal = centered_modal(area, 82, 22);
+    fill_rect(
+        buf,
+        modal,
+        Style::default().bg(tokens::color::SURFACE.to_ratatui(mode)),
+    );
+    let block = modal_block(mode);
+    let inner = block.inner(modal);
+    block.render(modal, buf);
+    if inner.height < 8 {
+        return;
+    }
+
+    let term = s
+        .terminal_label
+        .as_deref()
+        .or(s.terminal_program.as_deref())
+        .unwrap_or("terminal");
+    let head = format!(
+        " {} · {}",
+        s.folder,
+        truncate_chars(&s.mission, usize::from(inner.width).saturating_sub(36))
+    );
+    let meta = format!("waiting {} · {} ", s.age_text(state.now), term);
+    let gap = usize::from(inner.width).saturating_sub(head.chars().count() + meta.chars().count());
+
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled(
+                head,
+                sty(tokens::color::ACCENT, Some(tokens::color::SURFACE), mode)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                " ".repeat(gap),
+                sty(tokens::color::TEXT_DIM, Some(tokens::color::SURFACE), mode),
+            ),
+            Span::styled(
+                meta,
+                sty(tokens::color::TEXT_DIM, Some(tokens::color::SURFACE), mode),
+            ),
+        ]),
+        Line::from(Span::styled(
+            tokens::glyph::RULE.repeat(usize::from(inner.width)),
+            sty(tokens::color::BORDER, Some(tokens::color::SURFACE), mode),
+        )),
+        Line::from(vec![
+            Span::styled(
+                " ▲ permission prompt ",
+                sty(tokens::color::NEEDS_YOU, Some(tokens::color::SURFACE), mode)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                "· Claude wants to run a command",
+                sty(tokens::color::TEXT_DIM, Some(tokens::color::SURFACE), mode),
+            ),
+        ]),
+    ];
+
+    let tool = s
+        .permission
+        .as_ref()
+        .map(|p| p.tool.as_str())
+        .unwrap_or("Tool");
+    let cmd = s
+        .permission
+        .as_ref()
+        .map(|p| p.input.as_str())
+        .unwrap_or("");
+    let rule = s
+        .permission
+        .as_ref()
+        .and_then(|p| p.always_rule.as_deref())
+        .unwrap_or("rule");
+    let rule_file = s
+        .permission
+        .as_ref()
+        .and_then(|p| p.rule_file.as_deref())
+        .unwrap_or(wk_core::reply::RULE_FILE);
+
+    lines.push(Line::default());
+    lines.push(Line::from(vec![
+        Span::styled(
+            format!("  {tool}  "),
+            sty(tokens::color::WORKING, Some(tokens::color::SURFACE), mode)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            truncate_chars(cmd, usize::from(inner.width).saturating_sub(12)),
+            sty(tokens::color::TEXT, Some(tokens::color::SURFACE), mode),
+        ),
+    ]));
+    lines.push(Line::from(Span::styled(
+        format!(
+            "  in {}",
+            compact_home_path(&s.cwd, state.home_dir.as_deref())
+        ),
+        sty(tokens::color::TEXT_DIM, Some(tokens::color::SURFACE), mode),
+    )));
+
+    if let Some(reply) = &s.last_reply {
+        lines.push(Line::default());
+        lines.push(Line::from(Span::styled(
+            "  from the last reply",
+            sty(tokens::color::TEXT_DIM, Some(tokens::color::SURFACE), mode),
+        )));
+        lines.push(Line::from(Span::styled(
+            format!(
+                "  {}",
+                truncate_chars(reply, usize::from(inner.width).saturating_sub(4))
+            ),
+            sty(tokens::color::TEXT, Some(tokens::color::SURFACE), mode),
+        )));
+    }
+
+    lines.push(Line::default());
+    if state.mode == InputMode::DenyReason {
+        lines.push(Line::from(Span::styled(
+            "  Deny and tell Claude why (optional):",
+            sty(tokens::color::BLOCKED, Some(tokens::color::SURFACE), mode)
+                .add_modifier(Modifier::BOLD),
+        )));
+        let draft_line = format!("  deny › {}▌", state.deny_draft);
+        lines.push(Line::from(Span::styled(
+            truncate_chars(&draft_line, usize::from(inner.width).saturating_sub(2)),
+            sty(tokens::color::TEXT, Some(tokens::color::SURFACE), mode),
+        )));
+    } else {
+        let choices = [
+            ("y", "allow once".to_string()),
+            (
+                "a",
+                format!("always allow {rule} in {} → {rule_file}", s.folder),
+            ),
+            ("n", "deny, and tell Claude why…".to_string()),
+            ("j", format!("jump to {term} instead")),
+        ];
+        for (idx, (k, label)) in choices.iter().enumerate() {
+            let sel = idx == state.permission_selected;
+            let bg = if sel {
+                tokens::color::SELECTION
+            } else {
+                tokens::color::SURFACE
+            };
+            lines.push(Line::from(vec![
+                Span::styled(
+                    format!("  {: <3}", *k),
+                    sty(tokens::color::ACCENT, Some(bg), mode).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    truncate_chars(label, usize::from(inner.width).saturating_sub(7)),
+                    sty(tokens::color::TEXT, Some(bg), mode),
+                ),
+            ]));
+        }
+    }
+
+    Paragraph::new(lines).render(inner, buf);
+
+    if area.height > 1 {
+        let key_bar_area = Rect {
+            x: area.x,
+            y: area.y + area.height - 1,
+            width: area.width,
+            height: 1,
+        };
+        if state.mode == InputMode::DenyReason {
+            render_key_bar(
+                &[("↵", "preview & send", true), ("esc", "back", false)],
+                key_bar_area,
+                buf,
+                mode,
+            );
+        } else {
+            render_key_bar(
+                &[
+                    ("↑↓", "choose", false),
+                    ("↵", "confirm", true),
+                    ("y a n j", "answer directly", false),
+                    ("esc", "close, decide later", false),
+                ],
+                key_bar_area,
+                buf,
+                mode,
+            );
+        }
+    }
+}
+
+pub fn render_confirm_send(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
+    let Some(pending) = &state.pending_send else {
+        return;
+    };
+    dim_backdrop(area, buf, mode);
+    let modal = centered_modal(area, 76, 13);
+    fill_rect(
+        buf,
+        modal,
+        Style::default().bg(tokens::color::SURFACE.to_ratatui(mode)),
+    );
+    let block = boxed_block(
+        Line::from(Span::styled(
+            " confirm send ",
+            sty(tokens::color::ACCENT, Some(tokens::color::SURFACE), mode)
+                .add_modifier(Modifier::BOLD),
+        )),
+        tokens::color::ACCENT,
+        Some(tokens::color::SURFACE),
+        mode,
+    );
+    let inner = block.inner(modal);
+    block.render(modal, buf);
+
+    let lines = match pending {
+        PendingSend::Reply { text, target, .. } => vec![
+            Line::from(Span::styled(
+                format!(" Target: {target}"),
+                sty(tokens::color::TEXT_DIM, Some(tokens::color::SURFACE), mode),
+            )),
+            Line::default(),
+            Line::from(Span::styled(
+                format!(
+                    " \"{}\"",
+                    truncate_chars(text, usize::from(inner.width).saturating_sub(4))
+                ),
+                sty(tokens::color::TEXT, Some(tokens::color::SURFACE), mode),
+            )),
+            Line::default(),
+            Line::from(Span::styled(
+                " Press ↵ or y to send to the terminal; esc to edit.",
+                sty(
+                    tokens::color::TEXT_MUTED,
+                    Some(tokens::color::SURFACE),
+                    mode,
+                ),
+            )),
+        ],
+        PendingSend::Answer {
+            label,
+            detail,
+            target,
+            ..
+        } => vec![
+            Line::from(Span::styled(
+                format!(" {label} · Target: {target}"),
+                sty(tokens::color::ACCENT, Some(tokens::color::SURFACE), mode)
+                    .add_modifier(Modifier::BOLD),
+            )),
+            Line::default(),
+            Line::from(Span::styled(
+                format!(
+                    " {}",
+                    truncate_chars(detail, usize::from(inner.width).saturating_sub(3))
+                ),
+                sty(tokens::color::TEXT, Some(tokens::color::SURFACE), mode),
+            )),
+            Line::default(),
+            Line::from(Span::styled(
+                " Press ↵ or y to send; esc to go back.",
+                sty(
+                    tokens::color::TEXT_MUTED,
+                    Some(tokens::color::SURFACE),
+                    mode,
+                ),
+            )),
+        ],
+    };
+    Paragraph::new(lines).render(inner, buf);
+
+    if area.height > 1 {
+        let key_bar_area = Rect {
+            x: area.x,
+            y: area.y + area.height - 1,
+            width: area.width,
+            height: 1,
+        };
+        render_key_bar(
+            &[("↵ / y", "send", true), ("esc", "cancel", false)],
             key_bar_area,
             buf,
             mode,

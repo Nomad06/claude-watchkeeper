@@ -1,0 +1,34 @@
+ watchkeeper   1 Watch   2 Logbook   3 Signals   4 Settings                                                              signals Mac + Slack · 7/20 today  14:32:08
+ 8 sessions   ▲ 2 need you  ■ 1 blocked  ✓ 2 done  ○ 1 idle  ● 2 working  ~ 4 stale                                                       group: state  filter: all
+  STATE             AGE FOLDER           MISSION                                 NEXT                                           PINGS                           ID
+ needs you · 3 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+  ▲ NEEDS YOU       12m docs             update API reference                    approve the new endpoint table                 ✓10m · 30m at 14:50           7c2e
+▶ ▲ NEEDS YOU        3m billing          permission? upgrade Stripe SDK          Bash(npm run migrate)                          first at 14:39                b41a
+  ■ BLOCKED        ~41m infra            ┌────────────────────────────────────────────────────────────────────────────────┐     ✓10m · ✓30m · 1h 30m at 15…   0d9f
+ done · 2 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌│ billing · upgrade Stripe SDK                               waiting 3m · iTerm2 │╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+  ✓ DONE         ~1h 5m site             │────────────────────────────────────────────────────────────────────────────────│     —                             3b77
+  ✓ DONE           ~20m web-app          │ ▲ permission prompt · Claude wants to run a command                            │     —                             a5e3
+ idle · 1 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌│                                                                                │╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+  ○ IDLE           ~48m data-pipeline    │  Bash  npm run migrate                                                         │     logbook at 14:44              e812
+ working · 2 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌│  in ~/code/billing                                                             │╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+  ● WORKING          6m api              │                                                                                │     —                             6f1c
+  ● WORKING          2m mobile           │  y  allow once                                                                 │     —                             91c0
+                                         │  a  always allow Bash(npm run migrate:*) in billing → .claude/settings.local…  │
+                                         │  n  deny, and tell Claude why…                                                 │
+                                         │  j  jump to iTerm2 instead                                                     │
+                                         │                                                                                │
+                                         │                                                                                │
+                                         │                                                                                │
+                                         │                                                                                │
+                                         │                                                                                │
+                                         │                                                                                │
+┌ billing · upgrade Stripe SDK ──────────│                                                                                │code/billing · b41a0000 · started 13:58 ┐
+│ state  ▲ needs you · wants permission ·│                                                                                │                                        │
+│ next   Bash(npm run migrate)           │                                                                                │                                        │
+│ pings  10m at 14:39                    └────────────────────────────────────────────────────────────────────────────────┘                                        │
+│                                                                                                                                                                  │
+│                                                                                                                                                                  │
+│                                                                                                                                                                  │
+│                                                                                                                                                                  │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  ↑↓  choose   ↵  confirm   y a n j  answer directly   esc  close, decide later

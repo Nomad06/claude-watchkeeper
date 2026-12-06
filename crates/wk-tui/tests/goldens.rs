@@ -56,10 +56,14 @@ fn session(
         terminal_program: Some("iTerm2".into()),
         attach_cmd: Some(format!("claude attach {short}")),
         resume_cmd: format!("cd '/Users/you/code/{folder}' && claude -r {sid}"),
+        can_reply: false,
+        can_answer: false,
         permission: if reason == "permission" {
             Some(PermissionItem {
                 tool: "Bash".into(),
                 input: "npm run migrate".into(),
+                always_rule: None,
+                rule_file: None,
             })
         } else {
             None
@@ -610,6 +614,49 @@ fn goldens_match_all_screens_and_widths() {
 
     let empty = AppState::new(NOW, Some(0));
     check_golden("empty-164x34", &empty, 164, 34);
+}
+
+fn check_reply_golden(name: &str, state: &AppState, width: u16, height: u16) {
+    let buf = render_to_buffer(state, width, height, ColorMode::TrueColor);
+    let actual = buffer_to_string(&buf);
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/goldens")
+        .join(format!("{name}.txt"));
+    if std::env::var_os("UPDATE_GOLDENS").is_some() {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &actual).unwrap();
+        return;
+    }
+    let expected = std::fs::read_to_string(&path).unwrap_or_else(|_| {
+        panic!(
+            "missing golden {} (run with UPDATE_GOLDENS=1)",
+            path.display()
+        )
+    });
+    assert_eq!(actual, expected, "golden mismatch for {name}");
+}
+
+#[test]
+fn goldens_m9_reply_and_permission() {
+    let mut detail = design_state();
+    detail.data.sessions[0].can_reply = true;
+    detail.open_sid = Some(detail.data.sessions[0].sid.clone());
+    detail.detail_sid = detail.data.sessions[0].sid.clone();
+    detail.mode = InputMode::Reply;
+    detail.reply_draft = "Mark them deprecated and keep them for one release.".into();
+    check_reply_golden("02-session-reply-164x34", &detail, 164, 34);
+
+    let mut perm = design_state();
+    perm.selected_watch = 1;
+    perm.data.sessions[1].can_reply = true;
+    perm.data.sessions[1].can_answer = true;
+    if let Some(ref mut p) = perm.data.sessions[1].permission {
+        p.always_rule = Some("Bash(npm run migrate:*)".into());
+        p.rule_file = Some(".claude/settings.local.json".into());
+    }
+    perm.permission_sid = Some(perm.data.sessions[1].sid.clone());
+    perm.mode = InputMode::Permission;
+    check_reply_golden("03-permission-164x34", &perm, 164, 34);
 }
 
 #[test]

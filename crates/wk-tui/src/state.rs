@@ -30,7 +30,28 @@ pub enum InputMode {
     Filter,
     Palette,
     ValueEdit,
+    Reply,
+    Permission,
+    DenyReason,
+    ConfirmSend,
     Help,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PendingSend {
+    Reply {
+        sid: String,
+        text: String,
+        target: String,
+    },
+    Answer {
+        sid: String,
+        choice: String,
+        label: String,
+        detail: String,
+        reason: Option<String>,
+        target: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,6 +133,11 @@ pub struct AppState {
     pub quiet_hours: String,
     pub notify_steps_display: Vec<u64>,
     pub mode: InputMode,
+    pub reply_draft: String,
+    pub permission_sid: Option<String>,
+    pub permission_selected: usize,
+    pub deny_draft: String,
+    pub pending_send: Option<PendingSend>,
     pub connected: bool,
     pub now: i64,
     pub tz_offset_secs: Option<i32>,
@@ -162,6 +188,11 @@ impl AppState {
             quiet_hours: String::new(),
             notify_steps_display: vec![10, 30, 90],
             mode: InputMode::Normal,
+            reply_draft: String::new(),
+            permission_sid: None,
+            permission_selected: 0,
+            deny_draft: String::new(),
+            pending_send: None,
             connected: false,
             now,
             tz_offset_secs,
@@ -577,6 +608,10 @@ impl AppState {
             InputMode::Filter => return self.handle_filter_key(key),
             InputMode::Palette => return self.handle_palette_key(key),
             InputMode::ValueEdit => return self.handle_value_edit_key(key),
+            InputMode::Reply => return self.handle_reply_key(key),
+            InputMode::Permission => return self.handle_permission_key(key),
+            InputMode::DenyReason => return self.handle_deny_reason_key(key),
+            InputMode::ConfirmSend => return self.handle_confirm_send_key(key),
             InputMode::Help => return self.handle_help_key(key),
             InputMode::Normal => {}
         }
@@ -787,6 +822,233 @@ impl AppState {
         }
     }
 
+    pub fn permission_session(&self) -> Option<SessionItem> {
+        if let Some(sid) = &self.permission_sid {
+            if let Some(s) = self.data.sessions.iter().find(|s| &s.sid == sid) {
+                return Some(s.clone());
+            }
+        }
+        self.selected_session()
+    }
+
+    fn target_display(s: &SessionItem) -> String {
+        s.terminal_label
+            .clone()
+            .or_else(|| s.terminal_program.clone())
+            .unwrap_or_else(|| "terminal".to_string())
+    }
+
+    fn queue_permission_confirm(&mut self, idx: usize) -> Vec<Action> {
+        let Some(s) = self.permission_session() else {
+            self.mode = InputMode::Normal;
+            return vec![];
+        };
+        let target = Self::target_display(&s);
+        match idx {
+            0 => {
+                self.pending_send = Some(PendingSend::Answer {
+                    sid: s.sid,
+                    choice: "allow_once".into(),
+                    label: "Allow once".into(),
+                    detail: "Send `1` to accept this prompt once.".into(),
+                    reason: None,
+                    target,
+                });
+                self.mode = InputMode::ConfirmSend;
+                vec![]
+            }
+            1 => {
+                let rule = s
+                    .permission
+                    .as_ref()
+                    .and_then(|p| p.always_rule.clone())
+                    .unwrap_or_else(|| "rule".into());
+                let file = s
+                    .permission
+                    .as_ref()
+                    .and_then(|p| p.rule_file.clone())
+                    .unwrap_or_else(|| wk_core::reply::RULE_FILE.into());
+                self.pending_send = Some(PendingSend::Answer {
+                    sid: s.sid,
+                    choice: "always_allow".into(),
+                    label: format!("Always allow in {}", s.folder),
+                    detail: format!("Write `{rule}` to `{file}` and accept."),
+                    reason: None,
+                    target,
+                });
+                self.mode = InputMode::ConfirmSend;
+                vec![]
+            }
+            2 => {
+                self.deny_draft.clear();
+                self.mode = InputMode::DenyReason;
+                vec![]
+            }
+            _ => {
+                self.mode = InputMode::Normal;
+                self.permission_sid = None;
+                vec![Action::Source(SourceCmd::Jump(s.sid))]
+            }
+        }
+    }
+
+    fn handle_reply_key(&mut self, key: KeyEvent) -> Vec<Action> {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+        match (key.code, ctrl, shift) {
+            (KeyCode::Esc, _, _) => {
+                self.mode = InputMode::Normal;
+                vec![]
+            }
+            (KeyCode::Enter, _, true) | (KeyCode::Char('j'), true, _) => {
+                self.reply_draft.push('\n');
+                vec![]
+            }
+            (KeyCode::Enter, false, false) => {
+                let clean = self.reply_draft.trim_end_matches('\n').to_string();
+                if clean.trim().is_empty() {
+                    return vec![];
+                }
+                if let Some(s) = self.selected_session() {
+                    let target = Self::target_display(&s);
+                    self.pending_send = Some(PendingSend::Reply {
+                        sid: s.sid,
+                        text: clean,
+                        target,
+                    });
+                    self.mode = InputMode::ConfirmSend;
+                } else {
+                    self.mode = InputMode::Normal;
+                }
+                vec![]
+            }
+            (KeyCode::Backspace, _, _) => {
+                self.reply_draft.pop();
+                vec![]
+            }
+            (KeyCode::Char(c), false, _) if !alt => {
+                self.reply_draft.push(c);
+                vec![]
+            }
+            _ => vec![],
+        }
+    }
+
+    fn handle_permission_key(&mut self, key: KeyEvent) -> Vec<Action> {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        match (key.code, ctrl) {
+            (KeyCode::Esc, _) => {
+                self.mode = InputMode::Normal;
+                self.permission_sid = None;
+                vec![]
+            }
+            (KeyCode::Up, _) | (KeyCode::Char('k'), false) => {
+                self.permission_selected = self.permission_selected.saturating_sub(1);
+                vec![]
+            }
+            (KeyCode::Down, _) => {
+                self.permission_selected = (self.permission_selected + 1).min(3);
+                vec![]
+            }
+            (KeyCode::Char('y'), false) => self.queue_permission_confirm(0),
+            (KeyCode::Char('a'), false) => self.queue_permission_confirm(1),
+            (KeyCode::Char('n'), false) => self.queue_permission_confirm(2),
+            (KeyCode::Char('j'), false) => self.queue_permission_confirm(3),
+            (KeyCode::Enter, _) => self.queue_permission_confirm(self.permission_selected),
+            _ => vec![],
+        }
+    }
+
+    fn handle_deny_reason_key(&mut self, key: KeyEvent) -> Vec<Action> {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        match (key.code, ctrl) {
+            (KeyCode::Esc, _) => {
+                self.mode = InputMode::Permission;
+                vec![]
+            }
+            (KeyCode::Enter, _) => {
+                let Some(s) = self.permission_session() else {
+                    self.mode = InputMode::Normal;
+                    return vec![];
+                };
+                let target = Self::target_display(&s);
+                let clean = self.deny_draft.trim().to_string();
+                let reason = (!clean.is_empty()).then_some(clean);
+                let detail = match &reason {
+                    Some(why) => format!("Deny with reason: \"{why}\""),
+                    None => "Send `3` to deny without a message.".to_string(),
+                };
+                self.pending_send = Some(PendingSend::Answer {
+                    sid: s.sid,
+                    choice: "deny".into(),
+                    label: "Deny permission".into(),
+                    detail,
+                    reason,
+                    target,
+                });
+                self.mode = InputMode::ConfirmSend;
+                vec![]
+            }
+            (KeyCode::Backspace, _) => {
+                self.deny_draft.pop();
+                vec![]
+            }
+            (KeyCode::Char(c), false) if !alt => {
+                self.deny_draft.push(c);
+                vec![]
+            }
+            _ => vec![],
+        }
+    }
+
+    fn handle_confirm_send_key(&mut self, key: KeyEvent) -> Vec<Action> {
+        match key.code {
+            KeyCode::Esc => {
+                let back = match &self.pending_send {
+                    Some(PendingSend::Reply { .. }) => InputMode::Reply,
+                    Some(PendingSend::Answer {
+                        reason: Some(_), ..
+                    }) => InputMode::DenyReason,
+                    Some(PendingSend::Answer { .. }) => InputMode::Permission,
+                    None => InputMode::Normal,
+                };
+                self.pending_send = None;
+                self.mode = back;
+                vec![]
+            }
+            KeyCode::Enter | KeyCode::Char('y') => {
+                let Some(pending) = self.pending_send.take() else {
+                    self.mode = InputMode::Normal;
+                    return vec![];
+                };
+                self.mode = InputMode::Normal;
+                match pending {
+                    PendingSend::Reply { sid, text, .. } => {
+                        self.reply_draft.clear();
+                        vec![Action::Source(SourceCmd::Reply { sid, text })]
+                    }
+                    PendingSend::Answer {
+                        sid,
+                        choice,
+                        reason,
+                        ..
+                    } => {
+                        self.deny_draft.clear();
+                        self.permission_sid = None;
+                        vec![Action::Source(SourceCmd::Answer {
+                            sid,
+                            choice,
+                            reason,
+                        })]
+                    }
+                }
+            }
+            _ => vec![],
+        }
+    }
+
     fn toggle_pause_action(&self) -> Action {
         Action::Source(SourceCmd::TogglePause {
             pause: self.data.signals.paused_until.is_none(),
@@ -855,6 +1117,18 @@ impl AppState {
                         return vec![Action::Source(SourceCmd::Jump(s.sid))];
                     }
                 }
+                (KeyCode::Char('r'), false) => {
+                    if let Some(s) = self.selected_session() {
+                        if s.can_answer && s.reason == "permission" {
+                            self.permission_sid = Some(s.sid);
+                            self.permission_selected = 0;
+                            self.mode = InputMode::Permission;
+                        } else if s.can_reply {
+                            self.reply_draft.clear();
+                            self.mode = InputMode::Reply;
+                        }
+                    }
+                }
                 (KeyCode::Char('a'), false) => return self.copy_selected_attach(),
                 (KeyCode::Char('y'), false) => return self.copy_selected_resume(),
                 (KeyCode::Char('m'), false) => {
@@ -891,7 +1165,30 @@ impl AppState {
             }
             (KeyCode::Enter, _) => {
                 if let Some(s) = self.selected_session() {
-                    return vec![Action::Source(SourceCmd::Jump(s.sid))];
+                    if s.can_answer && s.reason == "permission" {
+                        self.permission_sid = Some(s.sid);
+                        self.permission_selected = 0;
+                        self.mode = InputMode::Permission;
+                    } else {
+                        return vec![Action::Source(SourceCmd::Jump(s.sid))];
+                    }
+                }
+            }
+            (KeyCode::Char('r'), false) => {
+                if let Some(s) = self.selected_session() {
+                    if s.can_answer && s.reason == "permission" {
+                        self.permission_sid = Some(s.sid);
+                        self.permission_selected = 0;
+                        self.mode = InputMode::Permission;
+                    } else if s.can_reply {
+                        let sid = s.sid.clone();
+                        self.open_sid = Some(sid.clone());
+                        self.detail_sid = sid.clone();
+                        self.detail_scroll = 0;
+                        self.reply_draft.clear();
+                        self.mode = InputMode::Reply;
+                        return vec![Action::Source(SourceCmd::LoadDetail(sid))];
+                    }
                 }
             }
             (KeyCode::Char('o'), false) => {
@@ -1180,6 +1477,8 @@ mod tests {
                     terminal_program: Some("iTerm2".into()),
                     attach_cmd: Some("claude attach 7c2e".into()),
                     resume_cmd: "cd '/Users/you/code/docs' && claude -r 7c2e91f0".into(),
+                    can_reply: false,
+                    can_answer: false,
                     permission: None,
                     last_reply: Some("Should I deprecate?".into()),
                     last_reply_at: Some(1_764_847_200),
@@ -1212,9 +1511,13 @@ mod tests {
                     terminal_program: None,
                     attach_cmd: Some("claude attach b41a".into()),
                     resume_cmd: "cd '/Users/you/code/billing' && claude -r b41a0000".into(),
+                    can_reply: false,
+                    can_answer: false,
                     permission: Some(PermissionItem {
                         tool: "Bash".into(),
                         input: "npm run migrate".into(),
+                        always_rule: None,
+                        rule_file: None,
                     }),
                     last_reply: None,
                     last_reply_at: None,
@@ -1474,5 +1777,80 @@ mod tests {
         let mut st = AppState::new(1_764_847_920, Some(0));
         st.apply_source(SourceEvent::Snapshot(data));
         assert_eq!(st.visible_watch_rows().len(), 8);
+    }
+
+    #[test]
+    fn m9_reply_and_permission_flows_respect_capabilities() {
+        let mut st = sample_state();
+        // Pre-M9 / reply=0: 'r' does nothing on non-capable sessions.
+        assert!(st.handle_key(key(KeyCode::Char('r'))).is_empty());
+        assert_eq!(st.mode, InputMode::Normal);
+
+        // Enable capabilities on both sample sessions.
+        st.data.sessions[0].can_reply = true;
+        st.data.sessions[1].can_reply = true;
+        st.data.sessions[1].can_answer = true;
+        if let Some(ref mut perm) = st.data.sessions[1].permission {
+            perm.always_rule = Some("Bash(npm run migrate:*)".into());
+            perm.rule_file = Some(".claude/settings.local.json".into());
+        }
+
+        // Session 0 (needs-you question): 'r' opens session detail in Reply mode.
+        let load = st.handle_key(key(KeyCode::Char('r')));
+        assert_eq!(
+            load,
+            vec![Action::Source(SourceCmd::LoadDetail("7c2e91f0".into()))]
+        );
+        assert_eq!(st.mode, InputMode::Reply);
+        st.handle_key(key(KeyCode::Char('o')));
+        st.handle_key(key(KeyCode::Char('k')));
+        st.handle_key(key(KeyCode::Enter));
+        assert_eq!(st.mode, InputMode::ConfirmSend);
+        let reply_acts = st.handle_key(key(KeyCode::Enter));
+        assert_eq!(
+            reply_acts,
+            vec![Action::Source(SourceCmd::Reply {
+                sid: "7c2e91f0".into(),
+                text: "ok".into(),
+            })]
+        );
+        assert_eq!(st.mode, InputMode::Normal);
+
+        // Close detail back to watch, move to permission session (idx 1), Enter opens Permission overlay.
+        st.open_sid = None;
+        st.handle_key(key(KeyCode::Down));
+        assert!(st.handle_key(key(KeyCode::Enter)).is_empty());
+        assert_eq!(st.mode, InputMode::Permission);
+
+        // 'a' previews AlwaysAllow, Enter sends Answer with always_allow.
+        st.handle_key(key(KeyCode::Char('a')));
+        assert_eq!(st.mode, InputMode::ConfirmSend);
+        assert_eq!(
+            st.handle_key(key(KeyCode::Enter)),
+            vec![Action::Source(SourceCmd::Answer {
+                sid: "b41a0000".into(),
+                choice: "always_allow".into(),
+                reason: None,
+            })]
+        );
+
+        // 'n' opens DenyReason, typing reason + Enter -> ConfirmSend -> Answer deny.
+        st.handle_key(key(KeyCode::Enter));
+        assert_eq!(st.mode, InputMode::Permission);
+        st.handle_key(key(KeyCode::Char('n')));
+        assert_eq!(st.mode, InputMode::DenyReason);
+        for ch in "use vitest".chars() {
+            st.handle_key(key(KeyCode::Char(ch)));
+        }
+        st.handle_key(key(KeyCode::Enter));
+        assert_eq!(st.mode, InputMode::ConfirmSend);
+        assert_eq!(
+            st.handle_key(key(KeyCode::Char('y'))),
+            vec![Action::Source(SourceCmd::Answer {
+                sid: "b41a0000".into(),
+                choice: "deny".into(),
+                reason: Some("use vitest".into()),
+            })]
+        );
     }
 }
