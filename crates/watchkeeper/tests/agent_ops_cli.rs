@@ -1255,6 +1255,7 @@ impl SubConn {
         me
     }
 
+    #[cfg(target_os = "macos")]
     fn send(&mut self, v: &Value) {
         writeln!(self.w, "{v}").unwrap();
     }
