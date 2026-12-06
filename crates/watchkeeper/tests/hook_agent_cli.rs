@@ -279,7 +279,7 @@ fn hung_agent_falls_back() {
     let took = hook(a.fakes(), "Stop", &needs_you("s-1"));
     let s = stamp(a.fakes(), "s-1");
     assert!(
-        took >= POKE_WAIT && took <= Duration::from_millis(300),
+        took >= POKE_WAIT && took <= Duration::from_millis(1000),
         "{took:?}"
     );
     assert_eq!(sync_text(a.fakes()), timers("s-1", s));

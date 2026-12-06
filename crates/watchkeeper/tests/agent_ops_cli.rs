@@ -382,7 +382,14 @@ fn test_notify_slack_no_link() {
         json!({"id": 2, "ok": true})
     );
     let shown = std::fs::read_to_string(a.fakes().sent_log()).unwrap();
-    assert!(shown.contains("⚓ Watchkeeper"), "{shown}");
+    if cfg!(target_os = "macos") {
+        assert!(shown.contains("⚓ Watchkeeper"), "{shown}");
+    } else {
+        assert!(
+            shown.contains("Watchkeeper") && shown.contains("Notifications are working"),
+            "{shown}"
+        );
+    }
     let tests: Vec<Value> = events(&a.data(), TODAY)
         .into_iter()
         .filter(|e| e["kind"] == "test_sent")
