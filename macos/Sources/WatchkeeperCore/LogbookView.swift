@@ -36,6 +36,7 @@ public struct LogbookView: View {
                     ForEach(displayedEntries) { entry in
                         LogbookEntryRow(
                             entry: entry,
+                            timeZone: model.timeZone,
                             isSelected: entry.sid == selectedEntry?.sid,
                             onSelect: { Task { await model.selectLogbookEntry(sid: entry.sid) } }
                         )
@@ -60,7 +61,7 @@ public struct LogbookView: View {
     private var dayBar: some View {
         HStack(spacing: 8) {
             Button {
-                let prev = Format.shiftDay(dateString: model.logbookDate, byDays: -1)
+                let prev = Format.shiftDay(dateString: model.logbookDate, byDays: -1, timeZone: model.timeZone)
                 Task { await model.loadLogbook(date: prev) }
             } label: {
                 Image(systemName: "chevron.left")
@@ -73,12 +74,12 @@ public struct LogbookView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Previous day")
 
-            Text(Format.dayTitle(dateString: model.logbookDate, todayString: model.todayString))
+            Text(Format.dayTitle(dateString: model.logbookDate, todayString: model.todayString, timeZone: model.timeZone))
                 .font(.system(size: Tokens.TypeScale.rowTitle, weight: .semibold))
                 .foregroundColor(Tokens.Colors.text)
 
             Button {
-                let next = Format.shiftDay(dateString: model.logbookDate, byDays: 1)
+                let next = Format.shiftDay(dateString: model.logbookDate, byDays: 1, timeZone: model.timeZone)
                 if next <= model.todayString {
                     Task { await model.loadLogbook(date: next) }
                 }
@@ -168,7 +169,7 @@ public struct LogbookView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("\(Format.shortDay(dateString: day.date)): \(day.entries) sessions")
+                    .accessibilityLabel("\(Format.shortDay(dateString: day.date, timeZone: model.timeZone)): \(day.entries) sessions")
                 }
             }
             .padding(10)
@@ -199,13 +200,14 @@ public struct LogbookView: View {
 
 private struct LogbookEntryRow: View {
     let entry: LogbookEntry
+    let timeZone: TimeZone
     let isSelected: Bool
     let onSelect: () -> Void
 
     private var timeSpan: String {
         switch (entry.startedAt, entry.endedAt) {
-        case (let s?, let e?): "\(Format.clock(epoch: s))–\(Format.clock(epoch: e))"
-        case (_, let e?): Format.clock(epoch: e)
+        case (let s?, let e?): "\(Format.clock(epoch: s, timeZone: timeZone))–\(Format.clock(epoch: e, timeZone: timeZone))"
+        case (_, let e?): Format.clock(epoch: e, timeZone: timeZone)
         default: ""
         }
     }
@@ -300,11 +302,11 @@ private struct LogbookDetailCard: View {
                 if canResumeInNewTab {
                     WKActionButton("Resume in new tab", systemImage: "plus.square.on.square", kind: .accent, fullWidth: true, action: onResumeInNewTab)
                 }
-                WKActionButton("Copy resume command", systemImage: "doc.on.doc", kind: .secondary, fullWidth: !canResumeInNewTab, action: onCopyResume)
+                WKActionButton("Copy resume cmd", systemImage: "doc.on.doc", kind: .secondary, fullWidth: !canResumeInNewTab, action: onCopyResume)
             }
             HStack(spacing: 8) {
                 if entry.cwd != nil {
-                    WKActionButton("Open folder in Finder", systemImage: "folder", kind: .secondary, fullWidth: true, action: onOpenFinder)
+                    WKActionButton("Open in Finder", systemImage: "folder", kind: .secondary, fullWidth: true, action: onOpenFinder)
                 }
                 WKActionButton("Open day's log", systemImage: "doc.text", kind: .secondary, fullWidth: true, action: onOpenFile)
             }

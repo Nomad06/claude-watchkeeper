@@ -179,7 +179,7 @@ public struct SessionDetailView: View {
             HStack {
                 SectionHeaderLabel("Session history")
                 if let started = session.startedAt {
-                    Text("Started \(Format.clock(epoch: started))")
+                    Text("Started \(Format.clock(epoch: started, timeZone: model.timeZone))")
                         .font(.system(size: Tokens.TypeScale.sectionLabel))
                         .foregroundColor(Tokens.Colors.textDim)
                 }
@@ -232,7 +232,7 @@ public struct SessionDetailView: View {
                         .font(.system(size: Tokens.TypeScale.bodySmall))
                         .foregroundColor(Tokens.Colors.textSecondary)
                     Spacer()
-                    Text(Format.clock(epoch: next.due))
+                    Text(Format.clock(epoch: next.due, timeZone: model.timeZone))
                         .font(.system(size: Tokens.TypeScale.meta).monospacedDigit())
                         .foregroundColor(Tokens.Colors.accent)
                 }
@@ -247,7 +247,7 @@ public struct SessionDetailView: View {
                     Text(rec.channels.map(Format.channelWord).joined(separator: " + "))
                         .font(.system(size: Tokens.TypeScale.meta))
                         .foregroundColor(Tokens.Colors.textDim)
-                    Text(Format.clock(epoch: rec.at))
+                    Text(Format.clock(epoch: rec.at, timeZone: model.timeZone))
                         .font(.system(size: Tokens.TypeScale.meta).monospacedDigit())
                         .foregroundColor(Tokens.Colors.textMuted)
                 }
@@ -319,10 +319,10 @@ public struct SessionDetailView: View {
                 }
             }
             HStack(spacing: 8) {
-                WKActionButton("Copy resume command", systemImage: "terminal", kind: .secondary, fullWidth: true) {
+                WKActionButton("Copy resume cmd", systemImage: "terminal", kind: .secondary, fullWidth: true) {
                     Task { await model.copyResumeCommand(session: session) }
                 }
-                WKActionButton("Open folder in Finder", systemImage: "folder", kind: .secondary, fullWidth: true) {
+                WKActionButton("Open in Finder", systemImage: "folder", kind: .secondary, fullWidth: true) {
                     model.openFolderInFinder(session.cwd)
                 }
             }

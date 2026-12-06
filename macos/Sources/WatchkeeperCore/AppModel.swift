@@ -42,6 +42,7 @@ public final class AppModel: ObservableObject {
     public var onOpenSettings: (() -> Void)?
     public var onOpenInTerminal: ((String?) -> Void)?
 
+    public let timeZone: TimeZone
     private let client: (any AgentTransport)?
     private var clockTimer: Timer?
 
@@ -49,18 +50,20 @@ public final class AppModel: ObservableObject {
         client: (any AgentTransport)? = nil,
         snapshot: Snapshot = .empty,
         now: Int64 = Int64(Date().timeIntervalSince1970),
-        agentReachable: Bool = true
+        agentReachable: Bool = true,
+        timeZone: TimeZone = .current
     ) {
         self.client = client
         self.snapshot = snapshot
         self.now = now
         self.agentReachable = agentReachable
-        self.logbookDate = Format.dayString(epoch: now)
+        self.timeZone = timeZone
+        self.logbookDate = Format.dayString(epoch: now, timeZone: timeZone)
         self.selectedSessionID = snapshot.sessions.first?.sid
     }
 
     public var todayString: String {
-        Format.dayString(epoch: now)
+        Format.dayString(epoch: now, timeZone: timeZone)
     }
 
     public var waitingCount: Int {
@@ -312,7 +315,7 @@ public final class AppModel: ObservableObject {
     public func loadLogbook(date: String) async {
         logbookDate = date
         guard let client else { return }
-        let fromDate = Format.shiftDay(dateString: todayString, byDays: -13)
+        let fromDate = Format.shiftDay(dateString: todayString, byDays: -13, timeZone: timeZone)
         async let dayEntries = try? client.logbook(date: date)
         async let range = try? client.logbookRange(from: fromDate, to: todayString)
         let entries = await dayEntries ?? []

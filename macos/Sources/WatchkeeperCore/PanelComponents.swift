@@ -1,5 +1,16 @@
 import SwiftUI
 
+private struct WatchkeeperSnapshotKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+public extension EnvironmentValues {
+    var watchkeeperIsSnapshot: Bool {
+        get { self[WatchkeeperSnapshotKey.self] }
+        set { self[WatchkeeperSnapshotKey.self] = newValue }
+    }
+}
+
 public struct FocusRingModifier: ViewModifier {
     public let focused: Bool
     public let cornerRadius: CGFloat

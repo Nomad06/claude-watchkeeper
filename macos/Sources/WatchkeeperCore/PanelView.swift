@@ -4,15 +4,18 @@ public struct PanelView: View {
     @ObservedObject public var model: AppModel
     public var maxListHeight: CGFloat
     public var animatePulse: Bool
+    public var scrollable: Bool
 
     public init(
         model: AppModel,
         maxListHeight: CGFloat = 520,
-        animatePulse: Bool = true
+        animatePulse: Bool = true,
+        scrollable: Bool = true
     ) {
         self.model = model
         self.maxListHeight = maxListHeight
         self.animatePulse = animatePulse
+        self.scrollable = scrollable
     }
 
     private var activeTab: PanelTab {
@@ -26,25 +29,14 @@ public struct PanelView: View {
         VStack(spacing: 0) {
             headerBar
             bannersSection
-            ScrollView(.vertical, showsIndicators: true) {
-                VStack(alignment: .leading, spacing: 12) {
-                    switch model.route {
-                    case .sessions:
-                        SessionsView(model: model, animatePulse: animatePulse)
-                    case .detail(let sid):
-                        if let session = model.snapshot.sessions.first(where: { $0.sid == sid }) {
-                            SessionDetailView(model: model, session: session, animatePulse: animatePulse)
-                        } else {
-                            SessionsView(model: model, animatePulse: animatePulse)
-                        }
-                    case .logbook:
-                        LogbookView(model: model)
-                    }
+            if scrollable {
+                ScrollView(.vertical, showsIndicators: true) {
+                    panelBody
                 }
-                .padding(.horizontal, Tokens.Sizes.popoverPadding)
-                .padding(.vertical, 12)
+                .frame(maxHeight: maxListHeight)
+            } else {
+                panelBody
             }
-            .frame(maxHeight: maxListHeight)
 
             if let toast = model.toast {
                 Text(toast)
@@ -68,6 +60,25 @@ public struct PanelView: View {
                 .stroke(Tokens.Colors.border, lineWidth: 1)
         )
         .preferredColorScheme(.dark)
+    }
+
+    private var panelBody: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            switch model.route {
+            case .sessions:
+                SessionsView(model: model, animatePulse: animatePulse)
+            case .detail(let sid):
+                if let session = model.snapshot.sessions.first(where: { $0.sid == sid }) {
+                    SessionDetailView(model: model, session: session, animatePulse: animatePulse)
+                } else {
+                    SessionsView(model: model, animatePulse: animatePulse)
+                }
+            case .logbook:
+                LogbookView(model: model)
+            }
+        }
+        .padding(.horizontal, Tokens.Sizes.popoverPadding)
+        .padding(.vertical, 12)
     }
 
     private var headerBar: some View {
@@ -218,7 +229,7 @@ public struct PanelView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "bell.slash.fill")
                         .foregroundColor(Tokens.Colors.accent)
-                    Text("Pings paused until \(Format.clock(epoch: pausedUntil))")
+                    Text("Pings paused until \(Format.clock(epoch: pausedUntil, timeZone: model.timeZone))")
                         .font(.system(size: Tokens.TypeScale.bodySmall))
                         .foregroundColor(Tokens.Colors.textSecondary)
                     Spacer()
@@ -238,7 +249,7 @@ public struct PanelView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "moon.fill")
                         .foregroundColor(Tokens.Colors.quietIcon)
-                    Text("Quiet hours until \(Format.clock(epoch: quietUntil))")
+                    Text("Quiet hours until \(Format.clock(epoch: quietUntil, timeZone: model.timeZone))")
                         .font(.system(size: Tokens.TypeScale.bodySmall))
                         .foregroundColor(Tokens.Colors.textSecondary)
                     Spacer()

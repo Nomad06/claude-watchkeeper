@@ -25,7 +25,7 @@ public struct SessionsView: View {
         if model.snapshot.sessions.isEmpty {
             emptyState
         } else {
-            LazyVStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 12) {
                 if !waitingSessions.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         SectionHeaderLabel("Needs attention", count: waitingSessions.count)
@@ -344,29 +344,43 @@ private struct SessionMoreMenu: View {
     let onToggleMute: () -> Void
     let onOpenFinder: () -> Void
     var onJump: (() -> Void)? = nil
+    @Environment(\.watchkeeperIsSnapshot) private var isSnapshot
+
+    private var moreBadge: some View {
+        Image(systemName: "ellipsis")
+            .font(.system(size: Tokens.TypeScale.bodySmall, weight: .semibold))
+            .foregroundColor(Tokens.Colors.textMuted)
+            .frame(width: 26, height: Tokens.Sizes.buttonHeightXs)
+            .background(Tokens.Colors.rowSelected)
+            .cornerRadius(Tokens.Radii.button)
+            .overlay(
+                RoundedRectangle(cornerRadius: Tokens.Radii.button)
+                    .stroke(Tokens.Colors.border, lineWidth: 1)
+            )
+    }
 
     var body: some View {
-        Menu {
-            if let onJump {
-                Button("Jump to terminal", action: onJump)
+        if isSnapshot {
+            moreBadge
+                .accessibilityLabel("More actions for \(session.folder)")
+        } else {
+            Menu {
+                if let onJump {
+                    Button("Jump to terminal", action: onJump)
+                    Divider()
+                }
+                Button("Copy attach command", action: onCopyAttach)
+                Button("Copy resume command", action: onCopyResume)
+                Button(session.muted ? "Unmute pings" : "Mute pings", action: onToggleMute)
                 Divider()
+                Button("Open folder in Finder", action: onOpenFinder)
+            } label: {
+                moreBadge
             }
-            Button("Copy attach command", action: onCopyAttach)
-            Button("Copy resume command", action: onCopyResume)
-            Button(session.muted ? "Unmute pings" : "Mute pings", action: onToggleMute)
-            Divider()
-            Button("Open folder in Finder", action: onOpenFinder)
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: Tokens.TypeScale.bodySmall, weight: .semibold))
-                .foregroundColor(Tokens.Colors.textMuted)
-                .frame(width: 26, height: Tokens.Sizes.buttonHeightXs)
-                .background(Tokens.Colors.rowSelected)
-                .cornerRadius(Tokens.Radii.button)
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel("More actions for \(session.folder)")
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .accessibilityLabel("More actions for \(session.folder)")
     }
 }

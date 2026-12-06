@@ -21,7 +21,8 @@ let package = Package(
         .testTarget(
             name: "WatchkeeperTests",
             dependencies: ["WatchkeeperCore"],
-            path: "Tests/WatchkeeperTests"
+            path: "Tests/WatchkeeperTests",
+            exclude: ["Goldens"]
         ),
     ]
 )
