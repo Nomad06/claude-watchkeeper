@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `watchkeeper jump <sid|folder>` and `watchkeeper next` bring a session's tmux pane, iTerm2 or Terminal tab, WezTerm pane or kitty window to the front. Other terminals: the app comes forward and the attach command is copied.
 - **Install change:** the installer runs the watchkeeper agent as a login service (a LaunchAgent on macOS, a systemd user service on Linux); `--no-agent` leaves it out and `--uninstall` removes it. The service's `PATH` starts with the folders of `claude` and `node`, so a Claude Code installed with npm runs under it (for AI summaries and the session list). On Linux, with the command and the agent running, jq is no longer downloaded. The notification setup sends its Slack test message without jq, and the bash scripts save settings through the `watchkeeper` command (under its lock) when it is installed.
 - The hook hands each session change to the running agent and waits at most 50 ms for its answer. When the agent is missing, dead or hung, the bash timers (`dispatch.sh`) take the change as before, so no ping is lost.
 - The agent answers the rest of its socket API: mute, pause and resume, a test ping, "notify me anyway", settings, folder rules, the logbook, a session's state history and last turns, and data usage. `watchkeeper doctor` shows whether the agent runs, and on Linux with the agent installed it no longer asks for jq. Settings and rules are written under a lock, so two writers never lose a change.

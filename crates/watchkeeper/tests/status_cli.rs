@@ -43,6 +43,15 @@ fn status_all_golden() {
 fn next_golden() {
     let fx = fixture();
     assert_eq!(run(&fx, &["next"], PLAIN), (0, expected(&fx, "next.txt")));
+    assert_eq!(
+        fx.calls_of("tmux"),
+        [
+            "display-message -p -t %7 #{pane_tty}",
+            "switch-client -t %7",
+            "select-window -t %7",
+            "select-pane -t %7",
+        ]
+    );
 }
 
 #[test]
@@ -58,7 +67,7 @@ fn next_color_bolds_the_folder_and_dims_the_wait() {
     let (_, out) = run(&fx, &["next"], &[("CLICOLOR_FORCE", "1")]);
     assert_eq!(
         out,
-        "→ \x1b[1minfra\x1b[22m · nightly backup job \x1b[38;5;102m— waited 41m\x1b[39m\n"
+        "→ \x1b[1minfra\x1b[22m · nightly backup job \x1b[38;5;102m— waited 41m\x1b[39m\n  \x1b[38;5;102mswitching to tmux ops:1 …\x1b[39m\n"
     );
 }
 
@@ -106,6 +115,17 @@ fn hostile_text_is_cleaned() {
         "aaaa0000-0000-4000-8000-000000000001",
         &serde_json::json!({"state": "needs-you", "mission": "a\u{1b}]0;pwn\u{7}b", "turn_ended_at": 1764847000}).to_string(),
     );
+    fx.add_session(
+        "1f9d03ac-85b7-4a2e-9d14-6c0e3b8f7a52",
+        &serde_json::json!({
+            "state": "blocked",
+            "mission": "nightly backup job",
+            "next": "needs S3 write access",
+            "turn_ended_at": 1764845460,
+            "terminal": {"program": "tmux", "tmux_pane": "%7", "label": "x\u{1b}]0;pwn\u{7}y"}
+        })
+        .to_string(),
+    );
     let (code, plain) = run(&fx, &["status", "--all"], PLAIN);
     assert_eq!(code, 0);
     assert!(!plain.bytes().any(|b| b == 0x1b || b == 0x07), "{plain:?}");
@@ -118,6 +138,12 @@ fn hostile_text_is_cleaned() {
     assert!(!colored.bytes().any(|b| b == 0x07));
     let (_, next) = run(&fx, &["next"], &[("CLICOLOR_FORCE", "1")]);
     assert!(only_our_codes(&next), "{next:?}");
+    assert!(!next.bytes().any(|b| b == 0x07));
+    let (_, next_plain) = run(&fx, &["next"], PLAIN);
+    assert_eq!(
+        next_plain.lines().nth(1),
+        Some("  switching to x ]0;pwn y …")
+    );
 }
 
 #[test]
@@ -182,6 +208,10 @@ fn next_none() {
         run(&fx, &["next"], PLAIN),
         (0, "Nothing needs you right now.\n".to_string())
     );
+    assert!(
+        std::fs::read_dir(fx.dir.join("calls")).map_or(true, |mut d| d.next().is_none()),
+        "no fake called"
+    );
 }
 
 #[test]
@@ -192,8 +222,12 @@ fn next_without_a_wait_time_omits_it() {
         std::fs::remove_file(f.unwrap().path()).unwrap();
     }
     let (code, out) = run(&fx, &["next"], PLAIN);
-    assert_eq!(code, 0);
-    assert_eq!(out, "→ lone · lone\n");
+    assert_eq!(code, 1);
+    assert_eq!(out, "→ lone · lone\n  can't switch to its terminal\n");
+    assert!(
+        std::fs::read_dir(fx.dir.join("calls")).map_or(true, |mut d| d.next().is_none()),
+        "no calls/* file"
+    );
 }
 
 #[test]

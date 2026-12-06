@@ -86,7 +86,8 @@ These come with the `watchkeeper` binary. The installer downloads it and links i
 watchkeeper status          # every session that needs you or is blocked, then more up to 4 rows
 watchkeeper status --all    # every session
 watchkeeper status --json   # {"sessions": [...], "problems": [...]} for scripts
-watchkeeper next            # the session that has waited longest: → infra · nightly backup job — waited 41m
+watchkeeper next            # the session that has waited longest, and jumps to it
+watchkeeper jump <sid|folder>   # bring the session's terminal to the front
 watchkeeper sessions --json # every session, with the last reply and question
 watchkeeper config list     # the 15 settings, with what each is now (--json for scripts)
 watchkeeper config get KEY  # one value, or its default
@@ -112,6 +113,18 @@ Three settings for the agent (from M2):
 The agent (M2) reads these three and the folder `rules` file. The bash timers (`dispatch.sh`) don't: they ping by `notify_after` and `notify_repeat`.
 
 Something looks wrong? Run `watchkeeper doctor`.
+
+What `watchkeeper jump` and `next` do depends on the terminal where the session started:
+
+| Terminal | `jump` / `next` |
+|----------|-----------------|
+| tmux | switches the client, window and pane to the session |
+| iTerm2, Terminal (macOS) | selects the session's tab and brings the app forward |
+| WezTerm, kitty | activates the pane or window (`listen_on` socket needed for kitty) |
+| Ghostty, Warp (macOS) | brings the app forward and copies `claude attach …` |
+| VS Code, others, Linux without display | copies `claude attach …` (or prints it when no display is set) |
+
+Note: for kitty, enable remote control with `listen_on` (`allow_remote_control yes` and e.g. `listen_on unix:/tmp/kitty`). From the background agent service, `tmux`, `wezterm` and `kitty` are found on the service `PATH` (`~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`); tools elsewhere still work from the `watchkeeper jump` CLI.
 
 Counts for a status bar or a prompt come from a cache that is at most 10 s old, so they never wait for Claude Code:
 
@@ -250,7 +263,7 @@ claude agents --json  (Claude Code's own list) ──┼────────
 
 ## Roadmap
 
-- **Jump to session:** click a menu item to bring its terminal tab to the front.
+- **Jump to session:** from the menu bar (M4); `watchkeeper jump` and `next` already work in the terminal.
 - **More places for the logbook:** for example a Notion page or a Slack digest.
 - **Reply from Slack:** answer a waiting session without going back to the terminal.
 

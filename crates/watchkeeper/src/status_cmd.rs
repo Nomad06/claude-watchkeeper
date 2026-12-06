@@ -384,16 +384,19 @@ fn usage_status() -> i32 {
     1
 }
 
-/// `watchkeeper next`: the session that has waited longest. It never jumps.
+/// `watchkeeper next`: the session that has waited longest, then jumps to it.
 pub fn next(args: &[String]) -> i32 {
     if !args.is_empty() {
         eprintln!("usage: watchkeeper next");
         return 1;
     }
     let loaded = load_list(false);
-    let line = render::next_line(loaded.list.longest_wait(), loaded.now, paint_now());
-    say(&[line]);
-    0
+    let p = paint_now();
+    let Some(s) = loaded.list.longest_wait() else {
+        say(&[render::next_line(None, loaded.now, p)]);
+        return 0;
+    };
+    crate::jump_cmd::go(&loaded, s, p)
 }
 
 #[cfg(test)]

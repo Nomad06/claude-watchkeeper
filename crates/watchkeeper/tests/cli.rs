@@ -70,7 +70,6 @@ fn bad_invocations_exit_1() {
         &["status", "--bogus"][..],
         &["status", "--prompt=fish"][..],
         &["status", "--tmux", "--bogus"][..],
-        &["next", "extra"][..],
         &["config"][..],
         &["config", "set", "notify"][..],
         &["config", "frob"][..],
@@ -83,10 +82,19 @@ fn bad_invocations_exit_1() {
         assert!(String::from_utf8_lossy(&o.stderr).starts_with("usage: watchkeeper"));
         assert!(o.stdout.is_empty());
     }
-    // `agent` only under the fail-closed guard (ruling R2-1): a temp `HOME`
-    // and data folder, the fakes first on `PATH`, after `check()`.
+    // `agent`, `next` and `jump` only under the fail-closed guard (ruling R2-1).
     let t = common::tempdir();
     let f = common::Fakes::new(t.path());
+    for args in [
+        &["next", "extra"][..],
+        &["jump"][..],
+        &["jump", "a", "b"][..],
+    ] {
+        let o = f.cmd(args).output().unwrap();
+        assert_eq!(o.status.code(), Some(1), "{args:?}");
+        assert!(String::from_utf8_lossy(&o.stderr).starts_with("usage: watchkeeper"));
+        assert!(o.stdout.is_empty());
+    }
     let o = f.cmd(&["agent", "--bogus"]).output().unwrap();
     assert_eq!(o.status.code(), Some(1));
     assert_eq!(
@@ -94,6 +102,10 @@ fn bad_invocations_exit_1() {
         "usage: watchkeeper agent\n"
     );
     assert!(o.stdout.is_empty());
+    assert!(
+        std::fs::read_dir(f.calls()).map_or(true, |mut d| d.next().is_none()),
+        "no tool called"
+    );
     let left: Vec<_> = std::fs::read_dir(f.data()).unwrap().collect();
     assert!(left.is_empty(), "the data folder stays empty: {left:?}");
 }
