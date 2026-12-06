@@ -35,8 +35,9 @@ pub fn doctor_plugin_enable_fix() -> String {
 pub const DOCTOR_BINARY_HOOKS: &str = "hooks run in the binary";
 pub const DOCTOR_BASH_HOOKS: &str = "hooks run in bash";
 pub const DOCTOR_MENU_BAR: &str = "menu bar";
-pub const DOCTOR_SWIFTBAR_RUNNING: &str = "SwiftBar is running";
-pub const DOCTOR_SWIFTBAR_NOT_RUNNING: &str = "SwiftBar is not running. Open it from Applications.";
+pub const DOCTOR_WATCHKEEPER_APP_RUNNING: &str = "Watchkeeper.app is running";
+pub const DOCTOR_WATCHKEEPER_APP_NOT_RUNNING: &str =
+    "Watchkeeper.app is not running. Open it from Applications.";
 pub const DOCTOR_MAC_NOTIFICATIONS: &str = "Mac notifications";
 pub const DOCTOR_DESKTOP_NOTIFICATIONS: &str = "Desktop notifications";
 pub const DOCTOR_ON: &str = "on";

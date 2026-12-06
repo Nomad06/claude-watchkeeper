@@ -52,8 +52,8 @@ The installer:
 
 1. checks that Claude Code is installed,
 2. adds the watchkeeper plugin to Claude Code,
-3. installs [SwiftBar](https://swiftbar.app), a free open-source menu-bar app, if you don't have it (it asks first),
-4. adds the watchkeeper item to your menu bar,
+3. downloads `Watchkeeper.app` (checked against its published SHA-256) into `~/Applications/Watchkeeper.app` on macOS,
+4. removes any legacy SwiftBar watchkeeper plugin file,
 5. downloads the `watchkeeper` command (checked against its published SHA-256) into `~/.claude/watchkeeper/bin` and links it into `~/.local/bin`. If that fails, everything works as before with the bash scripts,
 6. starts the watchkeeper agent as a login service (LaunchAgent on macOS, systemd user service on Linux). `--no-agent` leaves it out (`curl … | bash -s -- --no-agent`); pings then use the bash timers,
 7. asks how you want to be notified: Mac notifications (the default), Mac + Slack, Slack only, or none.
@@ -154,7 +154,7 @@ A `~` before the time means nobody has looked at the session for a while. Colors
 curl -fsSL https://raw.githubusercontent.com/Nomad06/claude-watchkeeper/main/install.sh | bash -s -- --uninstall
 ```
 
-This stops the watchkeeper agent and removes its login service, removes the `watchkeeper` command and its link in `~/.local/bin` (a file of that name that isn't ours is left alone), stops pending reminders and deletes your Slack link from the Keychain. Add `--purge` at the end to also delete the saved session data and the logbook. SwiftBar stays installed; drag it from Applications to the Trash if you don't use it for anything else.
+This stops the watchkeeper agent and removes its login service, removes `~/Applications/Watchkeeper.app`, removes the `watchkeeper` command and its link in `~/.local/bin` (a file of that name that isn't ours is left alone), stops pending reminders and deletes your Slack link from the Keychain. Add `--purge` at the end to also delete the saved session data and the logbook.
 To switch watchkeeper off without uninstalling, use `/plugin` inside Claude Code.
 
 ## Notifications
@@ -186,7 +186,7 @@ Want a short summary of each session too? Add `logbook_summary=ai` to the settin
 - It keeps one small file per session in `~/.claude/watchkeeper/sessions/`: the mission, state and next step from the status line, the session's folder and transcript paths, the terminal it runs in (app, tab label, tty, tmux pane and server socket, kitty socket), timestamps, and the first 60 characters of your first prompt. Files older than 7 days are deleted automatically. The logbook keeps entries for 30 days.
 - The menu and notifications show what your sessions are about. Keep that in mind when sharing your screen.
 - The agent answers only on `agent.sock`, a local socket in `~/.claude/watchkeeper/` that only you can read or write. It answers no other user and no network, and it writes no log file. Running it as a login service changes nothing about network use: it sends only the Slack messages and the AI summary you turn on, like the bash timers.
-- The installer downloads only from official sources: this repository, the `watchkeeper` binary from this project's GitHub releases (checked against the published SHA-256; if the check fails nothing is installed), SwiftBar (via Homebrew, or its official GitHub release, checked against GitHub's SHA-256 checksum when one is published) and, only if your computer has no `jq` (on Linux, only when the agent can't run), the official jq release, checked against its published SHA-256 checksum.
+- The installer downloads only from official sources: this repository, the `watchkeeper` command and `Watchkeeper.app` from this project's GitHub releases (checked against the published SHA-256; if the check fails nothing is installed), and, only when needed as a fallback (without agent + native app on macOS, or without agent on Linux), the official jq release, checked against its published SHA-256 checksum.
 
 ## Settings
 
@@ -224,10 +224,10 @@ logbook_summary=basic
 ## FAQ
 
 **I don't see anything in the menu bar.**
-On MacBooks with a notch, extra icons can hide behind it: quit a few menu-bar apps or use a menu-bar manager. Also check that SwiftBar is running (open it from Applications).
+On MacBooks with a notch, extra icons can hide behind it: quit a few menu-bar apps or use a menu-bar manager. Also check that `Watchkeeper.app` is running (open it from Applications, or press `⌥⌘W`).
 
 **It's gone after a restart.**
-Click the SwiftBar icon → Preferences → turn on *Launch at Login*.
+Right-click the Watchkeeper menu-bar icon → turn on *Start at login*.
 
 **Will the status line break my scripts that use `claude -p`?**
 No. Non-interactive runs (`claude -p` and the SDK) don't get the status line.
@@ -250,13 +250,13 @@ It may be waiting on a permission prompt; the menu says `permission?` in that ca
 Claude Code hooks ─────────┐
 (session start, prompt,    │
  permission prompt, stop)  ├──► ~/.claude/watchkeeper/sessions/<id>.json ──┐
-Claude's status line ──────┘                     │                        ├──► menu bar (SwiftBar)
+Claude's status line ──────┘                     │                        ├──► Watchkeeper.app (macOS menu bar)
 claude agents --json  (Claude Code's own list) ──┼────────────────────────┘
-                                                  └──► timers ──► Mac / Slack notification, logbook entry
+                                                  └──► timers / agent ──► Mac / Slack notification, logbook entry
 ```
 
 - `scripts/watchkeeper.sh`: one hook script for all events. At session start it asks Claude to write the status line; at the end of each reply it reads it.
-- `menubar/watchkeeper.30s.sh`: the SwiftBar plugin. It refreshes every 30 seconds. A session waiting on you (permission prompt, question or `blocked`) is always shown first.
+- `macos/`: `Watchkeeper.app`, the native macOS menu-bar app connected to `agent.sock` (Sessions, Session Detail, and Logbook tabs; global shortcut `⌥⌘W`).
 - `scripts/dispatch.sh`: after a state change it starts a small sleeping timer. When the timer is due and nothing happened in between, it sends the notification or writes the logbook entry; any reply cancels it.
 - `scripts/logbook.sh`: writes the daily logbook. `scripts/setup.sh`: the notification setup. `scripts/lib.sh`: shared helpers (settings, Keychain, channels).
 - `install.sh`: the installer.

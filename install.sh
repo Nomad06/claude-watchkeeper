@@ -5,22 +5,22 @@
 #
 # Options (when piping, put them after `bash -s --`):
 #   --yes          don't ask anything
-#   --no-menubar   only the Claude Code plugin, no menu-bar item
+#   --no-menubar   only the Claude Code plugin, no Watchkeeper.app menu-bar app
 #   --no-agent     don't run the watchkeeper agent as a login service; pings use the bash timers
-#   --uninstall    remove watchkeeper (keeps SwiftBar and saved session data)
+#   --uninstall    remove watchkeeper (keeps saved session data unless --purge)
 #   --purge        with --uninstall: also delete saved session data and the logbook
 #   --notifications  only change how you get notified (Mac, Slack, off)
 #
 # What it changes:
 #   - Claude Code: adds the "claude-watchkeeper" plugin source and the "watchkeeper" plugin
-#   - ~/.claude/watchkeeper/: session status files, the logbook, settings, plus a private copy of jq if you have none
-#     (on Linux, only when the watchkeeper agent can't run)
+#   - ~/.claude/watchkeeper/: session status files, the logbook, settings, plus a private copy of jq if needed
+#     (skipped on Linux with agent, or macOS with agent + Watchkeeper.app / --no-menubar)
 #   - ~/.claude/watchkeeper/bin/watchkeeper: the watchkeeper command (downloaded, checked against its SHA-256),
 #     linked from ~/.local/bin/watchkeeper unless you already have a file of that name there
 #   - the watchkeeper agent, a login service that sends the pings:
 #     ~/Library/LaunchAgents/io.github.nomad06.watchkeeper.plist on macOS,
 #     ~/.config/systemd/user/watchkeeper-agent.service on Linux
-#   - macOS menu bar: installs SwiftBar (free, open-source) if missing and adds one plugin file
+#   - macOS menu bar: installs Watchkeeper.app into ~/Applications/Watchkeeper.app
 #   - macOS Keychain: your Slack webhook link, only if you turn on Slack messages
 # No account, no telemetry. The installer downloads the watchkeeper command from this project's GitHub releases.
 # After installing, the only network use is the Slack messages you turn on.
@@ -31,7 +31,10 @@ REPO="Nomad06/claude-watchkeeper"
 MARKET="claude-watchkeeper"
 PLUGIN="watchkeeper@$MARKET"
 WK_HOME="${WATCHKEEPER_DIR:-$HOME/.claude/watchkeeper}"
-SWIFTBAR_ID="${WATCHKEEPER_SWIFTBAR_ID:-com.ameba.SwiftBar}"   # override only for tests
+APP_NAME="Watchkeeper.app"
+APP_ZIP="Watchkeeper.app.zip"
+APP_PATH="$HOME/Applications/$APP_NAME"
+SWIFTBAR_ID="${WATCHKEEPER_SWIFTBAR_ID:-com.ameba.SwiftBar}"   # legacy cleanup / tests only
 STUB="watchkeeper.30s.sh"
 STUB_MARK="installed-by: claude-watchkeeper"
 JQ_VERSION="1.7.1"
@@ -354,37 +357,77 @@ get_jq() {  # download jq into $WK_HOME/bin, or stop
   ok "jq installed into $WK_HOME/bin"
 }
 
-find_swiftbar() {
+find_app() {
   local d
-  for d in /Applications/SwiftBar.app "$HOME/Applications/SwiftBar.app"; do
+  for d in "/Applications/$APP_NAME" "$APP_PATH"; do
     if [ -d "$d" ]; then echo "$d"; return 0; fi
   done
   return 1
 }
 
-install_swiftbar() {  # Homebrew if you have it, else the official GitHub release
-  if command -v brew >/dev/null 2>&1; then
-    brew install --cask swiftbar </dev/null >/dev/null 2>&1 && return 0
-  fi
-  local api url digest tmp
-  api=$(curl -fsSL https://api.github.com/repos/swiftbar/SwiftBar/releases/latest) || return 1
-  url=$("$JQ" -r '[.assets[] | select(.name | endswith(".zip"))][0].browser_download_url // empty' <<<"$api")
-  digest=$("$JQ" -r '[.assets[] | select(.name | endswith(".zip"))][0].digest // empty' <<<"$api")
-  [ -n "$url" ] || return 1
-  tmp=$(mktemp -d)
-  curl -fsSL "$url" -o "$tmp/SwiftBar.zip" || return 1
-  if [ -n "$digest" ] && [ "sha256:$(sha256 "$tmp/SwiftBar.zip")" != "$digest" ]; then return 1; fi
-  mkdir -p "$HOME/Applications"
-  ditto -x -k "$tmp/SwiftBar.zip" "$HOME/Applications/"
-  rm -rf "$tmp"
-  [ -d "$HOME/Applications/SwiftBar.app" ]
-}
-
-swiftbar_plugin_dir() {  # current folder, or "" if none is set yet
+swiftbar_plugin_dir() {  # legacy SwiftBar folder, or "" if none
   local d
   d=$(defaults read "$SWIFTBAR_ID" PluginDirectory 2>/dev/null || true)
   d="${d/#\~/$HOME}"
   if [ -n "$d" ] && [ -d "$d" ]; then echo "$d"; fi
+}
+
+cleanup_swiftbar_stub() {
+  local pd sb=""
+  pd=$(swiftbar_plugin_dir)
+  if [ -n "$pd" ] && grep -qs "$STUB_MARK" "$pd/$STUB" 2>/dev/null; then
+    rm -f "$pd/$STUB"
+    open -g "swiftbar://refreshallplugins" >/dev/null 2>&1 || true
+    ok "Legacy SwiftBar menu-bar plugin removed"
+  fi
+  for pd in /Applications/SwiftBar.app "$HOME/Applications/SwiftBar.app"; do
+    if [ -d "$pd" ]; then sb="$pd"; break; fi
+  done
+  # Conservative Rule: never delete SwiftBar.app non-interactively under --yes.
+  if [ -n "$sb" ] && [ "$YES" = 0 ] && (: </dev/tty) 2>/dev/null; then
+    if ask "SwiftBar is no longer used by Watchkeeper. Move $sb to Trash (rm -rf)?"; then
+      pkill -x SwiftBar >/dev/null 2>&1 || true
+      rm -rf "$sb"
+      ok "SwiftBar.app removed"
+    fi
+  fi
+}
+
+install_app() {  # always returns 0; sets APP_OK=1 once Watchkeeper.app is installed
+  local tmp want have
+  tmp=$(mktemp -d) || { warn "Could not create temp dir for $APP_NAME."; return 0; }
+  if ! { curl -fsSL "$RELEASE_URL/$APP_ZIP" -o "$tmp/$APP_ZIP" && curl -fsSL "$RELEASE_URL/SHA256SUMS" -o "$tmp/sums"; }; then
+    rm -rf "$tmp"
+    warn "Could not download $APP_NAME."
+    return 0
+  fi
+  want=$(awk -v a="$APP_ZIP" '$2 == a || $2 == "*" a {print $1}' "$tmp/sums") || want=""
+  have=$(sha256 "$tmp/$APP_ZIP") || have=""
+  if [ -z "$want" ] || [ "$want" != "$have" ]; then
+    rm -rf "$tmp"
+    warn "Downloaded $APP_NAME did not match its checksum; not installed."
+    return 0
+  fi
+  mkdir -p "$tmp/unpacked" "$HOME/Applications"
+  if command -v ditto >/dev/null 2>&1; then
+    ditto -x -k "$tmp/$APP_ZIP" "$tmp/unpacked" || { rm -rf "$tmp"; warn "Could not unpack $APP_NAME."; return 0; }
+  else
+    unzip -q "$tmp/$APP_ZIP" -d "$tmp/unpacked" || { rm -rf "$tmp"; warn "Could not unpack $APP_NAME."; return 0; }
+  fi
+  if [ ! -d "$tmp/unpacked/$APP_NAME" ]; then
+    rm -rf "$tmp"
+    warn "$APP_ZIP did not contain $APP_NAME."
+    return 0
+  fi
+  if [ -z "${WATCHKEEPER_NO_LAUNCH:-}" ]; then
+    pkill -x Watchkeeper >/dev/null 2>&1 || true
+  fi
+  rm -rf "$APP_PATH"
+  mv "$tmp/unpacked/$APP_NAME" "$APP_PATH"
+  rm -rf "$tmp"
+  [ -d "$APP_PATH" ] && APP_OK=1
+  ok "$APP_NAME installed into ~/Applications"
+  return 0
 }
 
 has_marketplace() {  # Claude Code already knows the plugin source (no jq needed)
@@ -442,8 +485,15 @@ do_uninstall() {
     "$c" plugin marketplace remove "$MARKET" </dev/null >/dev/null 2>&1 || true
   fi
   if [ "$(uname -s)" = Darwin ]; then
+    if [ -z "${WATCHKEEPER_NO_LAUNCH:-}" ]; then
+      pkill -x Watchkeeper >/dev/null 2>&1 || true
+    fi
+    if [ -d "$APP_PATH" ]; then
+      rm -rf "$APP_PATH"
+      ok "$APP_NAME removed"
+    fi
     pd=$(swiftbar_plugin_dir)
-    if [ -n "$pd" ] && grep -qs "$STUB_MARK" "$pd/$STUB"; then
+    if [ -n "$pd" ] && grep -qs "$STUB_MARK" "$pd/$STUB" 2>/dev/null; then
       rm -f "$pd/$STUB"
       open -g "swiftbar://refreshallplugins" >/dev/null 2>&1 || true
       ok "Menu-bar item removed"
@@ -459,8 +509,7 @@ do_uninstall() {
   elif [ -d "$WK_HOME" ]; then
     ok "Saved session data and logbook kept in $WK_HOME (add --purge to delete them)"
   fi
-  printf '\n  Done. SwiftBar was left installed: if you do not use it, drag it from Applications to the Trash.\n'
-  printf '  Sessions that are open right now stop reporting after a restart.\n\n'
+  printf '\n  Done. Sessions that are open right now stop reporting after a restart.\n\n'
 }
 
 # ------------------------------------------------------------------ install
@@ -491,10 +540,8 @@ do_install() {
 
   if JQ=$(find_jq); then
     ok "jq found"
-  elif [ "$os" = Linux ]; then
-    JQ=""                                     # decided after the agent step: the agent may do jq's work
   else
-    get_jq
+    JQ=""                                     # decided after the agent and menu-bar app steps
   fi
 
   step "Adding the watchkeeper plugin to Claude Code"
@@ -526,75 +573,39 @@ do_install() {
     install_agent
   fi
 
-  # Linux without jq: the binary and a running agent do jq's work, as long as agent.sock fits
-  # in a socket address (the data folder path at most 92 bytes). Otherwise the bash timers need jq.
-  if [ -z "$JQ" ]; then
-    if [ "$AGENT_OK" = 1 ] && [ "$(path_bytes "$WK_HOME")" -le 92 ]; then
-      ok "jq is not needed: the watchkeeper command and agent do its work"
-    else
-      if [ "$AGENT_OK" = 1 ]; then
-        warn "The data folder path is too long for the agent's socket; getting jq for the bash timers."
-      fi
-      get_jq
-    fi
-  fi
-
   if [ "$MENUBAR" = 1 ]; then
-    step "Setting up the menu-bar item"
+    step "Installing Watchkeeper.app"
     if ! "$CLAUDE_BIN" agents --json </dev/null >/dev/null 2>&1; then
-      warn "This Claude Code version can't list its sessions yet, so the menu bar will ask you to update."
+      warn "This Claude Code version can't list its sessions yet, so Watchkeeper will ask you to update."
       warn "Run  claude update  when you can."
     fi
-    local app pd fallback
-    if app=$(find_swiftbar); then
-      ok "SwiftBar found"
-    elif ask "The menu-bar item needs SwiftBar, a free open-source menu-bar app. Install it?"; then
-      printf '  Installing SwiftBar (this can take a minute)…\n'
-      install_swiftbar || die "Could not install SwiftBar. Get it from https://swiftbar.app and run this again."
-      app=$(find_swiftbar) || die "SwiftBar did not end up in Applications."
-      ok "SwiftBar installed"
+    cleanup_swiftbar_stub
+    install_app
+    if [ "$APP_OK" = 0 ] && find_app >/dev/null 2>&1; then
+      APP_OK=1
+    fi
+    if [ "$APP_OK" = 1 ]; then
+      if [ -z "${WATCHKEEPER_NO_LAUNCH:-}" ]; then
+        open "$APP_PATH" >/dev/null 2>&1 || open -a Watchkeeper >/dev/null 2>&1 || true
+      fi
+      ok "Watchkeeper.app is ready: look for the anchor icon at the top right of your screen"
     else
-      warn "Skipped. Run the installer again any time to add the menu bar."
       MENUBAR=0
     fi
   fi
 
-  if [ "$MENUBAR" = 1 ]; then
-    pd=$(swiftbar_plugin_dir)
-    if [ -z "$pd" ]; then
-      pd="$HOME/.config/swiftbar"                         # no spaces: the path ends up in click actions
-      mkdir -p "$pd"
-      defaults write "$SWIFTBAR_ID" PluginDirectory "$pd"
-    fi
-    fallback=""; [ -d "$source" ] && fallback="$source"
-    # A small launcher: SwiftBar runs it, it runs the menu script from the installed
-    # plugin source, so plugin updates reach the menu bar without reinstalling.
-    cat >"$pd/$STUB" <<EOF
-#!/bin/bash
-# <xbar.title>Claude Watchkeeper</xbar.title>
-# <xbar.desc>Which Claude Code sessions need you, which are done, which you forgot.</xbar.desc>
-# <swiftbar.hideRunInTerminal>true</swiftbar.hideRunInTerminal>
-# <swiftbar.hideDisablePlugin>true</swiftbar.hideDisablePlugin>
-# $STUB_MARK. Remove it with the installer's --uninstall option, or delete this file.
-export WATCHKEEPER_CLAUDE="$CLAUDE_BIN"
-export WATCHKEEPER_SELF="\$0"
-export PATH="$(dirname "$JQ"):\$PATH"
-loc=\$(jq -r '.["$MARKET"].installLocation // empty' "\$HOME/.claude/plugins/known_marketplaces.json" 2>/dev/null)
-for d in "\$loc" "$fallback"; do
-  if [ -n "\$d" ] && [ -f "\$d/menubar/watchkeeper.30s.sh" ]; then exec /bin/bash "\$d/menubar/watchkeeper.30s.sh" "\$@"; fi
-done
-echo "⚓ !"; echo "---"; echo "Watchkeeper files are missing. Run the installer again."
-EOF
-    chmod 755 "$pd/$STUB"
-    ok "Menu-bar item added"
-    if [ -n "${WATCHKEEPER_NO_LAUNCH:-}" ]; then
-      :                                                    # tests
-    elif pgrep -x SwiftBar >/dev/null 2>&1; then
-      open -g "swiftbar://refreshallplugins" >/dev/null 2>&1 || true
+  # Without jq: binary + running agent cover everything on Linux, and on macOS once Watchkeeper.app
+  # (or --no-menubar) replaces the SwiftBar plugin, as long as agent.sock fits in 104 bytes.
+  if [ -z "$JQ" ]; then
+    if [ "$AGENT_OK" = 1 ] && [ "$(path_bytes "$WK_HOME")" -le 92 ] \
+       && { [ "$os" != Darwin ] || [ "$APP_OK" = 1 ] || [ "$MENUBAR" = 0 ]; }; then
+      ok "jq is not needed: the watchkeeper command and agent do its work"
     else
-      open "$app" >/dev/null 2>&1 || open -a SwiftBar >/dev/null 2>&1 || true
+      if [ "$AGENT_OK" = 1 ] && [ "$(path_bytes "$WK_HOME")" -gt 92 ]; then
+        warn "The data folder path is too long for the agent's socket; getting jq for the bash timers."
+      fi
+      get_jq
     fi
-    ok "SwiftBar is running: look for the ⚓ (or ✋ ✅ ⚙️ 💤 counts) at the top right of your screen"
   fi
 
   if [ -z "$(sed -n 's/^[[:space:]]*notify[[:space:]]*=//p' "$WK_HOME/config" 2>/dev/null)" ]; then
@@ -614,9 +625,9 @@ ${G}${B}All set!${N}
 EOF
   if [ "$MENUBAR" = 1 ]; then
     cat <<EOF
-  • The menu bar shows ✋ sessions that need you, ✅ finished ones, ⚙️ working ones, 💤 idle ones.
-    Click it to see what each session is for and how long it has been waiting.
-  • To keep it after a reboot: click the SwiftBar icon → Preferences → Launch at Login.
+  • The Watchkeeper menu-bar icon shows how many sessions need you, are done, or are working.
+    Click it (or press ⌥⌘W) to jump to sessions or browse the logbook.
+  • To start Watchkeeper.app automatically at login: right-click the icon → Start at login.
 EOF
   fi
   cat <<EOF
@@ -629,7 +640,7 @@ EOF
 }
 
 main() {
-  YES=0; MENUBAR=1; MODE=install; PURGE=0; NO_AGENT=0; AGENT_OK=0
+  YES=0; MENUBAR=1; MODE=install; PURGE=0; NO_AGENT=0; AGENT_OK=0; APP_OK=0
   local a
   for a in "$@"; do
     case "$a" in

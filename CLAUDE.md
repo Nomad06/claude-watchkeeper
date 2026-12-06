@@ -8,7 +8,6 @@ Claude Watchkeeper tracks every Claude Code session: what it is for, whether it 
 - `crates/`: the Rust workspace: `wk-core` (library) and `watchkeeper` (the binary: hook, CLI, terminal app, agent)
 - `macos/`: Watchkeeper.app, a Swift package (AppKit status item and panel, SwiftUI views)
 - `scripts/dispatch.sh`: notification timers (bash); `scripts/logbook.sh`: the logbook; `scripts/lib.sh`: config, secrets, senders
-- `menubar/watchkeeper.30s.sh`: today's SwiftBar menu (replaced by the Mac app at M4)
 - `install.sh`: install, notifications setup, uninstall; `tests/run.sh`: tests (no network, no real Claude Code)
 
 ## What we are building
@@ -35,7 +34,7 @@ Claude Watchkeeper tracks every Claude Code session: what it is for, whether it 
 6. **Stay compatible.**
    - New JSON fields are optional.
    - Config stays `key=value` with no spaces in values, and every write goes through `watchkeeper config set` (from M1).
-   - Old installs must keep working at every milestone: no binary means the bash hook scripts, no agent means `dispatch.sh` timers, no Mac app means AppleScript notifications, and before M4 the menu stays SwiftBar.
+   - Old installs must keep working at every milestone: no binary means the bash hook scripts, no agent means `dispatch.sh` timers, no Mac app means AppleScript notifications, and `Watchkeeper.app` handles the macOS menu bar.
 7. **Ask first** before you:
    - change a file format existing installs use
    - change install or uninstall
@@ -58,6 +57,6 @@ cargo clippy --all-targets -- -D warnings
 bash tests/run.sh                                            # bash hook
 bash tests/install.sh                                        # installer
 WATCHKEEPER_BIN=target/release/watchkeeper bash tests/run.sh # Rust hook
-shellcheck scripts/*.sh menubar/*.sh install.sh tests/run.sh tests/install.sh
-swift test --package-path macos                              # from M4
+shellcheck scripts/*.sh macos/bundle.sh install.sh tests/run.sh tests/install.sh
+swift test --package-path macos
 ```

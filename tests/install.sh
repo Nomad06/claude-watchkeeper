@@ -124,6 +124,19 @@ asset_for() {  # asset_for OS: the release file install.sh picks on OS
 }
 ASSET=$(asset_for "$HOST_OS")
 sum() { if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$@"; else sha256sum "$@"; fi; }
+make_fake_app_zip() {
+  local rel="$1" stage="$T/app-stage"
+  rm -rf "$stage"
+  mkdir -p "$stage/Watchkeeper.app/Contents/MacOS"
+  printf 'fake-info-plist\n' > "$stage/Watchkeeper.app/Contents/Info.plist"
+  printf '#!/bin/sh\nexit 0\n' > "$stage/Watchkeeper.app/Contents/MacOS/Watchkeeper"
+  chmod 755 "$stage/Watchkeeper.app/Contents/MacOS/Watchkeeper"
+  if command -v ditto >/dev/null 2>&1; then
+    ditto -c -k --keepParent "$stage/Watchkeeper.app" "$rel/Watchkeeper.app.zip"
+  else
+    (cd "$stage" && zip -qr "$rel/Watchkeeper.app.zip" Watchkeeper.app)
+  fi
+}
 if [ -n "$ENV_RELEASE_DIR" ]; then
   REL="$ENV_RELEASE_DIR"
   REAL=1
@@ -137,7 +150,8 @@ elif [ "$ENV_REAL" = 1 ]; then
   REAL=1
   mkdir -p "$REL"
   cp "$real_bin" "$REL/$ASSET"
-  (cd "$REL" && sum "$ASSET" > SHA256SUMS)
+  make_fake_app_zip "$REL"
+  (cd "$REL" && sum "$ASSET" Watchkeeper.app.zip > SHA256SUMS)
 else
   # A stub for each OS, so a case can fake either one.
   REL="$T/release"
@@ -147,7 +161,8 @@ else
     printf '#!/bin/sh\nif [ "${1:-}" = --version ]; then echo "watchkeeper %s"; fi\n' "$WK_VERSION" > "$REL/$a"
     chmod 755 "$REL/$a"
   done
-  (cd "$REL" && sum "$(asset_for Darwin)" "$(asset_for Linux)" > SHA256SUMS)
+  make_fake_app_zip "$REL"
+  (cd "$REL" && sum "$(asset_for Darwin)" "$(asset_for Linux)" Watchkeeper.app.zip > SHA256SUMS)
 fi
 if [ ! -f "$REL/$ASSET" ] || [ ! -f "$REL/SHA256SUMS" ]; then
   echo "tests/install.sh: $REL has no $ASSET and SHA256SUMS" >&2
@@ -601,6 +616,69 @@ if os_case 23 Linux; then
   else
     printf 'skip: case 23 no-node checks, node is on the test PATH at %s\n' "$HOST_NODE"
   fi
+fi
+
+# ---------------------------------------------------------------- 24 macOS: Watchkeeper.app install, legacy SwiftBar cleanup, jq skip, uninstall
+if os_case 24 Darwin; then
+  fresh
+  reset_calls
+  APP_DST="$HOME/Applications/Watchkeeper.app"
+  SB_PLUG="$HOME/.config/swiftbar"
+  mkdir -p "$SB_PLUG" "$HOME/Applications/SwiftBar.app"
+  printf '#!/bin/bash\n# installed-by: claude-watchkeeper\n' > "$SB_PLUG/watchkeeper.30s.sh"
+  cat > "$T/fakebin/defaults" <<XEOF5
+#!/bin/sh
+if [ "\$1" = read ] && [ "\$3" = PluginDirectory ]; then echo "$SB_PLUG"; exit 0; fi
+exit 0
+XEOF5
+  chmod 755 "$T/fakebin/defaults"
+
+  run_menubar() {
+    local wk="$1" rel="$2"
+    mkdir -p "$wk"
+    if [ ! -f "$wk/config" ]; then printf 'notify=desktop\n' > "$wk/config"; fi
+    OUT=$(WATCHKEEPER_NO_LAUNCH=1 WATCHKEEPER_DIR="$wk" WATCHKEEPER_RELEASE_URL="file://$rel" bash "$REPO_DIR/install.sh" --yes </dev/null 2>&1)
+    RC=$?
+  }
+
+  run_menubar "$WK" "$REL"
+  check "macOS app: exit code" "$RC" "0"
+  check "macOS app: installed in ~/Applications" "$(has "$APP_DST/Contents/MacOS/Watchkeeper")" "yes"
+  check "macOS app: legacy SwiftBar stub removed" "$(has "$SB_PLUG/watchkeeper.30s.sh")" "no"
+  check "macOS app: SwiftBar.app preserved under --yes" "$(has "$HOME/Applications/SwiftBar.app")" "yes"
+  contains "macOS app: says ready" "$OUT" "Watchkeeper.app is ready"
+
+  # Tampered Watchkeeper.app.zip warns and does not replace or crash
+  rm -rf "$APP_DST"
+  rm -rf "${T:?}/tampered-app"
+  mkdir -p "$T/tampered-app"
+  cp "$REL/$ASSET" "$REL/Watchkeeper.app.zip" "$REL/SHA256SUMS" "$T/tampered-app/"
+  printf 'corrupt' >> "$T/tampered-app/Watchkeeper.app.zip"
+  run_menubar "$WK" "$T/tampered-app"
+  check "macOS tampered app: exit code" "$RC" "0"
+  check "macOS tampered app: not installed" "$(has "$APP_DST")" "no"
+  contains "macOS tampered app: warns checksum" "$OUT" "did not match its checksum"
+
+  # macOS without jq skips jq when binary + agent + Watchkeeper.app all succeed and socket fits
+  D24="$S/d24"
+  fresh
+  reset_calls
+  rm -f "$T/fakebin/jq"
+  export WATCHKEEPER_JQ_DIRS="$T/nojq"
+  mkdir -p "$T/nojq"
+  run_menubar "$D24" "$REL"
+  unset WATCHKEEPER_JQ_DIRS
+  ln -s "$real_jq" "$T/fakebin/jq"
+  check "macOS, no jq: exit code" "$RC" "0"
+  check "macOS, no jq: no jq installed" "$(has "$D24/bin/jq")" "no"
+  check "macOS, no jq: no network" "$(has "$T/net.log")" "no"
+  contains "macOS, no jq: says not needed" "$OUT" "jq is not needed"
+
+  # Uninstall removes Watchkeeper.app
+  run_install "$REL" --uninstall
+  check "macOS app uninstall: exit code" "$RC" "0"
+  check "macOS app uninstall: app gone" "$(has "$APP_DST")" "no"
+  rm -f "$T/fakebin/defaults"
 fi
 
 # ---------------------------------------------------------------- 21 the guard fails closed (every host)
