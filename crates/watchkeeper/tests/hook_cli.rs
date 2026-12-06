@@ -550,6 +550,36 @@ fn tmux_label_times_out() {
 }
 
 #[test]
+fn session_start_records_sockets() {
+    let d = tmp();
+    let path = fake_bin(&d.0, "tmux", "echo work:3");
+    let env = [
+        ("PATH", path.as_str()),
+        ("TMUX", "/tmp/tmux-501/work,1,0"),
+        ("TMUX_PANE", "%3"),
+        ("KITTY_LISTEN_ON", "unix:/tmp/k"),
+    ];
+    // The tmux label has a 250 ms probe; on a loaded machine it can miss, so try again.
+    let mut t = serde_json::Value::Null;
+    for _ in 0..5 {
+        run(
+            &d.0,
+            "SessionStart",
+            &input("s-1", serde_json::json!({})),
+            &env,
+        );
+        t = session(&d.0, "s-1")["terminal"].clone();
+        if t.get("label").is_some() {
+            break;
+        }
+    }
+    assert_eq!(t["tmux_socket"], "/tmp/tmux-501/work");
+    assert_eq!(t["tmux_pane"], "%3");
+    assert_eq!(t["kitty_listen_on"], "unix:/tmp/k");
+    assert_eq!(t["label"], "tmux work:3");
+}
+
+#[test]
 fn ps_is_not_taken_from_path() {
     let d = tmp();
     let marker = d.0.join("ps-ran");
