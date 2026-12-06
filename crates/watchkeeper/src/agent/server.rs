@@ -15,6 +15,7 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use wk_core::client::{self, LINE_MAX, SOCK_MAX};
 use wk_core::paths;
@@ -115,14 +116,18 @@ fn bind(sock: &Path) -> io::Result<UnixListener> {
 /// The loop's way to a connection: lines through a channel, and a byte on a
 /// socket pair to wake the listener's `poll`.
 pub(crate) struct Outbox {
-    tx: Sender<(u64, String, bool)>,
+    tx: Mutex<Sender<(u64, String, bool)>>,
     wake: UnixStream,
 }
 
 impl Outbox {
     /// Queues `line` for connection `conn`; `reply` when it answers a request.
     pub fn send(&self, conn: u64, line: String, reply: bool) {
-        if self.tx.send((conn, line, reply)).is_ok() {
+        let sent = self
+            .tx
+            .lock()
+            .is_ok_and(|g| g.send((conn, line, reply)).is_ok());
+        if sent {
             // A full pair means a wake is already pending.
             let _ = (&self.wake).write(&[1]);
         }
@@ -130,7 +135,11 @@ impl Outbox {
 }
 
 /// Starts the listener thread.
-pub(crate) fn listen(l: UnixListener, to_loop: Sender<Msg>, started_at: i64) -> io::Result<Outbox> {
+pub(crate) fn listen(
+    l: UnixListener,
+    to_loop: Sender<Msg>,
+    started_at: i64,
+) -> io::Result<Arc<Outbox>> {
     let (wake_w, wake_r) = UnixStream::pair()?;
     wake_w.set_nonblocking(true)?;
     wake_r.set_nonblocking(true)?;
@@ -150,7 +159,10 @@ pub(crate) fn listen(l: UnixListener, to_loop: Sender<Msg>, started_at: i64) -> 
         .name("listener".into())
         .stack_size(STACK)
         .spawn(move || s.run())?;
-    Ok(Outbox { tx, wake: wake_w })
+    Ok(Arc::new(Outbox {
+        tx: Mutex::new(tx),
+        wake: wake_w,
+    }))
 }
 
 struct Conn {

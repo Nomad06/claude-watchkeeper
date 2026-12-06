@@ -13,7 +13,9 @@ mod server;
 mod watch;
 
 use self::core::{Core, Effect};
-use serde_json::{Map, Value};
+use self::effects::NativeDeliverer;
+use serde_json::{json, Map, Value};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -24,9 +26,9 @@ use wk_core::config::Config;
 use wk_core::problems::{self, Problem, Severity};
 use wk_core::schedule::{Plan, Watch};
 use wk_core::sessions::{self, List};
-use wk_core::{api, notify, paths, proc};
+use wk_core::{api, client, notify, paths, proc};
 
-const USAGE: &str = "usage: watchkeeper agent\n";
+const USAGE: &str = "usage: watchkeeper agent [--demo TYPE]\n";
 /// The stack of every thread the service starts.
 pub(crate) const STACK: usize = 256 * 1024;
 /// `refresh` polls at most this often.
@@ -36,10 +38,53 @@ pub fn run(args: &[String]) -> i32 {
     match args {
         [] => server::serve(),
         [a] if a == "--once" => once(),
+        [f, kind] if f == "--demo" => demo(kind),
         _ => {
             eprint!("{USAGE}");
             1
         }
+    }
+}
+
+fn demo(kind: &str) -> i32 {
+    if !has_root() {
+        return 1;
+    }
+    let root = paths::root();
+    let cfg = Config::load(&root);
+    let Some(banners) = notify::demo_banners(kind, cfg.get("notify_sound")) else {
+        eprintln!(
+            "usage: watchkeeper agent --demo <needs-you|question|permission|blocked|reminder|focus|finished|minimal|several|all>"
+        );
+        return 1;
+    };
+    if let Some(reply) = client::request(
+        &root,
+        &json!({"id": 1, "op": "demo_notify", "type": kind}),
+        Duration::from_secs(10),
+    ) {
+        if reply.get("ok").and_then(Value::as_bool) == Some(true) {
+            return 0;
+        }
+    }
+    let run = proc::real_runner();
+    let mac = cfg!(target_os = "macos");
+    let sc = notify::SendCtx {
+        run: &run,
+        root: &root,
+        mac,
+        keychain: notify::use_keychain(mac, &|k| std::env::var(k).ok()),
+    };
+    let mut all_ok = true;
+    for b in &banners {
+        if !notify::desktop_banner_fallback(&sc, b) {
+            all_ok = false;
+        }
+    }
+    if all_ok {
+        0
+    } else {
+        1
     }
 }
 
@@ -69,6 +114,7 @@ fn once() -> i32 {
         mac,
         keychain: notify::use_keychain(mac, &|k| std::env::var(k).ok()),
         claude: &claude,
+        native: None,
     };
     for e in &tick.effects {
         effects::perform(&cx, e, now);
@@ -149,7 +195,8 @@ const EVENTS: [&str; 3] = ["sessions", "signals", "problems"];
 pub(crate) struct AgentState {
     root: PathBuf,
     core: Core,
-    out: server::Outbox,
+    out: Arc<server::Outbox>,
+    native: Arc<NativeDeliverer>,
     poll_tx: Sender<()>,
     sender_tx: Sender<Work>,
     logbook_tx: Sender<Work>,
@@ -167,6 +214,7 @@ pub(crate) struct AgentState {
     live_changed: Option<Instant>,
     /// `(sid, stamp, state)` of the last tick's session files.
     seen: Option<Vec<(String, i64, String)>>,
+    prev_waiting: HashSet<String>,
     subscribers: Vec<u64>,
     /// The line last pushed for each of `EVENTS`.
     pushed: [String; 3],
@@ -180,14 +228,21 @@ pub(crate) fn serve_loop(root: PathBuf, listener: std::os::unix::net::UnixListen
     let started = wk_core::now();
     let spawned = (|| -> std::io::Result<AgentState> {
         let out = server::listen(listener, tx.clone(), started)?;
+        let native = Arc::new(NativeDeliverer::new(Arc::clone(&out)));
         let watching = watch::spawn(&root, tx.clone());
         Ok(AgentState {
             out,
+            native: Arc::clone(&native),
             watching,
             poll_tx: poll::spawn(tx.clone())?,
-            sender_tx: worker("sender", root.clone(), tx.clone())?,
-            logbook_tx: worker("logbook", root.clone(), tx.clone())?,
-            terminal_tx: worker("terminal", root.clone(), tx.clone())?,
+            sender_tx: worker(
+                "sender",
+                root.clone(),
+                tx.clone(),
+                Some(Arc::clone(&native)),
+            )?,
+            logbook_tx: worker("logbook", root.clone(), tx.clone(), None)?,
+            terminal_tx: worker("terminal", root.clone(), tx.clone(), None)?,
             core: Core::new(root.clone()),
             root: root.clone(),
             plan: Plan::default(),
@@ -199,6 +254,7 @@ pub(crate) fn serve_loop(root: PathBuf, listener: std::os::unix::net::UnixListen
             last_snapshot: None,
             live_changed: None,
             seen: None,
+            prev_waiting: HashSet::new(),
             subscribers: Vec::new(),
             pushed: Default::default(),
             refreshes: Vec::new(),
@@ -218,7 +274,12 @@ pub(crate) fn serve_loop(root: PathBuf, listener: std::os::unix::net::UnixListen
 /// A worker thread for one kind of effect. It settles each step it does,
 /// then posts `Settled` so the loop ticks again at once. A deferred op posts
 /// its reply first.
-fn worker(name: &str, root: PathBuf, tx: Sender<Msg>) -> std::io::Result<Sender<Work>> {
+fn worker(
+    name: &str,
+    root: PathBuf,
+    tx: Sender<Msg>,
+    native: Option<Arc<NativeDeliverer>>,
+) -> std::io::Result<Sender<Work>> {
     let (wtx, wrx) = mpsc::channel::<Work>();
     std::thread::Builder::new()
         .name(name.into())
@@ -234,6 +295,7 @@ fn worker(name: &str, root: PathBuf, tx: Sender<Msg>) -> std::io::Result<Sender<
                     mac,
                     keychain: notify::use_keychain(mac, &|k| std::env::var(k).ok()),
                     claude: &claude,
+                    native: native.as_deref(),
                 };
                 match work {
                     Work::Effect(e, now) => effects::perform(&cx, &e, now),
@@ -357,6 +419,7 @@ impl AgentState {
         }
         // A subscribe and the close of its connection can share a pass.
         settle_subscribers(&mut self.subscribers, &joined, &closed);
+        self.native.set_subscribers(&self.subscribers);
         if self.poll_due().is_some_and(|due| due <= Instant::now()) {
             self.ask_poll();
         }
@@ -376,7 +439,9 @@ impl AgentState {
         };
         let to = match job {
             ops::Job::Doctor(_) => &self.logbook_tx,
-            ops::Job::TestNotify(_) | ops::Job::NotifyNow(_) => &self.sender_tx,
+            ops::Job::TestNotify(_) | ops::Job::NotifyNow(_) | ops::Job::DemoNotify(_) => {
+                &self.sender_tx
+            }
             ops::Job::Jump(_) | ops::Job::OpenTab(_) => &self.terminal_tx,
         };
         let id = req.get("id").cloned().unwrap_or(Value::Null);
@@ -444,8 +509,8 @@ impl AgentState {
         wait
     }
 
-    /// Notes when a session file that isn't ended appeared or changed. The
-    /// first tick is the baseline.
+    /// Notes when a session file that isn't ended appeared or changed, and broadcasts
+    /// `dismiss_notification` when a waiting session transitions out of needs-you/blocked.
     fn note_changes(&mut self, watches: Vec<Watch>, at: Option<Instant>) {
         let now: Vec<(String, i64, String)> = watches
             .iter()
@@ -460,6 +525,21 @@ impl AgentState {
                 self.live_changed = Some(at.unwrap_or_else(Instant::now));
             }
         }
+        let now_waiting: HashSet<String> = watches
+            .iter()
+            .filter(|w| matches!(w.state.as_str(), "needs-you" | "blocked"))
+            .map(|w| w.sid.clone())
+            .collect();
+        for sid in &self.prev_waiting {
+            if !now_waiting.contains(sid) && !self.subscribers.is_empty() {
+                let msg =
+                    json!({"event": "dismiss_notification", "id": format!("wk.{sid}")}).to_string();
+                for sub in &self.subscribers {
+                    self.out.send(*sub, msg.clone(), false);
+                }
+            }
+        }
+        self.prev_waiting = now_waiting;
         self.seen = Some(now);
         self.watches = watches;
     }

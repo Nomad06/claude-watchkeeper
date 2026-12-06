@@ -23,7 +23,7 @@ use wk_core::steps::{self, Channel};
 use wk_core::{copy, events, jump, logbook, paths, rules, sessions, settings, transcript};
 
 /// The ops this file answers, in `IMPLEMENTATION.md` §3 order.
-const OPS: [&str; 26] = [
+const OPS: [&str; 27] = [
     "jump",
     "open_in_new_tab",
     "attach_command",
@@ -50,6 +50,7 @@ const OPS: [&str; 26] = [
     "ack",
     "reply",
     "answer",
+    "demo_notify",
 ];
 
 /// The list ops: the array each answers, and whether its oldest items come
@@ -90,6 +91,7 @@ pub(crate) enum Job {
     NotifyNow(Claimed),
     Jump(Box<JumpJob>),
     OpenTab(Box<OpenJob>),
+    DemoNotify(Vec<notify::Banner>),
 }
 
 /// A `notify_now` that passed its checks on the loop thread and holds its
@@ -232,7 +234,30 @@ pub(crate) fn handle(st: &AgentState, req: &Map<String, Value>, now: i64) -> Han
         },
         // Rule 3: never fake a capability. Nothing is touched.
         "reply" | "answer" => Err(Fail("unsupported", None)),
-        "ack" => ok(),
+        "ack" => {
+            if let Some(nid) = req
+                .get("notification_id")
+                .and_then(Value::as_str)
+                .or_else(|| {
+                    req.get("id")
+                        .and_then(Value::as_str)
+                        .filter(|s| s.starts_with("wk."))
+                })
+            {
+                st.native.ack(nid);
+            }
+            ok()
+        }
+        "demo_notify" => match text(req, "type") {
+            Ok(kind) => {
+                let cfg = Config::load(root);
+                match notify::demo_banners(kind, cfg.get("notify_sound")) {
+                    Some(banners) => return Handled::Deferred(Job::DemoNotify(banners)),
+                    None => Err(bad()),
+                }
+            }
+            Err(f) => Err(f),
+        },
         "attach_command" => attach_command(st.agents.as_ref(), req),
         "resume_command" => resume_command(root, req),
         "mute" => mute(root, req, now),
@@ -293,6 +318,7 @@ pub(crate) fn run_job(cx: &EffectCtx, job: &Job, id: &Value, now: i64) -> Value 
         Job::NotifyNow(c) => notify_now_send(cx, c, now),
         Job::Jump(j) => jump_run(cx, j),
         Job::OpenTab(o) => open_tab_run(cx, o),
+        Job::DemoNotify(banners) => demo_notify_run(cx, banners),
     };
     answer(id, out)
 }
@@ -784,7 +810,21 @@ fn send_ctx<'a>(cx: &'a EffectCtx) -> SendCtx<'a> {
 fn test_notify(cx: &EffectCtx, ch: Channel, now: i64) -> Out {
     let sc = send_ctx(cx);
     let sent = match ch {
-        Channel::Desktop => notify::desktop(&sc, copy::TEST_TITLE, copy::TEST_BODY),
+        Channel::Desktop => {
+            let cfg = Config::load(cx.root);
+            let sound = cfg.get("notify_sound");
+            let banner = notify::test_banner(sound);
+            if cx.mac
+                && cfg.get("native_notifications").unwrap_or("auto") != "off"
+                && cx.native.is_some_and(|n| n.post_and_wait(&banner))
+            {
+                true
+            } else if !cx.mac && cx.native.is_some() {
+                notify::linux_banner(&sc, &banner)
+            } else {
+                notify::desktop_with_sound(&sc, copy::TEST_TITLE, copy::TEST_BODY, sound)
+            }
+        }
         Channel::Slack => match notify::slack_link(&sc) {
             Some(url) => notify::slack_to(&sc, &url, copy::TEST_SLACK),
             None => return Err(Fail("no_link", None)),
@@ -799,6 +839,26 @@ fn test_notify(cx: &EffectCtx, ch: Channel, now: i64) -> Out {
     } else {
         Err(Fail("failed", None))
     }
+}
+
+fn demo_notify_run(cx: &EffectCtx, banners: &[notify::Banner]) -> Out {
+    let sc = send_ctx(cx);
+    let cfg = Config::load(cx.root);
+    let native_pref = cfg.get("native_notifications").unwrap_or("auto");
+    let mut posted = 0usize;
+    for b in banners {
+        let ok = if !cx.mac {
+            notify::linux_banner(&sc, b)
+        } else if native_pref != "off" && cx.native.is_some_and(|n| n.post_and_wait(b)) {
+            true
+        } else {
+            notify::desktop_banner_fallback(&sc, b)
+        };
+        if ok {
+            posted += 1;
+        }
+    }
+    with(json!({"posted": posted}))
 }
 
 /// Gives back a deferred job's claim when it can't run (the worker is gone).
@@ -864,12 +924,17 @@ fn notify_now_send(cx: &EffectCtx, c: &Claimed, now: i64) -> Out {
     let root = cx.root;
     let key = Key::CatchUp(c.k);
     let cfg = Config::load(root);
-    let msg = notify::message(&c.file, now, cfg.get("notify_detail") == Some("minimal"));
-    let sent: Vec<Channel> = notify::send(&send_ctx(cx), &c.channels, &msg)
-        .into_iter()
-        .filter(|(_, ok)| *ok)
-        .map(|(ch, _)| ch)
-        .collect();
+    let minimal = cfg.get("notify_detail") == Some("minimal");
+    let msg = notify::message(&c.file, now, minimal);
+    let banner = super::effects::session_banner(&cfg, &c.sid, &c.file, now, c.k, minimal);
+    let sent = super::effects::send_channels(
+        &send_ctx(cx),
+        cx.native,
+        &cfg,
+        &c.channels,
+        &msg,
+        Some(&banner),
+    );
     if sent.is_empty() {
         let _ = ledger::release(root, &c.sid, c.stamp, key);
         return Err(Fail("failed", None));

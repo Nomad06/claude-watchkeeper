@@ -2,16 +2,111 @@
 //! Each settles its ledger claim and logs its event; no session text is logged.
 
 use super::core::{ping_fields, read_session, sent_path, Effect};
-use serde_json::Value;
+use super::server::Outbox;
+use serde_json::{json, Map, Value};
+use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 use wk_core::config::Config;
 use wk_core::ledger::{self, Key};
-use wk_core::notify::{self, SendCtx};
+use wk_core::notify::{self, Banner, BannerOpts, Message, SendCtx};
 use wk_core::proc::Runner;
 use wk_core::schedule::Watch;
 use wk_core::steps::{self, Channel};
-use wk_core::{events, logbook};
+use wk_core::{events, logbook, paths, transcript};
+
+/// Coordinates `post_notification` delivery and 2s `ack` fallback between worker threads
+/// and the socket loop thread.
+pub(crate) struct NativeDeliverer {
+    out: Arc<Outbox>,
+    subs: Mutex<Vec<u64>>,
+    acked: Mutex<HashSet<String>>,
+    cv: Condvar,
+}
+
+impl NativeDeliverer {
+    pub fn new(out: Arc<Outbox>) -> Self {
+        Self {
+            out,
+            subs: Mutex::new(Vec::new()),
+            acked: Mutex::new(HashSet::new()),
+            cv: Condvar::new(),
+        }
+    }
+
+    pub fn set_subscribers(&self, list: &[u64]) {
+        if let Ok(mut g) = self.subs.lock() {
+            *g = list.to_vec();
+        }
+    }
+
+    pub fn broadcast(&self, line: &str) {
+        let targets: Vec<u64> = self.subs.lock().map(|g| g.clone()).unwrap_or_default();
+        for conn in targets {
+            self.out.send(conn, line.to_string(), false);
+        }
+    }
+
+    pub fn has_subscribers(&self) -> bool {
+        self.subs.lock().is_ok_and(|g| !g.is_empty())
+    }
+
+    pub fn ack(&self, notif_id: &str) {
+        if let Ok(mut g) = self.acked.lock() {
+            g.insert(notif_id.to_string());
+            self.cv.notify_all();
+        }
+    }
+
+    pub fn post_and_wait(&self, banner: &Banner) -> bool {
+        if !self.has_subscribers() {
+            return false;
+        }
+        let timeout = ack_timeout();
+        if let Ok(mut g) = self.acked.lock() {
+            g.remove(&banner.id);
+        }
+        let line = json!({
+            "event": "post_notification",
+            "notification": banner.to_json(),
+        })
+        .to_string();
+        self.broadcast(&line);
+
+        let Ok(mut g) = self.acked.lock() else {
+            return false;
+        };
+        let deadline = Instant::now() + timeout;
+        loop {
+            if g.remove(&banner.id) {
+                return true;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            let (guard, res) = self.cv.wait_timeout(g, left).unwrap_or_else(|e| {
+                // Recover inner guard if poisoned
+                e.into_inner()
+            });
+            g = guard;
+            if res.timed_out() && !g.contains(&banner.id) {
+                return false;
+            }
+        }
+    }
+}
+
+fn ack_timeout() -> Duration {
+    if let Ok(raw) = std::env::var("WATCHKEEPER_ACK_TIMEOUT_MS") {
+        if let Ok(ms) = raw.parse::<u64>() {
+            return Duration::from_millis(ms.clamp(10, 10_000));
+        }
+    }
+    Duration::from_millis(2000)
+}
 
 pub struct EffectCtx<'a> {
     pub root: &'a Path,
@@ -20,6 +115,7 @@ pub struct EffectCtx<'a> {
     pub keychain: bool,
     /// The program for `claude -p` (the AI logbook summary).
     pub claude: &'a str,
+    pub native: Option<&'a NativeDeliverer>,
 }
 
 pub fn perform(cx: &EffectCtx, e: &Effect, now: i64) {
@@ -63,18 +159,16 @@ fn ping(
         return;
     };
     let cfg = Config::load(cx.root);
-    let msg = notify::message(&file, now, cfg.get("notify_detail") == Some("minimal"));
+    let minimal = cfg.get("notify_detail") == Some("minimal");
+    let msg = notify::message(&file, now, minimal);
+    let banner = session_banner(&cfg, sid, &file, now, level, minimal);
     let sc = SendCtx {
         run: cx.run,
         root: cx.root,
         mac: cx.mac,
         keychain: cx.keychain,
     };
-    let ok: Vec<Channel> = notify::send(&sc, channels, &msg)
-        .into_iter()
-        .filter(|(_, ok)| *ok)
-        .map(|(c, _)| c)
-        .collect();
+    let ok = send_channels(&sc, cx.native, &cfg, channels, &msg, Some(&banner));
     let mut f = ping_fields(sid, &w.folder, stamp, level);
     let catch_up = matches!(key, Key::CatchUp(_));
     if ok.is_empty() {
@@ -106,6 +200,97 @@ fn ping(
         f.insert("catch_up".into(), true.into());
     }
     let _ = events::append(cx.root, now, "ping_sent", f);
+}
+
+/// Sends `channels`, routing macOS `Desktop` pings through `post_notification` + 2s `ack`
+/// with AppleScript fallback, and live Linux daemon pings through `notify-send` banner format.
+pub(crate) fn send_channels(
+    sc: &SendCtx,
+    native: Option<&NativeDeliverer>,
+    cfg: &Config,
+    channels: &[Channel],
+    legacy: &Message,
+    banner: Option<&Banner>,
+) -> Vec<Channel> {
+    channels
+        .iter()
+        .filter_map(|&ch| {
+            let ok = match ch {
+                Channel::Desktop => send_desktop(sc, native, cfg, legacy, banner),
+                Channel::Slack => notify::slack(sc, &legacy.slack),
+            };
+            ok.then_some(ch)
+        })
+        .collect()
+}
+
+pub(crate) fn send_desktop(
+    sc: &SendCtx,
+    native: Option<&NativeDeliverer>,
+    cfg: &Config,
+    legacy: &Message,
+    banner: Option<&Banner>,
+) -> bool {
+    let sound = cfg.get("notify_sound");
+    let native_pref = cfg.get("native_notifications").unwrap_or("auto");
+    let Some(native) = native else {
+        // `agent --once` keeps legacy message output for bash parity in `tests/run.sh`.
+        return notify::desktop(sc, &legacy.title, &legacy.body);
+    };
+    if !sc.mac {
+        return match banner {
+            Some(b) => notify::linux_banner(sc, b),
+            None => notify::desktop(sc, &legacy.title, &legacy.body),
+        };
+    }
+    if native_pref != "off" {
+        if let Some(b) = banner {
+            if native.post_and_wait(b) {
+                return true;
+            }
+        }
+    }
+    notify::desktop_with_sound(sc, &legacy.title, &legacy.body, sound)
+}
+
+pub(crate) fn session_banner(
+    cfg: &Config,
+    sid: &str,
+    file: &Map<String, Value>,
+    now: i64,
+    level: u32,
+    minimal: bool,
+) -> Banner {
+    let question = if minimal {
+        None
+    } else {
+        let recorded = file
+            .get("transcript_path")
+            .and_then(Value::as_str)
+            .map(String::from);
+        let path = match paths::claude_home() {
+            Some(home) => transcript::locate(&home, sid, recorded.as_deref()),
+            None => recorded.map(PathBuf::from).filter(|p| p.is_file()),
+        };
+        path.and_then(|p| transcript::read_tail(&p).question)
+    };
+    let steps_list = steps::for_folder(cfg, None);
+    let step_idx = (level.max(1) as usize).saturating_sub(1);
+    let step = steps_list.get(step_idx).or_else(|| steps_list.last());
+    let focus = step.is_some_and(|s| s.focus);
+    let sound = cfg.get("notify_sound");
+    notify::banner_for_session(&BannerOpts {
+        sid,
+        file,
+        now,
+        level,
+        focus,
+        minimal,
+        sound,
+        last_reminder_time: None,
+        question: question.as_deref(),
+        permission_cmd: None,
+    })
 }
 
 /// One line in today's `state/sent-YYYYMMDD`, the daily cap `dispatch.sh` shares.
@@ -213,6 +398,7 @@ mod tests {
             mac: true,
             keychain: false,
             claude: "claude",
+            native: None,
         };
         let r = f(&cx);
         (r, calls.into_inner())

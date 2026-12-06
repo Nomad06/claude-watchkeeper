@@ -6,6 +6,8 @@ mod common;
 
 use common::{AgentProc, Fakes};
 use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime};
@@ -1232,4 +1234,152 @@ fn open_in_new_tab_ops() {
         json!({"id": 7, "ok": false, "error": "unsupported"})
     );
     assert_eq!(a.fakes().calls_of("tmux").len(), 1);
+}
+
+struct SubConn {
+    r: BufReader<UnixStream>,
+    w: UnixStream,
+}
+
+impl SubConn {
+    fn subscribe(root: &Path) -> Self {
+        let s = UnixStream::connect(wk_core::client::sock_path(root)).unwrap();
+        let mut me = Self {
+            w: s.try_clone().unwrap(),
+            r: BufReader::new(s),
+        };
+        writeln!(me.w, r#"{{"op":"subscribe","id":1}}"#).unwrap();
+        let _ = me.read_until(Duration::from_secs(3), |v| {
+            v.get("event") == Some(&json!("problems"))
+        });
+        me
+    }
+
+    fn send(&mut self, v: &Value) {
+        writeln!(self.w, "{v}").unwrap();
+    }
+
+    fn read_until(&mut self, limit: Duration, ok: impl Fn(&Value) -> bool) -> Option<Value> {
+        let end = Instant::now() + limit;
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return None;
+            }
+            let _ = self.r.get_ref().set_read_timeout(Some(left));
+            let mut line = String::new();
+            match self.r.read_line(&mut line) {
+                Ok(n) if n > 0 => {
+                    let v: Value = serde_json::from_str(&line).unwrap();
+                    if ok(&v) {
+                        return Some(v);
+                    }
+                }
+                _ => return None,
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn native_post_notification_ack_and_fallback() {
+    let a = AgentProc::start(Some(NOW));
+    let mut sub = SubConn::subscribe(&a.data());
+    // Ensure initial subscribe settlement reached NativeDeliverer.
+    assert_eq!(
+        a.request(&json!({"op": "ack", "id": 0})),
+        json!({"id": 0, "ok": true})
+    );
+
+    // 1. post_notification acked -> no osascript fallback.
+    let root = a.data();
+    let req_handle = std::thread::spawn(move || {
+        wk_core::client::request(
+            &root,
+            &json!({"op": "demo_notify", "id": 10, "type": "needs-you"}),
+            Duration::from_secs(5),
+        )
+    });
+    let ev = sub
+        .read_until(Duration::from_secs(3), |v| {
+            v.get("event") == Some(&json!("post_notification"))
+        })
+        .expect("expected post_notification");
+    let notif = &ev["notification"];
+    assert_eq!(notif["id"], "wk.demo-needs-you");
+    assert_eq!(notif["thread"], "wk.demo-needs-you");
+    assert_eq!(notif["title"], "docs needs you");
+    assert_eq!(notif["category"], "WK_SESSION");
+    sub.send(&json!({"op": "ack", "id": 11, "notification_id": "wk.demo-needs-you"}));
+    let ack_reply = sub
+        .read_until(Duration::from_secs(3), |v| v.get("id") == Some(&json!(11)))
+        .expect("ack reply");
+    assert_eq!(ack_reply["ok"], true);
+    let demo_reply = req_handle.join().unwrap().unwrap();
+    assert_eq!(demo_reply["ok"], true);
+    assert!(
+        a.fakes().calls_of("osascript").is_empty(),
+        "acked native banner must not invoke osascript"
+    );
+
+    // 2. Unacked post_notification -> 2s timeout falls back to osascript.
+    let res = a.request(&json!({"op": "demo_notify", "id": 12, "type": "blocked"}));
+    assert_eq!(res["ok"], true);
+    assert_eq!(a.fakes().calls_of("osascript").len(), 1);
+
+    // 3. native_notifications=off -> skips post_notification and calls osascript directly.
+    assert_eq!(
+        a.request(
+            &json!({"op": "config_set", "id": 13, "key": "native_notifications", "value": "off"})
+        )["ok"],
+        true
+    );
+    let res2 = a.request(&json!({"op": "demo_notify", "id": 14, "type": "finished"}));
+    assert_eq!(res2["ok"], true);
+    assert_eq!(a.fakes().calls_of("osascript").len(), 2);
+}
+
+#[test]
+fn dismiss_notification_on_answer() {
+    let a = AgentProc::start_with(Some(NOW), true, |f| {
+        session(f, "s-1", "needs-you", NOW - 30);
+    });
+    let mut sub = SubConn::subscribe(&a.data());
+    assert_eq!(
+        a.request(&json!({"op": "ack", "id": 0})),
+        json!({"id": 0, "ok": true})
+    );
+
+    // Session transitions from needs-you to working -> dismiss_notification emitted.
+    session(a.fakes(), "s-1", "working", NOW);
+    let _ = a.request(&json!({"op": "changed", "id": 2}));
+    let dismissed = sub
+        .read_until(Duration::from_secs(3), |v| {
+            v.get("event") == Some(&json!("dismiss_notification"))
+        })
+        .expect("expected dismiss_notification");
+    assert_eq!(dismissed["id"], "wk.s-1");
+}
+
+#[test]
+fn agent_demo_cli() {
+    let owner = common::short_tempdir();
+    let f = Fakes::new(owner.path());
+    let ok = f.cmd(&["agent", "--demo", "needs-you"]).output().unwrap();
+    assert_eq!(
+        ok.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    let expected_prog = if cfg!(target_os = "macos") {
+        "osascript"
+    } else {
+        "notify-send"
+    };
+    assert_eq!(f.calls_of(expected_prog).len(), 1);
+
+    let bad = f.cmd(&["agent", "--demo", "bogus"]).output().unwrap();
+    assert_eq!(bad.status.code(), Some(1));
 }
