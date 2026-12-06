@@ -88,8 +88,8 @@ The last column says when an op is served: `yes` means M2, and anything else nam
 | `refresh` | — | `{ok}`: one `claude agents` poll, at most every 5 s; answered after its result is merged into the list (at once when throttled) | yes |
 | `snapshot` | — | `{ok, sessions, signals, problems, truncated?}` | yes |
 | `subscribe` | — | `{ok}`, then lines `{event: "sessions"\|"signals"\|"problems", <kind>: …}`, and `truncated` on a cut `sessions` line; `post_notification`/`withdraw_notification` from M5 | yes |
-| `jump` | `sid` | `{ok, method}` | M3: `unsupported` |
-| `open_in_new_tab` | `sid` | `{ok}` | M3: `unsupported` |
+| `jump` | `sid` | `{ok, method}`, with `method` one of `tmux`, `iterm2`, `terminal`, `wezterm`, `kitty`; or `method: "fallback"` with `app` (a name or `null`), `front` (bool), `command` (the attach command or `null`) and `copied` (bool). Errors: `not_found`, `unsupported`, `gone`, `denied`, `detached`, `failed` (§6) | M3 |
+| `open_in_new_tab` | `sid`, `check?` | `{ok, method}`, with `method` one of `tmux`, `wezterm`, `kitty`. Errors: `not_found`, `unsupported`, `running`, `failed` (§6). `check: true` runs nothing and gives the answer a real call would give | M3 |
 | `attach_command` | `sid` | `{command}`: `claude attach {short}` from the last poll, else `not_found` | yes |
 | `resume_command` | `sid` | `{command}` | yes |
 | `mute` | `sid`, `on` | `{ok}` | yes |
@@ -115,7 +115,7 @@ The last column says when an op is served: `yes` means M2, and anything else nam
 | `reply` | `sid`, `text` | — | M9: `unsupported` |
 | `answer` | `sid`, `choice`, `reason?` | — | M9: `unsupported` |
 
-Until M3, `jump` and `open_in_new_tab` answer `{ok:false, error:"unsupported"}` and `capabilities.jump` stays `null` (rule 3: never fake a capability). `attach_command` and `resume_command` only return text; nothing is sent into a session. `ack` is accepted and does nothing until M5, when `post_notification` first exists.
+`jump` focuses through the adapter `capabilities.jump` names, or runs the fallback and says what happened. An adapter that fails answers its error and does nothing else. Nothing is typed into a session: `attach_command` and `resume_command` only return text. `open_in_new_tab` follows the "New tab" column of §6. `reply` and `answer` stay `unsupported` until M9. `ack` is accepted and does nothing until M5, when `post_notification` first exists.
 
 The `snapshot`'s `signals` (M2):
 
@@ -332,14 +332,62 @@ Each milestone is one branch `m<N>-<slug>` and one PR that can ship on its own. 
 
 ## 6. Jump adapters (reference for M3)
 
-| Terminal | How | Needs |
-|----------|-----|-------|
-| tmux (any emulator, also over SSH) | `switch-client`, `select-window`, `select-pane` with the recorded pane id | `tmux_pane` |
-| iTerm2 | AppleScript: find the session whose unique id matches `ITERM_SESSION_ID`, select it, activate | `iterm_session` |
-| Terminal.app | AppleScript: find the tab whose `tty` matches | `tty` |
-| WezTerm | `wezterm cli activate-pane --pane-id` | `wezterm_pane` |
-| kitty | `kitty @ focus-window --match id:` | remote control on |
-| Ghostty, VS Code, Warp, others | bring the app to the front, copy the attach command, say so | — |
+| Terminal | How | Needs | From the agent | New tab |
+|----------|-----|-------|----------------|---------|
+| tmux (any emulator, also over SSH) | `tmux [-S socket] switch-client`, `select-window`, `select-pane` with the recorded pane id | `tmux_pane`, `tmux_socket` (when recorded) and `tmux` on `PATH`; the pane's tty must equal the recorded `tty`, else `gone` | The client switches; the window hosting it may stay behind | `tmux new-window -c folder -- claude -r sid` |
+| iTerm2 | AppleScript: find the session whose unique id matches, select it, activate | `iterm_session` (the part after the first `:`), macOS, `osascript` | Yes | `unsupported` |
+| Terminal.app | AppleScript: find the tab whose `tty` matches | `tty`, macOS, `osascript`, and the sid listed by a good poll (a reused tty would match someone else's tab) | Yes, once the agent has a good poll that lists the sid | `unsupported` |
+| WezTerm | `wezterm cli activate-pane --pane-id`; on macOS then `open -b` to bring the app to the front | `wezterm_pane`, `wezterm` on `PATH`; the pane's tty must equal the recorded `tty`, else `gone` | Yes | `wezterm cli spawn --cwd folder -- claude -r sid` |
+| kitty | `kitty @ --to socket focus-window --match id:`; on macOS then `open -b` | `kitty_window` and `kitty_listen_on`, `kitty` on `PATH` | Yes | `kitty @ --to socket launch --type=tab` |
+| Ghostty, Warp | Fallback: bring the app to the front (macOS), copy the attach command, say so | nothing | Yes | `unsupported` |
+| VS Code-family terminals, Linux, others | Fallback: copy the attach command and say so. VS Code forks share `TERM_PROGRAM=vscode` with no reliable bundle id, and Linux has no front-app call | nothing | Yes | `unsupported` |
+
+`capabilities.jump` is the first match, from the recorded `terminal`, the platform and the tools on `PATH`, without starting a process:
+
+1. A valid `tmux_pane` and `tmux` found: `tmux`. A session recorded inside tmux never uses its emulator's ids.
+2. `program` is `iTerm.app`, a valid unique id, macOS, `osascript` found: `iterm2`.
+3. `program` is `Apple_Terminal`, a valid `tty`, macOS, `osascript` found, and the sid listed by a good poll: `terminal`.
+4. `program` is `WezTerm`, a valid `wezterm_pane`, `wezterm` found: `wezterm`.
+5. A valid `kitty_window` and `kitty_listen_on`, `kitty` found: `kitty`.
+6. Otherwise `null`: the fallback is not a capability, so a menu shows "Copy attach command" there, never "Jump to terminal".
+
+The fallback names exactly what happened (`app`, `front`, `command`, `copied`). The front app comes from this fixed table, by `open -b`, macOS only, never from a recorded name:
+
+| Recorded | App | Bundle id |
+|----------|-----|-----------|
+| Apple_Terminal | Terminal | com.apple.Terminal |
+| iTerm.app | iTerm2 | com.googlecode.iterm2 |
+| WezTerm | WezTerm | com.github.wez.wezterm |
+| a kitty window, no program | kitty | net.kovidgoyal.kitty |
+| ghostty | Ghostty | com.mitchellh.ghostty |
+| WarpTerminal | Warp | dev.warp.Warp-Stable |
+| vscode, tmux, anything else | none | none |
+
+The attach command is `claude attach {short}`. The clipboard tool is the first that applies, with the text on stdin:
+
+1. macOS: `pbcopy`
+2. A non-empty `WAYLAND_DISPLAY` and `wl-copy` found: `wl-copy`
+3. A non-empty `DISPLAY` and `xclip` found: `xclip -selection clipboard`
+4. A non-empty `DISPLAY` and `xsel` found: `xsel --clipboard --input`
+5. Otherwise none.
+
+With no app and no command to copy, `jump` answers `unsupported` and runs nothing.
+
+An adapter that fails answers its error and does not fall back:
+
+| Error | Meaning |
+|-------|---------|
+| not_found | no session matches |
+| unsupported | no adapter, no fallback app and no command; or no new-tab method (`open_in_new_tab`) |
+| gone | the session ended, the pane, tab or session isn't there, or its tty differs |
+| denied | macOS refused Automation (error -1743) |
+| detached | the tmux pane exists, but `switch-client` failed because no client is attached |
+| failed | the tool is missing, timed out or returned anything else |
+| running | `open_in_new_tab` only: the session is already running |
+
+`open_in_new_tab` resumes a session that isn't running, in a new tab of the terminal recorded by the most recent session file that has a `terminal`. It never uses AppleScript, and runs a new process by argv without typing into anything. Answers, first that applies: `not_found` (an unsafe sid, or no logbook entry and no session file), `unsupported` (no new-tab method for that terminal), `not_found` (the folder isn't an absolute existing folder), `running`, then run and answer `{ok, method}` or `failed`.
+
+AppleScript gets only the unique id or the tty, as an argument.
 
 ## 7. Risks
 
