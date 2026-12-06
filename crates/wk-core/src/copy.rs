@@ -120,3 +120,5 @@ pub const OP_CANT_SAVE: &str =
 pub const TEST_TITLE: &str = "⚓ Watchkeeper";
 pub const TEST_BODY: &str = "Test notification: this is how a waiting session will look.";
 pub const TEST_SLACK: &str = "⚓ *Watchkeeper* is connected. You will get a message here when a Claude Code session waits for you.";
+
+pub const JUMP_ITS_TERMINAL: &str = "its terminal";

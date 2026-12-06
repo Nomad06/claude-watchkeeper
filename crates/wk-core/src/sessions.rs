@@ -109,6 +109,10 @@ pub struct Session {
     /// The session file says `ended` (the hook saw `SessionEnd`). Not in the
     /// JSON; a crowded agent view leaves these out first (ruling R2-33).
     pub ended: bool,
+    pub target: Option<crate::jump::Target>,
+    /// True when the last `claude agents` poll succeeded and listed this sid.
+    pub listed: bool,
+    pub jump: Option<crate::jump::Method>,
     pub tail: Tail,
 }
 
@@ -140,7 +144,11 @@ impl Session {
         m.insert("terminal".into(), terminal);
         m.insert(
             "capabilities".into(),
-            json!({"jump": null, "reply": false, "answer": false}),
+            json!({
+                "jump": self.jump.map(crate::jump::Method::word),
+                "reply": false,
+                "answer": false
+            }),
         );
         if self.reason == "permission" {
             if let Some(t) = &self.tail.pending_tool {
@@ -244,6 +252,7 @@ pub fn build(inp: &Inputs, agents: Result<Vec<Agent>, Problem>) -> List {
                     short: a.short,
                     pid: a.pid,
                     status: a.status,
+                    listed: true,
                 };
                 sessions.push(session(inp, base, file));
             }
@@ -271,6 +280,7 @@ pub fn build(inp: &Inputs, agents: Result<Vec<Agent>, Problem>) -> List {
                     short: None,
                     pid: None,
                     status: String::new(),
+                    listed: false,
                 };
                 sessions.push(session(inp, base, Some(file)));
             }
@@ -300,6 +310,7 @@ struct Base {
     cwd: String,
     pid: Option<u32>,
     status: String,
+    listed: bool,
 }
 
 /// The menu loop body (lines 78-112) for one session.
@@ -361,7 +372,9 @@ fn session(inp: &Inputs, base: Base, file: Option<Map<String, Value>>) -> Sessio
     } else {
         ""
     };
-    let terminal = get("terminal").and_then(Value::as_object).map(|t| {
+    let terminal_obj = get("terminal").and_then(Value::as_object);
+    let target = terminal_obj.map(crate::jump::Target::from_terminal);
+    let terminal = terminal_obj.map(|t| {
         let s = |k: &str| t.get(k).and_then(Value::as_str).map(String::from);
         Terminal {
             label: s("label"),
@@ -392,6 +405,9 @@ fn session(inp: &Inputs, base: Base, file: Option<Map<String, Value>>) -> Sessio
         terminal,
         has_file,
         ended: file_state == "ended",
+        target,
+        listed: base.listed,
+        jump: None,
         tail,
     }
 }

@@ -474,14 +474,16 @@ impl AgentState {
             stale_minutes: sessions::stale_minutes(&env, &cfg),
             read_tail,
         };
-        match &self.agents {
+        let mut list = match &self.agents {
             Some(r) => sessions::build(&inp, r.clone()),
             None => {
                 let mut l = sessions::build(&inp, Err(problems::claude_cannot_list()));
                 l.problems.clear();
                 l
             }
-        }
+        };
+        wk_core::jump::fill(&mut list, &wk_core::jump::Host::here());
+        list
     }
 
     /// The status cache and the `state` events, from a fresh poll.

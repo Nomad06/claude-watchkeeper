@@ -35,9 +35,13 @@ fn sessions_json_golden() {
     let o = fx.cmd(&["sessions", "--json"]).output().unwrap();
     assert_eq!(o.status.code(), Some(0));
     let expected = std::fs::read_to_string(fx.dir.join("expected/sessions.json")).unwrap();
+    let mut want: Value = serde_json::from_str(&expected).unwrap();
+    if cfg!(target_os = "macos") {
+        want[0]["capabilities"]["jump"] = serde_json::json!("iterm2");
+    }
     assert_eq!(
         pretty(&String::from_utf8(o.stdout).unwrap()),
-        pretty(&expected)
+        serde_json::to_string_pretty(&want).unwrap()
     );
 }
 

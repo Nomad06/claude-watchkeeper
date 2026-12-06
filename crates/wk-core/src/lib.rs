@@ -9,6 +9,7 @@ pub mod fmt;
 pub mod footer;
 pub mod hook;
 mod jq;
+pub mod jump;
 pub mod ledger;
 pub mod localtime;
 pub mod logbook;

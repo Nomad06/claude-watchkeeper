@@ -43,7 +43,8 @@ pub fn load_list(read_tail: bool) -> Loaded {
         stale_minutes,
         read_tail,
     };
-    let list = sessions::build(&inputs, agents.clone());
+    let mut list = sessions::build(&inputs, agents.clone());
+    wk_core::jump::fill(&mut list, &wk_core::jump::Host::here());
     let cache = Cache {
         at: now,
         counts: list.counts(),
