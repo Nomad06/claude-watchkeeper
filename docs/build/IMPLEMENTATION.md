@@ -334,7 +334,7 @@ Each milestone is one branch `m<N>-<slug>` and one PR that can ship on its own. 
 
 | Terminal | How | Needs | From the agent | New tab |
 |----------|-----|-------|----------------|---------|
-| tmux (any emulator, also over SSH) | `tmux [-S socket] switch-client`, `select-window`, `select-pane` with the recorded pane id | `tmux_pane`, `tmux_socket` (when recorded) and `tmux` on `PATH`; the pane's tty must equal the recorded `tty`, else `gone` | The client switches; the window hosting it may stay behind | `tmux new-window -c folder -- claude -r sid` |
+| tmux (any emulator, also over SSH) | `tmux [-S socket] switch-client`, `select-window`, `select-pane` with the recorded pane id | `tmux_pane`, `tmux_socket` (when recorded) and `tmux` on `PATH`; the pane's tty must equal the recorded `tty`, else `gone` | The client switches; the window hosting it may stay behind | `tmux new-window -c folder -- claude -r sid`; tmux expands `-c` as a format, so each `#` in the folder goes as `##` (a literal `#`) |
 | iTerm2 | AppleScript: find the session whose unique id matches, select it, activate | `iterm_session` (the part after the first `:`), macOS, `osascript` | Yes | `unsupported` |
 | Terminal.app | AppleScript: find the tab whose `tty` matches | `tty`, macOS, `osascript`, and the sid listed by a good poll (a reused tty would match someone else's tab) | Yes, once the agent has a good poll that lists the sid | `unsupported` |
 | WezTerm | `wezterm cli activate-pane --pane-id`; on macOS then `open -b` to bring the app to the front | `wezterm_pane`, `wezterm` on `PATH`; the pane's tty must equal the recorded `tty`, else `gone` | Yes | `wezterm cli spawn --cwd folder -- claude -r sid` |

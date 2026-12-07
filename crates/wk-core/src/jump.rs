@@ -622,10 +622,13 @@ pub fn open_tab(
 ) -> Result<Method, JumpError> {
     match new_tab_method(t, h).ok_or(JumpError::Unsupported)? {
         Method::Tmux => {
+            // tmux expands `-c` as a format (`#T`, `#{…}`, `#(…)` runs a
+            // command); `##` is its literal `#`.
+            let dir = cwd.replace('#', "##");
             tmux_call(
                 run,
                 t.tmux_socket.as_deref(),
-                &["new-window", "-c", cwd, "--", claude, "-r", sid],
+                &["new-window", "-c", &dir, "--", claude, "-r", sid],
             )
             .map_err(|_| JumpError::Failed)?;
             Ok(Method::Tmux)
@@ -1700,6 +1703,79 @@ end run";
                 Err(JumpError::Unsupported)
             );
             assert!(rec.calls.borrow().is_empty());
+        }
+    }
+
+    /// I-3: tmux expands `new-window -c` as a format, so `#T` would become the
+    /// pane title and `#(…)` would run a command. `##` is tmux's literal `#`.
+    /// WezTerm and kitty take the folder as it is.
+    #[test]
+    fn open_tab_tmux_folder_is_literal() {
+        let all = all_host();
+        let claude = "/opt/fake/claude";
+        let sid = "l-2";
+        for (cwd, tmux_c) in [
+            ("/home/u/C#Tools", "/home/u/C##Tools"),
+            ("/home/u/#(x)", "/home/u/##(x)"),
+            (
+                "/home/u/C#x/#(id)/#{pane_id}",
+                "/home/u/C##x/##(id)/##{pane_id}",
+            ),
+            ("/home/u/api", "/home/u/api"),
+        ] {
+            let rec = Rec::new(|_, _| Ok(vec![]));
+            let run = |s: &Spec, d| rec.run(s, d);
+            assert_eq!(
+                open_tab(
+                    &run,
+                    &all,
+                    &target(json!({"tmux_pane": "%7"})),
+                    cwd,
+                    claude,
+                    sid
+                ),
+                Ok(Method::Tmux)
+            );
+            assert_eq!(
+                rec.calls.borrow()[0].1,
+                ["new-window", "-c", tmux_c, "--", claude, "-r", sid],
+                "{cwd}"
+            );
+
+            let rec = Rec::new(|_, _| Ok(vec![]));
+            let run = |s: &Spec, d| rec.run(s, d);
+            let t = target(json!({"program": "WezTerm", "wezterm_pane": "3"}));
+            assert_eq!(
+                open_tab(&run, &all, &t, cwd, claude, sid),
+                Ok(Method::Wezterm)
+            );
+            assert_eq!(
+                rec.calls.borrow()[0].1,
+                ["cli", "spawn", "--cwd", cwd, "--", claude, "-r", sid]
+            );
+
+            let rec = Rec::new(|_, _| Ok(vec![]));
+            let run = |s: &Spec, d| rec.run(s, d);
+            let t = target(json!({"kitty_window": "1", "kitty_listen_on": "unix:/tmp/k"}));
+            assert_eq!(
+                open_tab(&run, &all, &t, cwd, claude, sid),
+                Ok(Method::Kitty)
+            );
+            assert_eq!(
+                rec.calls.borrow()[0].1,
+                [
+                    "@",
+                    "--to",
+                    "unix:/tmp/k",
+                    "launch",
+                    "--type=tab",
+                    "--cwd",
+                    cwd,
+                    claude,
+                    "-r",
+                    sid
+                ]
+            );
         }
     }
 }
