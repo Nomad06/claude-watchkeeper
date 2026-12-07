@@ -18,6 +18,16 @@ let package = Package(
             dependencies: ["WatchkeeperCore"],
             path: "Sources/Watchkeeper"
         ),
+        // The M4 memory baseline (see measure-rss.sh), not shipped: an empty status-item app
+        // with no SwiftUI, and the same app with one SwiftUI panel.
+        .executableTarget(
+            name: "WatchkeeperBaseline",
+            path: "Sources/WatchkeeperBaseline"
+        ),
+        .executableTarget(
+            name: "WatchkeeperBaselinePanel",
+            path: "Sources/WatchkeeperBaselinePanel"
+        ),
         .testTarget(
             name: "WatchkeeperTests",
             dependencies: ["WatchkeeperCore"],

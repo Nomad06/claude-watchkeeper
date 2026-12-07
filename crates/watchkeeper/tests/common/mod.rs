@@ -377,8 +377,9 @@ impl Drop for AgentProc {
 }
 
 /// Every tool a sender, the agent, the installer or a jump may start by bare
-/// name: the 7 from M2, then the terminal tools.
-pub const GUARDED: [&str; 15] = [
+/// name: the 7 from M2, then the terminal tools, then the installer's `pkill`
+/// and `defaults` (they reach the real SwiftBar and its settings).
+pub const GUARDED: [&str; 17] = [
     "osascript",
     "notify-send",
     "curl",
@@ -394,6 +395,8 @@ pub const GUARDED: [&str; 15] = [
     "wl-copy",
     "xclip",
     "xsel",
+    "pkill",
+    "defaults",
 ];
 
 /// One recording fake per name in `bin`. Each appends its arguments to

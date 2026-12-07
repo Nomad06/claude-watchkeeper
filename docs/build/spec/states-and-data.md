@@ -295,7 +295,7 @@ The `before_install` check and the `sessions_before_install` problem use the sam
 
 ## 8. Logbook entry
 
-The target shape, written by the M2 agent: `{sid, folder, cwd, mission, state, reason, started_at, ended_at, resume_cmd, summary?: {goal, done, next, blocked}, summary_model?}`.
+The target shape, written by the M2 agent: `{sid, folder, cwd, mission, state, reason, next?, started_at, ended_at, resume_cmd, summary?: {goal, done, next, blocked}, summary_model?}`. `next` is there when the session had one; the Mac app's basic summary (`logbook_summary=basic`) shows it as "Next" (M4).
 
 New in this shape: `sid` (today `session_id`), `resume_cmd`, `summary` as an object, and `summary_model`. `summary_model` names the model that wrote the summary; `logbook.sh` stores no such label (it runs `claude -p --model haiku`, `scripts/logbook.sh` line 32).
 

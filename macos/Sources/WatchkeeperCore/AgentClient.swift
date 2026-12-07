@@ -1,8 +1,9 @@
 import Darwin
 import Foundation
 
-public enum AgentEvent: Sendable {
-    case sessions([Session])
+public enum AgentEvent: Sendable, Equatable {
+    /// `truncated` is true when the agent cut the line to fit (IMPLEMENTATION §3).
+    case sessions([Session], truncated: Bool)
     case signals(Signals)
     case problems([Problem])
     case postNotification(BannerPayload)
@@ -46,6 +47,7 @@ public protocol AgentTransport: Sendable {
     func rulesSet(rules: [FolderRule]) async throws
     func testNotify(channel: String) async throws
     func dataStats() async throws -> DataStats
+    func configGet(key: String) async throws -> String
     func startSubscription(onEvent: @escaping @Sendable (AgentEvent) -> Void)
     func stopSubscription()
 }
@@ -250,6 +252,16 @@ public final class UnixAgentClient: AgentTransport, @unchecked Sendable {
         return try JSONDecoder().decode(DataStats.self, from: data)
     }
 
+    public func configGet(key: String) async throws -> String {
+        let data = try await sendRequest(["op": "config_get", "key": key], timeout: 3.0)
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw AgentClientError.invalidResponse
+        }
+        if let s = obj["value"] as? String { return s }
+        if let n = obj["value"] as? NSNumber { return n.stringValue }
+        throw AgentClientError.invalidResponse
+    }
+
     private func sendRequest(_ fields: [String: Any], timeout: TimeInterval) async throws -> Data {
         var payload = fields
         payload["id"] = allocID()
@@ -370,7 +382,8 @@ public final class UnixAgentClient: AgentTransport, @unchecked Sendable {
         }
     }
 
-    static func decodeEvent(_ data: Data) -> AgentEvent? {
+    /// One subscription line as an event, or nil for a line the app doesn't use.
+    public static func decodeEvent(_ data: Data) -> AgentEvent? {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let kind = obj["event"] as? String else {
             return nil
@@ -385,7 +398,9 @@ public final class UnixAgentClient: AgentTransport, @unchecked Sendable {
         }
         switch kind {
         case "sessions":
-            return sub("sessions", [Session].self).map { .sessions($0) }
+            return sub("sessions", [Session].self).map {
+                .sessions($0, truncated: (obj["truncated"] as? Bool) ?? false)
+            }
         case "signals":
             return sub("signals", Signals.self).map { .signals($0) }
         case "problems":

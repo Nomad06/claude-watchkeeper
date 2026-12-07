@@ -1,335 +1,281 @@
 import SwiftUI
 
-public struct LogbookView: View {
-    @ObservedObject public var model: AppModel
+/// The logbook (`m4`): one day's entries, 14 days of bars, the selected entry expanded in place.
+struct LogbookView: View {
+    @ObservedObject var model: AppModel
+    let maxListHeight: CGFloat
+    let scrollable: Bool
+    @FocusState private var searchFocused: Bool
 
-    public init(model: AppModel) {
-        self.model = model
-    }
-
-    private var displayedEntries: [LogbookEntry] {
-        if model.searchOpen && !model.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return model.searchResults
-        }
-        return model.logbookEntries
-    }
-
-    private var selectedEntry: LogbookEntry? {
-        if let sel = model.selectedLogbookSID,
-           let match = displayedEntries.first(where: { $0.sid == sel }) {
-            return match
-        }
-        return displayedEntries.first
-    }
-
-    public var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            dayBar
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            PanelHeader(model: model, compact: true)
             if model.searchOpen {
                 searchField
-            }
-            chart14Days
-            if displayedEntries.isEmpty {
-                emptyLogbook
             } else {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(displayedEntries) { entry in
-                        LogbookEntryRow(
-                            entry: entry,
-                            timeZone: model.timeZone,
-                            isSelected: entry.sid == selectedEntry?.sid,
-                            onSelect: { Task { await model.selectLogbookEntry(sid: entry.sid) } }
-                        )
-                    }
-                }
-                if let entry = selectedEntry {
-                    LogbookDetailCard(
-                        entry: entry,
-                        canResumeInNewTab: model.canResumeInNewTab,
-                        onResumeInNewTab: { Task { await model.resumeInNewTab(sid: entry.sid) } },
-                        onCopyResume: { model.copyText(entry.resumeCmd, feedback: "Copied resume command") },
-                        onOpenFinder: {
-                            if let cwd = entry.cwd { model.openFolderInFinder(cwd) }
-                        },
-                        onOpenFile: { Task { await model.openTodayLogbookFile() } }
-                    )
-                }
+                dayNav
+                bars
             }
+            ScrollList(maxHeight: maxListHeight, scrollable: scrollable, scrollTo: model.selectedLogbookID) {
+                entries
+            }
+            footer
         }
     }
 
-    private var dayBar: some View {
-        HStack(spacing: 8) {
+    // MARK: Day and bars
+
+    private var dayNav: some View {
+        let isToday = model.logbookDate >= model.todayString
+        return HStack(spacing: 6) {
             Button {
-                let prev = Format.shiftDay(dateString: model.logbookDate, byDays: -1, timeZone: model.timeZone)
-                Task { await model.loadLogbook(date: prev) }
+                Task { await model.shiftLogbookDay(-1) }
             } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: Tokens.TypeScale.meta, weight: .semibold))
-                    .foregroundColor(Tokens.Colors.textMuted)
-                    .frame(width: 24, height: 24)
-                    .background(Tokens.Colors.surface)
-                    .cornerRadius(Tokens.Radii.button)
+                navIcon(left: true, enabled: true).reportsFocus()
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Previous day")
-
+            .accessibilityLabel(Copy.previousDay)
             Text(Format.dayTitle(dateString: model.logbookDate, todayString: model.todayString, timeZone: model.timeZone))
-                .font(.system(size: Tokens.TypeScale.rowTitle, weight: .semibold))
+                .font(WKFont.ui(Tokens.TypeScale.rowTitle, .semibold))
                 .foregroundColor(Tokens.Colors.text)
-
+                .frame(maxWidth: .infinity)
+                .accessibilityAddTraits(.isHeader)
             Button {
-                let next = Format.shiftDay(dateString: model.logbookDate, byDays: 1, timeZone: model.timeZone)
-                if next <= model.todayString {
-                    Task { await model.loadLogbook(date: next) }
-                }
+                Task { await model.shiftLogbookDay(1) }
             } label: {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: Tokens.TypeScale.meta, weight: .semibold))
-                    .foregroundColor(model.logbookDate >= model.todayString ? Tokens.Colors.disabledIcon : Tokens.Colors.textMuted)
-                    .frame(width: 24, height: 24)
-                    .background(Tokens.Colors.surface)
-                    .cornerRadius(Tokens.Radii.button)
+                navIcon(left: false, enabled: !isToday).reportsFocus()
             }
             .buttonStyle(.plain)
-            .disabled(model.logbookDate >= model.todayString)
-            .accessibilityLabel("Next day")
-
-            Spacer()
-
-            Button {
-                model.searchOpen.toggle()
-                if !model.searchOpen {
-                    model.searchQuery = ""
-                    model.searchResults = []
-                }
-            } label: {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: Tokens.TypeScale.meta, weight: .semibold))
-                    .foregroundColor(model.searchOpen ? Tokens.Colors.onAccent : Tokens.Colors.textMuted)
-                    .frame(width: 26, height: 24)
-                    .background(model.searchOpen ? Tokens.Colors.accent : Tokens.Colors.surface)
-                    .cornerRadius(Tokens.Radii.button)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Search logbook")
+            .disabled(isToday)
+            .accessibilityLabel(Copy.nextDay)
         }
+        .padding(.horizontal, Tokens.Sizes.popoverPadding)
+    }
+
+    private func navIcon(left: Bool, enabled: Bool) -> some View {
+        StrokeIcon(
+            IconPaths.chevron(left: left), box: 24, size: 14, lineWidth: 2.2,
+            color: enabled ? Tokens.Colors.text : Tokens.Colors.disabledIcon
+        )
+        .frame(width: Tokens.Sizes.buttonHeightSmall, height: Tokens.Sizes.buttonHeightSmall)
+        .background(RoundedRectangle(cornerRadius: Tokens.Radii.button).fill(enabled ? Tokens.Colors.rowSelected : Tokens.Colors.surface))
+    }
+
+    private var bars: some View {
+        let today = model.todayString
+        let list = Presentation.bars(
+            days: model.logbookDays14, today: today, selected: model.logbookDate, timeZone: model.timeZone,
+            maxHeight: 30, emptyHeight: 2, minHeight: 3
+        )
+        let todayCount = model.logbookDays14.first { $0.date == today }?.entries ?? model.todayClosedCount
+        return VStack(spacing: 4) {
+            HStack(alignment: .bottom, spacing: 4) {
+                ForEach(list) { b in
+                    RoundedRectangle(cornerRadius: b.count == 0 ? 1 : 2)
+                        .fill(b.selected ? Tokens.Colors.accent : (b.count == 0 ? Tokens.Colors.control : Tokens.Colors.chartBar))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: b.height)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            model.selectedLogbookID = nil
+                            Task { await model.loadLogbook(date: b.date) }
+                        }
+                        .accessibilityElement()
+                        .accessibilityLabel(Presentation.barLabel(b, today: today, timeZone: model.timeZone))
+                        .accessibilityAddTraits(b.selected ? [.isButton, .isSelected] : .isButton)
+                        .accessibilityAction {
+                            model.selectedLogbookID = nil
+                            Task { await model.loadLogbook(date: b.date) }
+                        }
+                }
+            }
+            .frame(height: 34, alignment: .bottom)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(Copy.sessionsPerDay)
+            HStack {
+                Text(list.first.map { Format.shortDay(dateString: $0.date, timeZone: model.timeZone) } ?? "")
+                Spacer(minLength: 0)
+                Text(Copy.sessionsToday(todayCount))
+            }
+            .font(WKFont.ui(Tokens.TypeScale.sectionLabel))
+            .foregroundColor(Tokens.Colors.textDim)
+        }
+        .padding(.horizontal, Tokens.Sizes.popoverPadding)
+        .padding(.top, 10)
     }
 
     private var searchField: some View {
+        TextField(Copy.searchPlaceholder, text: $model.searchQuery)
+            .textFieldStyle(.plain)
+            .font(WKFont.ui(Tokens.TypeScale.bodySmall))
+            .foregroundColor(Tokens.Colors.text)
+            .focused($searchFocused)
+            .onSubmit { Task { await model.performLogbookSearch() } }
+            .padding(.horizontal, 10)
+            .frame(height: Tokens.Sizes.buttonHeightSm)
+            .background(RoundedRectangle(cornerRadius: Tokens.Radii.button).fill(Tokens.Colors.input))
+            .overlay(RoundedRectangle(cornerRadius: Tokens.Radii.button).strokeBorder(Tokens.Colors.accent, lineWidth: searchFocused ? 2 : 1))
+            .padding(.horizontal, Tokens.Sizes.popoverPadding)
+            .onAppear { searchFocused = true }
+    }
+
+    // MARK: Entries
+
+    @ViewBuilder
+    private var entries: some View {
+        let list = model.logbookList
+        VStack(alignment: .leading, spacing: 0) {
+            if list.isEmpty {
+                Text(model.searchOpen && !model.searchQuery.isEmpty ? Copy.noResults : Copy.noEntries)
+                    .font(WKFont.ui(Tokens.TypeScale.bodySmall))
+                    .foregroundColor(Tokens.Colors.textDim)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Tokens.Sizes.popoverPadding)
+                    .padding(.vertical, 12)
+            }
+            ForEach(Array(list.enumerated()), id: \.element.id) { i, e in
+                Group {
+                    if e.id == model.selectedLogbookID {
+                        selectedCard(e)
+                    } else {
+                        row(e)
+                    }
+                }
+                .padding(.top, i == 0 ? 12 : (list[i - 1].id == model.selectedLogbookID ? 4 : 0))
+                .id(e.id)
+            }
+        }
+        .padding(.horizontal, 8)
+    }
+
+    private func row(_ e: LogbookEntry) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
+            Text(Presentation.timeSpan(e, timeZone: model.timeZone))
+                .font(WKFont.mono(Tokens.TypeScale.cardLabel))
                 .foregroundColor(Tokens.Colors.textDim)
-                .font(.system(size: Tokens.TypeScale.meta))
-            TextField("Search past sessions…", text: $model.searchQuery)
-                .textFieldStyle(.plain)
-                .font(.system(size: Tokens.TypeScale.body))
-                .foregroundColor(Tokens.Colors.text)
-                .onSubmit {
-                    Task { await model.performLogbookSearch() }
-                }
-                .onChange(of: model.searchQuery) { _ in
-                    Task { await model.performLogbookSearch() }
-                }
+                .lineLimit(1)
+                .fixedSize()
+                .frame(minWidth: 92, alignment: .leading)
+            FolderMissionText(folder: Format.clean(e.folder), mission: Format.clean(e.mission ?? ""), size: Tokens.TypeScale.body)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            marker(e)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .background(Tokens.Colors.input)
-        .cornerRadius(Tokens.Radii.button)
-        .overlay(
-            RoundedRectangle(cornerRadius: Tokens.Radii.button)
-                .stroke(Tokens.Colors.border, lineWidth: 1)
-        )
+        .background(RowBackground(selected: false))
+        .contentShape(Rectangle())
+        .onTapGesture { Task { await model.selectLogbookEntry(e) } }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
     }
 
-    private var chart14Days: some View {
-        let maxCount = max(1, model.logbookDays14.map(\.entries).max() ?? 1)
-        return VStack(alignment: .leading, spacing: 6) {
-            SectionHeaderLabel("Last 14 days")
-            HStack(alignment: .bottom, spacing: 4) {
-                ForEach(model.logbookDays14) { day in
-                    let isSelected = day.date == model.logbookDate
-                    let ratio = day.entries > 0 ? CGFloat(day.entries) / CGFloat(maxCount) : 0
-                    let barHeight: CGFloat = day.entries == 0 ? 4 : max(7, ratio * 34)
-                    Button {
-                        Task { await model.loadLogbook(date: day.date) }
-                    } label: {
-                        VStack(spacing: 3) {
-                            Spacer(minLength: 0)
-                            RoundedRectangle(cornerRadius: Tokens.Radii.bar)
-                                .fill(
-                                    isSelected
-                                        ? Tokens.Colors.accent
-                                        : (day.entries == 0 ? Tokens.Colors.barEmpty : Tokens.Colors.chartBar)
-                                )
-                                .frame(height: barHeight)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 36)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("\(Format.shortDay(dateString: day.date, timeZone: model.timeZone)): \(day.entries) sessions")
+    @ViewBuilder
+    private func marker(_ e: LogbookEntry) -> some View {
+        if Presentation.entryIsDone(e) {
+            StrokeIcon(IconPaths.check, box: 12, size: 12, lineWidth: 2, color: Tokens.Colors.stateDone)
+                .accessibilityHidden(false)
+                .accessibilityLabel(Copy.entryDone)
+        } else {
+            HStack(spacing: 5) {
+                if let st = Presentation.entryState(e) {
+                    StateGlyphView(state: st, size: 11, animate: false)
                 }
+                Text(Copy.stillOpen)
             }
-            .padding(10)
-            .background(Tokens.Colors.surface)
-            .cornerRadius(Tokens.Radii.card)
-            .overlay(
-                RoundedRectangle(cornerRadius: Tokens.Radii.card)
-                    .stroke(Tokens.Colors.divider, lineWidth: 1)
-            )
+            .font(WKFont.ui(Tokens.TypeScale.cardLabel))
+            .foregroundColor(Tokens.Colors.stateStale)
         }
     }
 
-    private var emptyLogbook: some View {
-        VStack(spacing: 6) {
-            Text(model.searchOpen ? "No matching sessions" : "No sessions closed on this day")
-                .font(.system(size: Tokens.TypeScale.rowTitle, weight: .semibold))
-                .foregroundColor(Tokens.Colors.text)
-            Text("Closed sessions are archived after \(model.logbookAfterMinutes) minutes.")
-                .font(.system(size: Tokens.TypeScale.bodySmall))
-                .foregroundColor(Tokens.Colors.textMuted)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 22)
-        .background(Tokens.Colors.surface)
-        .cornerRadius(Tokens.Radii.card)
-    }
-}
-
-private struct LogbookEntryRow: View {
-    let entry: LogbookEntry
-    let timeZone: TimeZone
-    let isSelected: Bool
-    let onSelect: () -> Void
-
-    private var timeSpan: String {
-        switch (entry.startedAt, entry.endedAt) {
-        case (let s?, let e?): "\(Format.clock(epoch: s, timeZone: timeZone))–\(Format.clock(epoch: e, timeZone: timeZone))"
-        case (_, let e?): Format.clock(epoch: e, timeZone: timeZone)
-        default: ""
-        }
-    }
-
-    var body: some View {
-        Button(action: onSelect) {
-            HStack(spacing: 8) {
+    private func selectedCard(_ e: LogbookEntry) -> some View {
+        let card = Presentation.logbookCard(e)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack {
-                        Text(Format.clean(entry.folder))
-                            .font(.system(size: Tokens.TypeScale.rowTitle, weight: .semibold))
-                            .foregroundColor(Tokens.Colors.text)
-                            .lineLimit(1)
-                        Spacer()
-                        if !timeSpan.isEmpty {
-                            Text(timeSpan)
-                                .font(.system(size: Tokens.TypeScale.meta).monospacedDigit())
-                                .foregroundColor(Tokens.Colors.textDim)
-                        }
+                    Text(Presentation.timeSpan(e, timeZone: model.timeZone))
+                        .font(WKFont.mono(Tokens.TypeScale.cardLabel))
+                        .foregroundColor(Tokens.Colors.textDim)
+                    FolderMissionText(folder: Format.clean(e.folder), mission: Format.clean(e.mission ?? ""), size: Tokens.TypeScale.rowTitle)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if Presentation.entryIsDone(e) {
+                    HStack(spacing: 5) {
+                        StrokeIcon(IconPaths.check, box: 12, size: 10, lineWidth: 2, color: Tokens.Colors.stateDone)
+                        Text(Copy.entryDone)
                     }
-                    if let mission = entry.mission, !mission.isEmpty {
-                        Text(Format.clean(mission))
-                            .font(.system(size: Tokens.TypeScale.bodySmall))
-                            .foregroundColor(Tokens.Colors.textMuted)
-                            .lineLimit(1)
-                    }
+                    .font(WKFont.ui(Tokens.TypeScale.cardLabel, .semibold))
+                    .foregroundColor(Tokens.Colors.stateDone)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(Tokens.Colors.chipDone))
+                } else {
+                    marker(e)
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(isSelected ? Tokens.Colors.rowSelected : Tokens.Colors.surface.opacity(0.65))
-            .cornerRadius(Tokens.Radii.row)
-            .overlay(
-                RoundedRectangle(cornerRadius: Tokens.Radii.row)
-                    .stroke(isSelected ? Tokens.Colors.accent.opacity(0.7) : Color.clear, lineWidth: 1.5)
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-private struct LogbookDetailCard: View {
-    let entry: LogbookEntry
-    let canResumeInNewTab: Bool
-    let onResumeInNewTab: () -> Void
-    let onCopyResume: () -> Void
-    let onOpenFinder: () -> Void
-    let onOpenFile: () -> Void
-
-    private var goalText: String? {
-        let t = entry.summary?.goal ?? entry.mission
-        return t.flatMap { $0.isEmpty ? nil : Format.clean($0) }
-    }
-
-    private var nextText: String? {
-        let t = entry.summary?.next ?? entry.next
-        return t.flatMap { $0.isEmpty ? nil : Format.clean($0) }
-    }
-
-    // M4 rule: before M10, logbook_summary=basic hides Done, Blocked, and "Summary written by".
-    private var showExtendedSummary: Bool {
-        guard let model = entry.summaryModel, !model.isEmpty else { return false }
-        return model != "basic"
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(Format.clean(entry.folder))
-                .font(.system(size: Tokens.TypeScale.rowTitle, weight: .semibold))
-                .foregroundColor(Tokens.Colors.text)
-
-            if let goalText {
-                cardField(label: "GOAL", value: goalText)
+            if !card.fields.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(card.fields.indices, id: \.self) { i in
+                        let f = card.fields[i]
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(f.label)
+                                .foregroundColor(Tokens.Colors.textDim)
+                                .frame(width: 62, alignment: .leading)
+                            Text(f.value)
+                                .foregroundColor(f.dim ? Tokens.Colors.textMuted : Tokens.Colors.text)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
+                .font(WKFont.ui(Tokens.TypeScale.bodySmall))
             }
-            if showExtendedSummary, let done = entry.summary?.done, !done.isEmpty {
-                cardField(label: "DONE", value: Format.clean(done))
-            }
-            if let nextText {
-                cardField(label: "NEXT", value: nextText)
-            }
-            if showExtendedSummary, let blocked = entry.summary?.blocked, !blocked.isEmpty {
-                cardField(label: "BLOCKED", value: Format.clean(blocked))
-            }
-            if showExtendedSummary, let summaryModel = entry.summaryModel {
-                Text("Summary written by \(summaryModel)")
-                    .font(.system(size: Tokens.TypeScale.sectionLabel))
+            if let by = card.writtenBy {
+                Text(by)
+                    .font(WKFont.ui(Tokens.TypeScale.sectionLabel))
                     .foregroundColor(Tokens.Colors.textDim)
             }
-
-            HStack(spacing: 8) {
-                if canResumeInNewTab {
-                    WKActionButton("Resume in new tab", systemImage: "plus.square.on.square", kind: .accent, fullWidth: true, action: onResumeInNewTab)
+            HStack(spacing: 6) {
+                if model.canResumeInNewTab {
+                    Button(Copy.resumeInNewTab) { Task { await model.resumeInNewTab(e) } }
+                        .buttonStyle(WKButtonStyle(.accent))
                 }
-                WKActionButton("Copy resume cmd", systemImage: "doc.on.doc", kind: .secondary, fullWidth: !canResumeInNewTab, action: onCopyResume)
-            }
-            HStack(spacing: 8) {
-                if entry.cwd != nil {
-                    WKActionButton("Open in Finder", systemImage: "folder", kind: .secondary, fullWidth: true, action: onOpenFinder)
-                }
-                WKActionButton("Open day's log", systemImage: "doc.text", kind: .secondary, fullWidth: true, action: onOpenFile)
+                Button(Copy.copyResumeCommand) { model.copyLogbookResume(e) }
+                    .buttonStyle(WKButtonStyle(.secondary))
             }
         }
-        .padding(12)
-        .background(Tokens.Colors.surface)
-        .cornerRadius(Tokens.Radii.card)
-        .overlay(
-            RoundedRectangle(cornerRadius: Tokens.Radii.card)
-                .stroke(Tokens.Colors.border, lineWidth: 1)
-        )
+        .padding(.horizontal, 10)
+        .padding(.top, 10)
+        .padding(.bottom, 12)
+        .background(RoundedRectangle(cornerRadius: Tokens.Radii.card).fill(Tokens.Colors.rowSelected))
     }
 
-    private func cardField(label: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label)
-                .font(.system(size: Tokens.TypeScale.cardLabel, weight: .semibold))
-                .tracking(Tokens.TypeScale.cardLabel * Tokens.TypeScale.cardLabelTrackingEm)
-                .foregroundColor(Tokens.Colors.textMuted)
-            Text(value)
-                .font(.system(size: Tokens.TypeScale.bodySmall))
-                .foregroundColor(Tokens.Colors.textSecondary)
+    // MARK: Footer
+
+    private var footer: some View {
+        let entryDay = model.selectedLogbookEntry?.day(timeZone: model.timeZone) ?? model.logbookDate
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Button(entryDay == model.todayString ? Copy.openTodaysFile : Copy.openThisDaysFile) {
+                    Task { await model.openLogbookFile() }
+                }
+                .buttonStyle(WKButtonStyle(.link, height: nil))
+                Spacer(minLength: 0)
+                Button { model.toggleSearch() } label: {
+                    Text(Copy.searchDays(Tokens.Shortcuts.searchLogbook)).reportsFocus()
+                }
+                    .buttonStyle(.plain)
+                    .font(WKFont.ui(Tokens.TypeScale.bodySmall))
+                    .foregroundColor(Tokens.Colors.textDim)
+            }
+            Text(Copy.logbookRule(model.logbookAfterMinutes))
+                .font(WKFont.ui(Tokens.TypeScale.cardLabel))
+                .foregroundColor(Tokens.Colors.textDim)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        .padding(.horizontal, Tokens.Sizes.popoverPadding)
+        .padding(.top, 10)
+        .padding(.bottom, 12)
+        .overlay(alignment: .top) { Divider1() }
+        .padding(.top, 10)
     }
 }

@@ -1684,9 +1684,13 @@ mod tests {
             wayland: false,
             display: true,
         };
-        let tmux = file(json!({"program": "tmux", "tmux_pane": "%3"}));
+        let tmux = file(json!({"program": "tmux", "tmux_pane": "%3", "tty": "/dev/pts/4"}));
         assert!(can_jump(&tmux, &host(vec!["tmux"])));
         assert!(!can_jump(&tmux, &host(vec![])));
+        // With no recorded tty, tmux needs a fresh listing (RF-15b); a banner
+        // outlives any listing, so it gets no Jump.
+        let no_tty = file(json!({"program": "tmux", "tmux_pane": "%3"}));
+        assert!(!can_jump(&no_tty, &host(vec!["tmux"])));
         assert!(!can_jump(
             &file(json!({"program": "ghostty"})),
             &host(vec!["tmux"])

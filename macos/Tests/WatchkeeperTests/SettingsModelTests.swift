@@ -16,6 +16,8 @@ final class SettingsModelTests: XCTestCase {
         let snap = Snapshot(sessions: sessions, signals: NotificationFixtures.n1Signals(), problems: [])
         transport.snapshotValue = snap
         let appModel = AppModel(
+            pasteboard: FakePasteboard(),
+            system: FakeSystem(),
             snapshot: snap,
             now: now,
             agentReachable: true,

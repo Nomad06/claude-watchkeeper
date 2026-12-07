@@ -54,6 +54,12 @@ final class MockSettingsTransport: AgentTransport, @unchecked Sendable {
     func transcriptTail(sid: String, turns: Int) async throws -> [TranscriptTurn] { [] }
     func doctor() async throws -> [DoctorCheck] { [] }
     func ack(notificationID: String) async throws -> Bool { false }
+    func configGet(key: String) async throws -> String {
+        try lock.withLock {
+            guard let v = values[key] else { throw AgentClientError.serverError(code: "unknown_key", message: nil) }
+            return v
+        }
+    }
 
     func configList() async throws -> [SettingItem] {
         lock.withLock {

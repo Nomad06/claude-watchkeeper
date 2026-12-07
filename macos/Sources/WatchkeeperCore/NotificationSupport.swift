@@ -257,11 +257,26 @@ public enum StateTileRenderer {
             fg.setFill()
             NSBezierPath(roundedRect: glyphRect.insetBy(dx: 3, dy: 3), xRadius: 3, yRadius: 3).fill()
         case .done:
-            WatchkeeperIcons.drawCheckmark(in: glyphRect, color: fg)
+            drawCheckmark(in: glyphRect, color: fg)
         }
 
         NSGraphicsContext.restoreGraphicsState()
         return rep.representation(using: .png, properties: [:])
+    }
+
+    /// The done tile's check, on a 12-unit grid.
+    private static func drawCheckmark(in rect: CGRect, color: NSColor) {
+        color.setStroke()
+        let sx = rect.width / 12.0
+        let sy = rect.height / 12.0
+        let path = NSBezierPath()
+        path.lineWidth = 1.8 * min(sx, sy)
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+        path.move(to: CGPoint(x: rect.minX + 2.0 * sx, y: rect.maxY - 6.5 * sy))
+        path.line(to: CGPoint(x: rect.minX + 4.8 * sx, y: rect.maxY - 9.0 * sy))
+        path.line(to: CGPoint(x: rect.minX + 10.0 * sx, y: rect.maxY - 3.0 * sy))
+        path.stroke()
     }
 
     /// Bump when the tile drawing changes without a new app version.

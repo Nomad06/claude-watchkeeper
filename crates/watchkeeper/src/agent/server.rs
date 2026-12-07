@@ -76,6 +76,12 @@ pub fn serve() -> i32 {
 }
 
 /// `Some` with the locked file, `None` when another agent holds it.
+///
+/// A held lock means another agent once that agent answers `version`. Until
+/// then the lock is tried again for up to `LOCK_WAIT`: a killed agent's child
+/// that has not reached `exec` yet still shares the lock for a moment (on
+/// Linux a spawn forks first; close-on-exec acts only at `exec`). Past
+/// `LOCK_WAIT` a held lock counts as another agent, as before.
 fn take_lock(root: &Path) -> io::Result<Option<File>> {
     let f = std::fs::OpenOptions::new()
         .read(true)
@@ -84,16 +90,40 @@ fn take_lock(root: &Path) -> io::Result<Option<File>> {
         .truncate(false)
         .mode(0o600)
         .open(root.join("state/agent.lock"))?;
-    // SAFETY: flock on a descriptor this function owns.
+    let end = Instant::now() + LOCK_WAIT;
+    loop {
+        if try_lock(&f)? {
+            return Ok(Some(f));
+        }
+        if agent_answers(root) || Instant::now() >= end {
+            return Ok(None);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// How long a held lock that no agent answers for is tried again.
+const LOCK_WAIT: Duration = Duration::from_secs(2);
+/// How long the holder gets to answer one `version`.
+const PROBE: Duration = Duration::from_millis(200);
+
+/// True once the lock is ours; false while someone else holds it.
+fn try_lock(f: &File) -> io::Result<bool> {
+    // SAFETY: flock on a descriptor the caller owns.
     if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-        return Ok(Some(f));
+        return Ok(true);
     }
     let e = io::Error::last_os_error();
     if e.raw_os_error() == Some(libc::EWOULDBLOCK) {
-        Ok(None)
+        Ok(false)
     } else {
         Err(e)
     }
+}
+
+/// A live agent on `agent.sock`: any reply line counts, `busy` included.
+fn agent_answers(root: &Path) -> bool {
+    client::request(root, &json!({"op": "version"}), PROBE).is_some()
 }
 
 /// Removes the old socket, binds under `umask(077)` and sets mode 0600.

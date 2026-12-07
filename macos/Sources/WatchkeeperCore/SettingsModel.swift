@@ -250,7 +250,7 @@ public final class SettingsModel: ObservableObject {
         if chs.isEmpty {
             return "Ping right away, but no channel is on"
         }
-        return "Ping right away, " + chs.map(Format.channelWord).joined(separator: " and ")
+        return "Ping right away, " + chs.map(Copy.channelWord).joined(separator: " and ")
     }
 
     public func loadAll() async {

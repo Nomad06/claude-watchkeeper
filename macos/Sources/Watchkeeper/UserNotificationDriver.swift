@@ -197,12 +197,10 @@ final class UserNotificationDriver: NSObject, UNUserNotificationCenterDelegate {
             Task { await self.jumpShowingResult(sid: sid) }
         case .copyAttach(let sid):
             guard let current else { return }
-            Task {
-                await appModel?.copyAttachCommand(session: current)
-                self.show(.detail(sid: sid))
-            }
+            appModel?.copyAttach(current)
+            show(.detail(sid: sid))
         case .mute(let sid):
-            Task { await appModel?.toggleMute(sid: sid, currentMuted: false) }
+            Task { await appModel?.setMute(sid: sid, on: true) }
         case .detail(let sid):
             show(.detail(sid: sid))
         case .logbook:

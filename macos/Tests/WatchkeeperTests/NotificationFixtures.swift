@@ -95,6 +95,8 @@ enum NotificationFixtures {
     @MainActor
     static func makeSettingsFixture() throws -> (appModel: AppModel, settings: SettingsModel) {
         let appModel = AppModel(
+            pasteboard: FakePasteboard(),
+            system: FakeSystem(),
             snapshot: Snapshot(sessions: [docsSession(now: n1Now)], signals: n1Signals(), problems: []),
             now: n1Now,
             agentReachable: true,

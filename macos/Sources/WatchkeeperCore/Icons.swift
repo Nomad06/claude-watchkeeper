@@ -1,187 +1,166 @@
 import AppKit
 import SwiftUI
 
-/// Pure vector shapes matching `docs/design/icons/*.svg`.
-public enum WatchkeeperIcons {
-    /// Draws the 16x16 anchor glyph into the current graphics context inside `rect`.
-    public static func drawAnchor(in rect: CGRect, color: NSColor) {
-        color.setStroke()
-        let sx = rect.width / 16.0
-        let sy = rect.height / 16.0
-        let tx: (CGFloat) -> CGFloat = { rect.minX + $0 * sx }
-        // Flip Y for AppKit coordinates only when called from unflipped NSImage.
-        let ty: (CGFloat) -> CGFloat = { rect.maxY - $0 * sy }
+/// The icons of `docs/design/menubar` as paths in their own view box (y down), shared by the
+/// SwiftUI views and the status item image.
+public enum IconPaths {
+    /// `icons/anchor.svg`, 16 box.
+    public static let anchor: Path = {
+        var p = Path()
+        p.addEllipse(in: CGRect(x: 6.5, y: 1.4, width: 3, height: 3))
+        p.move(to: CGPoint(x: 8, y: 4.4))
+        p.addLine(to: CGPoint(x: 8, y: 14))
+        p.move(to: CGPoint(x: 5, y: 6.8))
+        p.addLine(to: CGPoint(x: 11, y: 6.8))
+        p.move(to: CGPoint(x: 2.8, y: 10.2))
+        p.addCurve(to: CGPoint(x: 8, y: 14), control1: CGPoint(x: 3.8, y: 12.6), control2: CGPoint(x: 5.8, y: 14))
+        p.addCurve(to: CGPoint(x: 13.2, y: 10.2), control1: CGPoint(x: 10.2, y: 14), control2: CGPoint(x: 12.2, y: 12.6))
+        return p
+    }()
 
-        let lineWidth = 1.4 * min(sx, sy)
-
-        let ring = NSBezierPath(
-            ovalIn: CGRect(
-                x: tx(8.0 - 1.5),
-                y: ty(2.9 + 1.5),
-                width: 3.0 * sx,
-                height: 3.0 * sy
-            )
-        )
-        ring.lineWidth = lineWidth
-        ring.stroke()
-
-        let stem = NSBezierPath()
-        stem.lineWidth = lineWidth
-        stem.lineCapStyle = .round
-        stem.lineJoinStyle = .round
-        stem.move(to: CGPoint(x: tx(8.0), y: ty(4.4)))
-        stem.line(to: CGPoint(x: tx(8.0), y: ty(14.0)))
-        stem.move(to: CGPoint(x: tx(5.0), y: ty(6.8)))
-        stem.line(to: CGPoint(x: tx(11.0), y: ty(6.8)))
-        stem.stroke()
-
-        // M2.8 10.2 c 1 2.4 3 3.8 5.2 3.8 s 4.2 -1.4 5.2 -3.8
-        // In SVG coordinates: p0=(2.8,10.2), c1=(3.8,12.6), c2=(5.8,14.0), p1=(8.0,14.0),
-        // mirrored s-curve c3=(10.2,14.0), c4=(12.2,12.6), p2=(13.2,10.2).
-        let flukes = NSBezierPath()
-        flukes.lineWidth = lineWidth
-        flukes.lineCapStyle = .round
-        flukes.lineJoinStyle = .round
-        flukes.move(to: CGPoint(x: tx(2.8), y: ty(10.2)))
-        flukes.curve(
-            to: CGPoint(x: tx(8.0), y: ty(14.0)),
-            controlPoint1: CGPoint(x: tx(3.8), y: ty(12.6)),
-            controlPoint2: CGPoint(x: tx(5.8), y: ty(14.0))
-        )
-        flukes.curve(
-            to: CGPoint(x: tx(13.2), y: ty(10.2)),
-            controlPoint1: CGPoint(x: tx(10.2), y: ty(14.0)),
-            controlPoint2: CGPoint(x: tx(12.2), y: ty(12.6))
-        )
-        flukes.stroke()
+    /// The bell's clapper, shared by the bell and the bell with a slash.
+    private static func clapper(_ p: inout Path) {
+        p.move(to: CGPoint(x: 6.6, y: 13.5))
+        p.addQuadCurve(to: CGPoint(x: 9.4, y: 13.5), control: CGPoint(x: 8, y: 15.42))
     }
 
-    public static func drawCheckmark(in rect: CGRect, color: NSColor) {
-        color.setStroke()
-        let sx = rect.width / 12.0
-        let sy = rect.height / 12.0
-        let path = NSBezierPath()
-        path.lineWidth = 1.8 * min(sx, sy)
-        path.lineCapStyle = .round
-        path.lineJoinStyle = .round
-        path.move(to: CGPoint(x: rect.minX + 2.0 * sx, y: rect.maxY - 6.5 * sy))
-        path.line(to: CGPoint(x: rect.minX + 4.8 * sx, y: rect.maxY - 9.0 * sy))
-        path.line(to: CGPoint(x: rect.minX + 10.0 * sx, y: rect.maxY - 3.0 * sy))
-        path.stroke()
+    /// `M4.5 6.5a3.5 3.5 0 0 1 7 0V9.5l1.5 2H3l1.5-2z M6.6 13.5a1.5 1.5 0 0 0 2.8 0`, 16 box.
+    public static let bell: Path = {
+        var p = Path()
+        p.move(to: CGPoint(x: 4.5, y: 6.5))
+        p.addArc(center: CGPoint(x: 8, y: 6.5), radius: 3.5, startAngle: .degrees(180), endAngle: .degrees(360), clockwise: false)
+        p.addLine(to: CGPoint(x: 11.5, y: 9.5))
+        p.addLine(to: CGPoint(x: 13, y: 11.5))
+        p.addLine(to: CGPoint(x: 3, y: 11.5))
+        p.addLine(to: CGPoint(x: 4.5, y: 9.5))
+        p.closeSubpath()
+        clapper(&p)
+        return p
+    }()
+
+    /// `M4.5 6.5a3.5 3.5 0 0 1 6.2-2.2M11.5 7v2.5l1.5 2H4.6M6.6 13.5a1.5 1.5 0 0 0 2.8 0M2 2l12 12`.
+    public static let bellSlash: Path = {
+        var p = Path()
+        p.move(to: CGPoint(x: 4.5, y: 6.5))
+        p.addArc(center: CGPoint(x: 8, y: 6.5), radius: 3.5, startAngle: .degrees(180), endAngle: .degrees(320.83), clockwise: false)
+        p.move(to: CGPoint(x: 11.5, y: 7))
+        p.addLine(to: CGPoint(x: 11.5, y: 9.5))
+        p.addLine(to: CGPoint(x: 13, y: 11.5))
+        p.addLine(to: CGPoint(x: 4.6, y: 11.5))
+        clapper(&p)
+        p.move(to: CGPoint(x: 2, y: 2))
+        p.addLine(to: CGPoint(x: 14, y: 14))
+        return p
+    }()
+
+    /// `M13 9.5A5.5 5.5 0 0 1 6.5 3a5.5 5.5 0 1 0 6.5 6.5z`, 16 box.
+    public static let moon: Path = {
+        var p = Path()
+        p.move(to: CGPoint(x: 13, y: 9.5))
+        p.addArc(center: CGPoint(x: 11.886, y: 4.114), radius: 5.5, startAngle: .degrees(78.31), endAngle: .degrees(191.69), clockwise: false)
+        p.addArc(center: CGPoint(x: 7.614, y: 8.386), radius: 5.5, startAngle: .degrees(258.31), endAngle: .degrees(11.69), clockwise: true)
+        p.closeSubpath()
+        return p
+    }()
+
+    /// `M2 6.5 4.8 9 10 3`, 12 box.
+    public static let check: Path = {
+        var p = Path()
+        p.move(to: CGPoint(x: 2, y: 6.5))
+        p.addLine(to: CGPoint(x: 4.8, y: 9))
+        p.addLine(to: CGPoint(x: 10, y: 3))
+        return p
+    }()
+
+    /// `M6 1.5 11 10.5H1z`, 12 box.
+    public static let triangle: Path = {
+        var p = Path()
+        p.move(to: CGPoint(x: 6, y: 1.5))
+        p.addLine(to: CGPoint(x: 11, y: 10.5))
+        p.addLine(to: CGPoint(x: 1, y: 10.5))
+        p.closeSubpath()
+        return p
+    }()
+
+    /// `m15 6-6 6 6 6` (left) and `m9 6 6 6-6 6` (right), 24 box.
+    public static func chevron(left: Bool) -> Path {
+        var p = Path()
+        if left {
+            p.move(to: CGPoint(x: 15, y: 6))
+            p.addLine(to: CGPoint(x: 9, y: 12))
+            p.addLine(to: CGPoint(x: 15, y: 18))
+        } else {
+            p.move(to: CGPoint(x: 9, y: 6))
+            p.addLine(to: CGPoint(x: 15, y: 12))
+            p.addLine(to: CGPoint(x: 9, y: 18))
+        }
+        return p
     }
 
-    public static func drawMoon(in rect: CGRect, color: NSColor) {
-        color.setFill()
-        let inset = rect.insetBy(dx: 1.5, dy: 1.5)
-        let path = NSBezierPath()
-        let cx = inset.midX
-        let cy = inset.midY
-        let r = min(inset.width, inset.height) / 2.0
-        path.appendArc(
-            withCenter: CGPoint(x: cx, y: cy),
-            radius: r,
-            startAngle: 55,
-            endAngle: 315,
-            clockwise: false
-        )
-        path.appendArc(
-            withCenter: CGPoint(x: cx + r * 0.45, y: cy + r * 0.2),
-            radius: r * 0.78,
-            startAngle: 300,
-            endAngle: 70,
-            clockwise: true
-        )
-        path.close()
-        path.fill()
-    }
-
-    public static func drawBellSlash(in rect: CGRect, color: NSColor) {
-        color.setStroke()
-        let sx = rect.width / 12.0
-        let sy = rect.height / 12.0
-        let px: (CGFloat) -> CGFloat = { rect.minX + $0 * sx }
-        let py: (CGFloat) -> CGFloat = { rect.maxY - $0 * sy }
-
-        let bell = NSBezierPath()
-        bell.lineWidth = 1.3 * min(sx, sy)
-        bell.lineCapStyle = .round
-        bell.lineJoinStyle = .round
-        bell.move(to: CGPoint(x: px(2.5), y: py(8.5)))
-        bell.line(to: CGPoint(x: px(3.4), y: py(5.0)))
-        bell.curve(
-            to: CGPoint(x: px(6.0), y: py(2.2)),
-            controlPoint1: CGPoint(x: px(3.5), y: py(3.2)),
-            controlPoint2: CGPoint(x: px(4.6), y: py(2.2))
-        )
-        bell.curve(
-            to: CGPoint(x: px(8.6), y: py(5.0)),
-            controlPoint1: CGPoint(x: px(7.4), y: py(2.2)),
-            controlPoint2: CGPoint(x: px(8.5), y: py(3.2))
-        )
-        bell.line(to: CGPoint(x: px(9.5), y: py(8.5)))
-        bell.line(to: CGPoint(x: px(2.5), y: py(8.5)))
-        bell.stroke()
-
-        let slash = NSBezierPath()
-        slash.lineWidth = 1.4 * min(sx, sy)
-        slash.lineCapStyle = .round
-        slash.move(to: CGPoint(x: px(2.0), y: py(10.0)))
-        slash.line(to: CGPoint(x: px(10.0), y: py(2.0)))
-        slash.stroke()
-    }
+    /// The settings sliders, 24 box.
+    public static let sliders: Path = {
+        var p = Path()
+        let lines: [(CGFloat, CGFloat, CGFloat, CGFloat)] = [
+            (4, 21, 4, 14), (4, 10, 4, 3), (12, 21, 12, 12), (12, 8, 12, 3),
+            (20, 21, 20, 16), (20, 12, 20, 3), (1, 14, 7, 14), (9, 8, 15, 8), (17, 16, 23, 16),
+        ]
+        for (x1, y1, x2, y2) in lines {
+            p.move(to: CGPoint(x: x1, y: y1))
+            p.addLine(to: CGPoint(x: x2, y: y2))
+        }
+        return p
+    }()
 }
 
-/// SwiftUI 16x16 Anchor shape matching `docs/design/icons/anchor.svg`.
-public struct AnchorShape: Shape {
-    public init() {}
+/// A design icon at a given size: the path scaled from its view box and stroked with the
+/// design's stroke width (scaled too, as an SVG does).
+public struct StrokeIcon: View {
+    let path: Path
+    let box: CGFloat
+    let size: CGFloat
+    let lineWidth: CGFloat
+    let color: Color
 
-    public func path(in rect: CGRect) -> Path {
-        let sx = rect.width / 16.0
-        let sy = rect.height / 16.0
-        let pt: (CGFloat, CGFloat) -> CGPoint = { x, y in
-            CGPoint(x: rect.minX + x * sx, y: rect.minY + y * sy)
-        }
-        var p = Path()
-        p.addEllipse(in: CGRect(
-            x: rect.minX + (8.0 - 1.5) * sx,
-            y: rect.minY + (2.9 - 1.5) * sy,
-            width: 3.0 * sx,
-            height: 3.0 * sy
-        ))
-        p.move(to: pt(8.0, 4.4))
-        p.addLine(to: pt(8.0, 14.0))
-        p.move(to: pt(5.0, 6.8))
-        p.addLine(to: pt(11.0, 6.8))
-        p.move(to: pt(2.8, 10.2))
-        p.addCurve(to: pt(8.0, 14.0), control1: pt(3.8, 12.6), control2: pt(5.8, 14.0))
-        p.addCurve(to: pt(13.2, 10.2), control1: pt(10.2, 14.0), control2: pt(12.2, 12.6))
-        return p
+    public init(_ path: Path, box: CGFloat, size: CGFloat, lineWidth: CGFloat, color: Color) {
+        self.path = path
+        self.box = box
+        self.size = size
+        self.lineWidth = lineWidth
+        self.color = color
+    }
+
+    public var body: some View {
+        let s = size / box
+        path.applying(CGAffineTransform(scaleX: s, y: s))
+            .stroke(color, style: StrokeStyle(lineWidth: lineWidth * s, lineCap: .round, lineJoin: .round))
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
     }
 }
 
 public struct AnchorIcon: View {
     public var size: CGFloat
     public var color: Color
+    public var lineWidth: CGFloat
 
-    public init(size: CGFloat = Tokens.Sizes.menuBarIcon, color: Color = Tokens.Colors.text) {
+    public init(size: CGFloat = Tokens.Sizes.menuBarIcon, color: Color = Tokens.Colors.accent, lineWidth: CGFloat = 1.5) {
         self.size = size
         self.color = color
+        self.lineWidth = lineWidth
     }
 
     public var body: some View {
-        AnchorShape()
-            .stroke(color, style: StrokeStyle(lineWidth: 1.4 * (size / 16.0), lineCap: .round, lineJoin: .round))
-            .frame(width: size, height: size)
+        StrokeIcon(IconPaths.anchor, box: 16, size: size, lineWidth: lineWidth, color: color)
     }
 }
 
-/// SwiftUI 12x12 state glyph matching `docs/design/icons/state-*.svg`.
+/// The 12-box state glyphs of `m2` (`docs/design/icons/state-*.svg`).
 public struct StateGlyphView: View {
     public let state: SessionState
     public var size: CGFloat
     public var animate: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var pulsing = false
+    @State private var dimmed = false
 
     public init(state: SessionState, size: CGFloat = Tokens.Sizes.stateGlyph, animate: Bool = true) {
         self.state = state
@@ -190,35 +169,29 @@ public struct StateGlyphView: View {
     }
 
     public var body: some View {
-        let sx = size / 12.0
+        let s = size / 12
         Group {
             switch state {
             case .needsYou:
-                TriangleShape()
-                    .fill(Tokens.Colors.stateNeedsYou)
+                IconPaths.triangle.applying(CGAffineTransform(scaleX: s, y: s)).fill(Tokens.Colors.stateNeedsYou)
             case .blocked:
-                RoundedRectangle(cornerRadius: 1.0 * sx)
+                Path(roundedRect: CGRect(x: 2 * s, y: 2 * s, width: 8 * s, height: 8 * s), cornerRadius: 1 * s)
                     .fill(Tokens.Colors.stateBlocked)
-                    .padding(2.0 * sx)
             case .done:
-                CheckmarkShape()
-                    .stroke(
-                        Tokens.Colors.stateDone,
-                        style: StrokeStyle(lineWidth: 2.0 * sx, lineCap: .round, lineJoin: .round)
-                    )
+                IconPaths.check.applying(CGAffineTransform(scaleX: s, y: s))
+                    .stroke(Tokens.Colors.stateDone, style: StrokeStyle(lineWidth: 2 * s, lineCap: .round, lineJoin: .round))
             case .idle:
-                Circle()
-                    .strokeBorder(Tokens.Colors.stateIdle, lineWidth: 1.6 * sx)
-                    .padding(1.2 * sx)
+                Path(ellipseIn: CGRect(x: 2 * s, y: 2 * s, width: 8 * s, height: 8 * s))
+                    .stroke(Tokens.Colors.stateIdle, lineWidth: 1.6 * s)
             case .working:
-                Circle()
+                // `m2`: the working dot pulses, opacity 1 to 0.35 over 1.6 s.
+                Path(ellipseIn: CGRect(x: 2 * s, y: 2 * s, width: 8 * s, height: 8 * s))
                     .fill(Tokens.Colors.stateWorking)
-                    .padding(2.0 * sx)
-                    .opacity(animate && !reduceMotion && pulsing ? 0.45 : 1.0)
+                    .opacity(dimmed ? 0.35 : 1)
                     .onAppear {
                         guard animate, !reduceMotion else { return }
-                        withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) {
-                            pulsing = true
+                        withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) {
+                            dimmed = true
                         }
                     }
             }
@@ -228,27 +201,20 @@ public struct StateGlyphView: View {
     }
 }
 
-private struct TriangleShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        let sx = rect.width / 12.0
-        let sy = rect.height / 12.0
-        var p = Path()
-        p.move(to: CGPoint(x: rect.minX + 6.0 * sx, y: rect.minY + 1.5 * sy))
-        p.addLine(to: CGPoint(x: rect.minX + 11.0 * sx, y: rect.minY + 10.5 * sy))
-        p.addLine(to: CGPoint(x: rect.minX + 1.0 * sx, y: rect.minY + 10.5 * sy))
-        p.closeSubpath()
-        return p
-    }
-}
-
-private struct CheckmarkShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        let sx = rect.width / 12.0
-        let sy = rect.height / 12.0
-        var p = Path()
-        p.move(to: CGPoint(x: rect.minX + 2.0 * sx, y: rect.minY + 6.5 * sy))
-        p.addLine(to: CGPoint(x: rect.minX + 4.8 * sx, y: rect.minY + 9.0 * sy))
-        p.addLine(to: CGPoint(x: rect.minX + 10.0 * sx, y: rect.minY + 3.0 * sy))
-        return p
+/// Draws the design paths into an AppKit image (the status item), whose y axis points up.
+public enum IconDrawing {
+    public static func stroke(_ path: Path, box: CGFloat, in rect: CGRect, lineWidth: CGFloat, color: NSColor) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let s = rect.width / box
+        ctx.saveGState()
+        ctx.translateBy(x: rect.minX, y: rect.maxY)
+        ctx.scaleBy(x: s, y: -s)
+        ctx.addPath(path.cgPath)
+        ctx.setStrokeColor(color.cgColor)
+        ctx.setLineWidth(lineWidth)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        ctx.strokePath()
+        ctx.restoreGState()
     }
 }
