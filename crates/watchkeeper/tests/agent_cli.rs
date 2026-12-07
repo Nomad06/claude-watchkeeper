@@ -110,6 +110,13 @@ impl Conn {
         writeln!(self.w, "{v}").unwrap();
     }
 
+    /// `send` that may fail: false when the agent has closed the connection
+    /// already (an over-cap one gets `busy` and is closed at once, so the
+    /// write can meet a broken pipe).
+    fn try_send(&mut self, v: &Value) -> bool {
+        writeln!(self.w, "{v}").is_ok()
+    }
+
     /// One reply or event line; `None` at EOF, on an error or after `limit`.
     fn read(&mut self, limit: Duration) -> Option<Value> {
         // macOS refuses (EINVAL) once the peer has closed; the read then sees EOF.
@@ -577,17 +584,17 @@ fn connection_cap() {
     let mut open = Vec::new();
     for i in 0..16 {
         // A closed connection may still count for a moment: retry briefly.
+        // The agent may close that over-cap one before our write lands.
         let c = (0..50)
             .find_map(|_| {
                 let mut c = Conn::open(&a.data());
-                c.send(&json!({"op": "version", "id": i}));
-                match c.read(t) {
-                    Some(v) if v["id"] == i => Some(c),
-                    _ => {
-                        std::thread::sleep(Duration::from_millis(20));
-                        None
-                    }
+                if c.try_send(&json!({"op": "version", "id": i}))
+                    && c.read(t).is_some_and(|v| v["id"] == i)
+                {
+                    return Some(c);
                 }
+                std::thread::sleep(Duration::from_millis(20));
+                None
             })
             .expect("16 connections");
         open.push(c);
@@ -598,8 +605,7 @@ fn connection_cap() {
     drop(open.pop());
     let back = wait_until(Duration::from_secs(2), || {
         let mut c = Conn::open(&a.data());
-        c.send(&json!({"op": "version", "id": 99}));
-        c.read(t).is_some_and(|v| v["id"] == 99)
+        c.try_send(&json!({"op": "version", "id": 99})) && c.read(t).is_some_and(|v| v["id"] == 99)
     });
     assert!(back);
 }
