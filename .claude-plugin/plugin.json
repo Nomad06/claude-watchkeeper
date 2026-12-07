@@ -1,6 +1,6 @@
 {
   "name": "watchkeeper",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "description": "Keeps track of all your Claude Code sessions: what each one is for, and which ones need you. Works with the macOS menu bar.",
   "author": { "name": "Nomad06", "url": "https://github.com/Nomad06" },
   "homepage": "https://github.com/Nomad06/claude-watchkeeper",

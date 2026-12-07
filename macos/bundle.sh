@@ -39,9 +39,12 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Watchkeeper"
 chmod +x "$APP/Contents/MacOS/Watchkeeper"
 
-VERSION="0.1.0"
-if [ -f "$ROOT/Cargo.toml" ]; then
-  v=$(sed -nE 's/^version = "([^"]+)"/\1/p' "$ROOT/Cargo.toml" | head -n1 || true)
+VERSION="1.0.0"
+if [ -f "$ROOT/crates/watchkeeper/Cargo.toml" ]; then
+  v=$(sed -nE 's/^version = "([^"]+)"/\1/p' "$ROOT/crates/watchkeeper/Cargo.toml" | head -n1 || true)
+  [ -n "$v" ] && VERSION="$v"
+elif [ -f "$ROOT/.claude-plugin/plugin.json" ]; then
+  v=$(sed -nE 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' "$ROOT/.claude-plugin/plugin.json" | head -n1 || true)
   [ -n "$v" ] && VERSION="$v"
 fi
 
