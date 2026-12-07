@@ -12,7 +12,7 @@ use wk_tui::state::{AppState, Tab};
 use wk_tui::tokens::{self, ColorMode};
 use wk_tui::{buffer_to_string, render_to_buffer};
 
-const NOW: i64 = 1_764_858_728; // 2025-12-04 14:32:08 UTC
+const NOW: i64 = 1_796_394_728; // Fri 2026-12-04 14:32:08 UTC (the design day)
 
 #[allow(clippy::too_many_arguments)]
 fn session(
@@ -271,7 +271,7 @@ fn design_state() -> AppState {
             at: Some(NOW - 12 * 60),
         },
     ];
-    st.logbook_path = "~/.claude/watchkeeper/logbook/2025-12-04.md".into();
+    st.logbook_path = "~/.claude/watchkeeper/logbook/2026-12-04.md".into();
     st.logbook_entries = vec![
         LogbookEntryItem {
             sid: "6f1c2a9e".into(),
@@ -309,85 +309,85 @@ fn design_state() -> AppState {
     ];
     st.logbook_range = vec![
         LogbookDayItem {
-            date: "2025-11-21".into(),
+            date: "2026-11-21".into(),
             entries: 0,
             done: 0,
             open: 0,
         },
         LogbookDayItem {
-            date: "2025-11-22".into(),
+            date: "2026-11-22".into(),
             entries: 0,
             done: 0,
             open: 0,
         },
         LogbookDayItem {
-            date: "2025-11-23".into(),
+            date: "2026-11-23".into(),
             entries: 2,
             done: 2,
             open: 0,
         },
         LogbookDayItem {
-            date: "2025-11-24".into(),
+            date: "2026-11-24".into(),
             entries: 3,
             done: 2,
             open: 1,
         },
         LogbookDayItem {
-            date: "2025-11-25".into(),
+            date: "2026-11-25".into(),
             entries: 1,
             done: 1,
             open: 0,
         },
         LogbookDayItem {
-            date: "2025-11-26".into(),
+            date: "2026-11-26".into(),
             entries: 4,
             done: 3,
             open: 1,
         },
         LogbookDayItem {
-            date: "2025-11-27".into(),
+            date: "2026-11-27".into(),
             entries: 2,
             done: 2,
             open: 0,
         },
         LogbookDayItem {
-            date: "2025-11-28".into(),
+            date: "2026-11-28".into(),
             entries: 0,
             done: 0,
             open: 0,
         },
         LogbookDayItem {
-            date: "2025-11-29".into(),
+            date: "2026-11-29".into(),
             entries: 1,
             done: 1,
             open: 0,
         },
         LogbookDayItem {
-            date: "2025-11-30".into(),
+            date: "2026-11-30".into(),
             entries: 3,
             done: 3,
             open: 0,
         },
         LogbookDayItem {
-            date: "2025-12-01".into(),
+            date: "2026-12-01".into(),
             entries: 5,
             done: 4,
             open: 1,
         },
         LogbookDayItem {
-            date: "2025-12-02".into(),
+            date: "2026-12-02".into(),
             entries: 2,
             done: 2,
             open: 0,
         },
         LogbookDayItem {
-            date: "2025-12-03".into(),
+            date: "2026-12-03".into(),
             entries: 3,
             done: 2,
             open: 1,
         },
         LogbookDayItem {
-            date: "2025-12-04".into(),
+            date: "2026-12-04".into(),
             entries: 6,
             done: 4,
             open: 2,
@@ -591,4 +591,23 @@ fn live_source_falls_back_to_files() {
     drop(live);
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn screen_text(state: &AppState, width: u16, height: u16) -> String {
+    buffer_to_string(&render_to_buffer(
+        state,
+        width,
+        height,
+        ColorMode::TrueColor,
+    ))
+}
+
+#[test]
+fn logbook_fixture_uses_the_design_day() {
+    let mut st = design_state();
+    st.tab = Tab::Logbook;
+    let text = screen_text(&st, 164, 34);
+    assert!(text.contains("◀ Thu 3 Dec"), "{text}");
+    assert!(text.contains("Fri 4 Dec · today"), "{text}");
+    assert!(text.contains("logbook/2026-12-04.md"), "{text}");
 }
