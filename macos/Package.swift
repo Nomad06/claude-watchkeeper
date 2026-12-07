@@ -18,6 +18,11 @@ let package = Package(
             dependencies: ["WatchkeeperCore"],
             path: "Sources/Watchkeeper"
         ),
+        // The M4 memory baseline: an empty status-item app (see measure-rss.sh). Not shipped.
+        .executableTarget(
+            name: "WatchkeeperBaseline",
+            path: "Sources/WatchkeeperBaseline"
+        ),
         .testTarget(
             name: "WatchkeeperTests",
             dependencies: ["WatchkeeperCore"],
