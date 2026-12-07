@@ -93,11 +93,11 @@ A Slack app with a bot token. Buttons work through Socket Mode, which the agent 
 
 Button `Mute this session` mutes that session's pings, like `m` in the terminal app. It is the only Slack button. Slack can never reply to a session or approve a command.
 
-The button works only while the agent's Socket Mode connection is up, so (M8) it is posted only when that connection has said hello and the session takes one (first ping and blocked, never permission or finished). Otherwise the message goes out without it. Its value is a random token that the agent maps back to the session through its own `slack_posted` event; the session id never goes to Slack.
+The button works only while the agent's Socket Mode connection is up, so (M8) it is posted only when that connection has said hello, and only on the needs you and blocked first pings (never on a permission prompt or a finish). Otherwise the message goes out without it. Its value is a random token that the agent maps back to the session through its own `slack_posted` event; the session id never goes to Slack.
 
-When the answered edit or the daily summary fails, the agent tries again 5 minutes later, 3 tries in all. The daily summary counts ended sessions as done, and leaves out a folder whose rule is `never` or whose rule's channels leave out Slack.
+When the answered edit, its thread reply or the daily summary fails, the agent tries the failed part again 5 minutes later, 3 tries in all; the chip and the reply still show the answer's time and wait. The daily summary counts ended sessions as done, and leaves out a folder whose rule is `never` or whose rule's channels leave out Slack.
 
-In app mode the webhook link, if there is one, stays: the bash timers (no agent running) still send through it in webhook form. `doctor` reports both.
+In app mode the webhook link, if there is one, stays: the bash timers (no agent running) still send through it in webhook form. A failed app setup keeps it too, and Slack stays in webhook mode. `doctor` reports both.
 
 Slack never receives prompts, the transcript, code, paths, or anything else not listed above. The context line names the terminal tab only (for example `In iTerm2 tab 3`), never a path.
 
