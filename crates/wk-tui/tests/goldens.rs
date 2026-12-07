@@ -226,6 +226,7 @@ fn design_state() -> AppState {
 
     let mut st = AppState::new(NOW, Some(0));
     st.home_dir = Some("/Users/you".into());
+    st.config_path = "/Users/you/.claude/watchkeeper/config".into();
     st.is_mac = true;
     st.connected = true;
     st.data = AppData {
@@ -347,7 +348,6 @@ fn design_state() -> AppState {
         },
     ];
     st.settings_selected = 3; // notify_after
-    st.quiet_hours = "22-8".into();
     st.doctor_checked_at = Some(NOW - 60);
     st.doctor_checks = vec![
         DoctorCheckItem {
@@ -1681,6 +1681,24 @@ fn key_bars_carry_the_designs_words() {
 }
 
 /// Rule 3: a key that can't work for this session right now isn't shown.
+/// I11: `quiet_hours` reads through `settings::parse_quiet`, so the spec's
+/// `22:00-08:00` form shows like `22-8`.
+#[test]
+fn quiet_hours_read_both_forms() {
+    for v in ["22-8", "22:00-08:00"] {
+        let mut st = design_state();
+        st.tab = Tab::Signals;
+        let mut list = st.settings.clone();
+        list.iter_mut()
+            .find(|s| s.key == "quiet_hours")
+            .unwrap()
+            .value = v.into();
+        st.apply_source(SourceEvent::Settings(list));
+        let text = buffer_to_string(&render_to_buffer(&st, 164, 34, ColorMode::NoColor));
+        assert!(text.contains("quiet hours  22:00 → 08:00"), "{v}:\n{text}");
+    }
+}
+
 #[test]
 fn keys_that_cannot_work_are_not_shown() {
     let mut st = design_state();

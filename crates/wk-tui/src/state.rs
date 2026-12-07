@@ -8,7 +8,19 @@ use crate::model::{
 use crate::source::{SourceCmd, SourceEvent};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::collections::BTreeMap;
+use wk_core::config::Config;
 use wk_core::fmt::age;
+use wk_core::{settings, steps};
+
+/// A setting's default, from the registry.
+fn default_str(key: &str) -> &'static str {
+    settings::find(key).map_or("", |s| s.default)
+}
+
+/// A number setting's default, from the registry.
+fn default_num(key: &str) -> u64 {
+    default_str(key).parse().unwrap_or(0)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -104,11 +116,6 @@ pub struct AppState {
     pub signals_channel_idx: usize,
     pub palette_query: String,
     pub palette_selected: usize,
-    pub notify_sound: String,
-    pub notify_detail: String,
-    pub notify_done: bool,
-    pub quiet_hours: String,
-    pub notify_steps_display: Vec<u64>,
     pub mode: InputMode,
     pub connected: bool,
     pub now: i64,
@@ -159,11 +166,11 @@ impl AppState {
             logbook_selected: 0,
             logbook_filter: String::new(),
             logbook_path: String::new(),
-            logbook_days: 30,
-            logbook_after: 60,
+            logbook_days: default_num("logbook_days"),
+            logbook_after: default_num("logbook_after"),
             settings: Vec::new(),
             settings_selected: 0,
-            config_path: "~/.claude/watchkeeper/config".to_string(),
+            config_path: String::new(),
             edit_draft: String::new(),
             edit_error: None,
             doctor_checked_at: None,
@@ -173,11 +180,6 @@ impl AppState {
             signals_channel_idx: 0,
             palette_query: String::new(),
             palette_selected: 0,
-            notify_sound: "Glass".to_string(),
-            notify_detail: "mission".to_string(),
-            notify_done: false,
-            quiet_hours: String::new(),
-            notify_steps_display: vec![10, 30, 90],
             mode: InputMode::Normal,
             connected: false,
             now,
@@ -186,7 +188,7 @@ impl AppState {
             is_mac: cfg!(target_os = "macos"),
             toast: None,
             should_quit: false,
-            stale_minutes: 15,
+            stale_minutes: default_num("stale_minutes"),
             preview: None,
             preview_seen: None,
             preview_asked: None,
@@ -307,7 +309,6 @@ impl AppState {
             }
             SourceEvent::Settings(list) => {
                 self.settings = list;
-                self.sync_settings_cache();
                 self.clamp_selections();
             }
             SourceEvent::Doctor { checked_at, checks } => {
@@ -344,60 +345,51 @@ impl AppState {
                 changed: false,
             });
         }
-        self.sync_settings_cache();
     }
 
-    fn sync_settings_cache(&mut self) {
-        let get = |k: &str| {
-            self.settings
-                .iter()
-                .find(|s| s.key == k)
-                .map(|s| s.value.as_str())
-        };
-        if let Some(v) = get("notify_sound") {
-            self.notify_sound = if v.is_empty() { "Glass" } else { v }.to_string();
-        }
-        if let Some(v) = get("notify_detail") {
-            self.notify_detail = if v == "minimal" { "minimal" } else { "mission" }.to_string();
-        }
-        if let Some(v) = get("notify_done") {
-            self.notify_done = v == "1";
-        }
-        if let Some(v) = get("quiet_hours") {
-            self.quiet_hours = v.to_string();
-        }
-        let mut mins = Vec::new();
-        if let Some(raw_steps) = get("notify_steps") {
-            for part in raw_steps.split(',') {
-                if let Some((m, _)) = part.split_once(':') {
-                    if let Ok(n) = m.trim().parse::<u64>() {
-                        if n > 0 && !mins.contains(&n) {
-                            mins.push(n);
-                        }
-                    }
-                }
-            }
-        }
-        if mins.is_empty() {
-            if let Some(after) = get("notify_after").and_then(|v| v.parse::<u64>().ok()) {
-                if after > 0 {
-                    mins.push(after);
-                }
-            }
-            if let Some(rep) = get("notify_repeat") {
-                for p in rep.split(',') {
-                    if let Ok(n) = p.trim().parse::<u64>() {
-                        if n > 0 && !mins.contains(&n) {
-                            mins.push(n);
-                        }
-                    }
-                }
-            }
-        }
-        if !mins.is_empty() {
-            mins.sort_unstable();
-            self.notify_steps_display = mins;
-        }
+    /// The settings as the config file has them, read by wk_core's parsers.
+    /// Until the list loads, every value is its default.
+    fn config(&self) -> Config {
+        let text: String = self
+            .settings
+            .iter()
+            .map(|s| format!("{}={}\n", s.key, s.value))
+            .collect();
+        Config::parse(&text)
+    }
+
+    /// `notify_sound`, else its default.
+    pub fn notify_sound(&self) -> String {
+        self.config()
+            .get("notify_sound")
+            .unwrap_or(default_str("notify_sound"))
+            .to_string()
+    }
+
+    /// `notify_detail=minimal`, as the agent reads it for the Slack body.
+    pub fn notify_minimal(&self) -> bool {
+        self.config().get("notify_detail") == Some("minimal")
+    }
+
+    /// `notify_done=1`, as the scheduler reads it.
+    pub fn notify_done(&self) -> bool {
+        self.config().get("notify_done") == Some("1")
+    }
+
+    /// The quiet hours `(from, to)`, or `None` when there are none.
+    pub fn quiet_hours(&self) -> Option<(u32, u32)> {
+        self.config()
+            .get("quiet_hours")
+            .and_then(settings::parse_quiet)
+    }
+
+    /// The minutes of the pings a waiting session gets, as the scheduler
+    /// plans them (`steps::for_folder` without a folder rule).
+    pub fn ping_minutes(&self) -> Vec<u64> {
+        steps::for_folder(&self.config(), None)
+            .iter()
+            .map(|s| s.minutes)
+            .collect()
     }
 
     pub fn filtered_sessions(&self) -> Vec<SessionItem> {
@@ -1209,7 +1201,7 @@ impl AppState {
                     })];
                 }
                 SignalsFocus::Limits => {
-                    let next = if self.notify_detail == "minimal" {
+                    let next = if self.notify_minimal() {
                         "mission"
                     } else {
                         "minimal"
@@ -1227,7 +1219,7 @@ impl AppState {
                 }
             }
             KeyCode::Char('d') => {
-                let next = if self.notify_done { "0" } else { "1" };
+                let next = if self.notify_done() { "0" } else { "1" };
                 return vec![Action::Source(SourceCmd::ConfigSet {
                     key: "notify_done".to_string(),
                     value: next.to_string(),
@@ -1309,6 +1301,7 @@ mod tests {
     fn sample_state() -> AppState {
         let mut st = AppState::new(1_764_847_920, Some(0));
         st.connected = true;
+        st.config_path = "~/.claude/watchkeeper/config".into();
         st.logbook_path = "/tmp/logbook/2025-12-04.md".into();
         st.settings = vec![
             SettingItem {
@@ -1438,13 +1431,48 @@ mod tests {
     fn toggles_flip_only_after_the_save_comes_back() {
         let mut st = sample_state();
         st.handle_key(key(KeyCode::Char('3')));
-        let before = (st.notify_done, st.notify_detail.clone());
+        let before = (st.notify_done(), st.notify_minimal());
         st.handle_key(key(KeyCode::Char('d')));
         st.handle_key(key(KeyCode::Tab));
         st.handle_key(key(KeyCode::Char(' ')));
-        assert_eq!((st.notify_done, st.notify_detail.clone()), before);
+        assert_eq!((st.notify_done(), st.notify_minimal()), before);
         st.apply_settings_for_test("notify_done", "1");
-        assert!(st.notify_done);
+        assert!(st.notify_done());
+    }
+
+    /// M11: before the settings load, every value is the registry's default.
+    #[test]
+    fn defaults_come_from_the_settings_registry() {
+        let st = AppState::new(1_764_847_920, Some(0));
+        let num = |k: &str| settings::find(k).unwrap().default.parse::<u64>().unwrap();
+        assert_eq!(st.stale_minutes, num("stale_minutes"));
+        assert_eq!(st.logbook_days, num("logbook_days"));
+        assert_eq!(st.logbook_after, num("logbook_after"));
+        assert_eq!(
+            st.notify_sound(),
+            settings::find("notify_sound").unwrap().default
+        );
+        assert_eq!(
+            st.ping_minutes(),
+            steps::ladder(&Config::default()),
+            "the notify_after / notify_repeat defaults"
+        );
+        assert!(!st.notify_done() && !st.notify_minimal() && st.quiet_hours().is_none());
+        assert_eq!(st.config_path, "", "the real path is set by `run`");
+    }
+
+    /// I11: the ping steps come from wk_core's parser, so the screen shows
+    /// what the agent will do. A partly invalid `notify_steps` is ignored as
+    /// a whole, and the `notify_after` / `notify_repeat` ladder applies.
+    #[test]
+    fn ping_steps_come_from_the_core_parser() {
+        let mut st = sample_state();
+        st.apply_settings_for_test("notify_steps", "10:desktop,x:slack");
+        st.apply_settings_for_test("notify_after", "5");
+        st.apply_settings_for_test("notify_repeat", "20");
+        assert_eq!(st.ping_minutes(), [5, 20]);
+        st.apply_settings_for_test("notify_steps", "15:desktop,45:desktop");
+        assert_eq!(st.ping_minutes(), [15, 45]);
     }
 
     #[test]

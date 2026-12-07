@@ -183,7 +183,7 @@ fn render_channels_box(state: &AppState, area: Rect, buf: &mut Buffer, mode: Col
             ),
             Span::styled(pad_right(d_label, 12), sty(tokens::color::TEXT, None, mode)),
             Span::styled(
-                pad_right(&format!("sound {}", state.notify_sound), 15),
+                pad_right(&format!("sound {}", state.notify_sound()), 15),
                 sty(tokens::color::TEXT_MUTED, None, mode),
             ),
             Span::styled(test_note, sty(tokens::color::DONE, None, mode)),
@@ -241,11 +241,13 @@ fn render_when_to_ping_box(state: &AppState, area: Rect, buf: &mut Buffer, mode:
     let inner = block.inner(area);
     block.render(area, buf);
 
-    let step1 = state.notify_steps_display.first().copied().unwrap_or(10);
-    let step2 = state.notify_steps_display.get(1).copied().unwrap_or(30);
-    let step3 = state.notify_steps_display.get(2).copied().unwrap_or(90);
+    let steps = state.ping_minutes();
+    let step1 = steps.first().copied().unwrap_or(10);
+    let step2 = steps.get(1).copied().unwrap_or(30);
+    let step3 = steps.get(2).copied().unwrap_or(90);
 
-    let done_word = if state.notify_done { "on" } else { "off" };
+    let notify_done = state.notify_done();
+    let done_word = if notify_done { "on" } else { "off" };
     let lines = vec![
         Line::from(vec![
             Span::styled(
@@ -286,7 +288,7 @@ fn render_when_to_ping_box(state: &AppState, area: Rect, buf: &mut Buffer, mode:
             Span::styled(
                 format!("{done_word} · "),
                 sty(
-                    if state.notify_done {
+                    if notify_done {
                         tokens::color::DONE
                     } else {
                         tokens::color::TEXT
@@ -321,7 +323,7 @@ fn render_limits_box(state: &AppState, area: Rect, buf: &mut Buffer, mode: Color
     block.render(area, buf);
 
     let sig = &state.data.signals;
-    let is_minimal = state.notify_detail == "minimal";
+    let is_minimal = state.notify_minimal();
     let (m_glyph, f_glyph) = if is_minimal {
         (tokens::state::IDLE_GLYPH, tokens::state::WORKING_GLYPH)
     } else {
@@ -333,12 +335,9 @@ fn render_limits_box(state: &AppState, area: Rect, buf: &mut Buffer, mode: Color
     } else {
         ((sig.sent_today as usize * total_cells) / sig.daily_max as usize).min(total_cells)
     };
-    let quiet = if state.quiet_hours.is_empty() {
-        "off".to_string()
-    } else if let Some((f, t)) = state.quiet_hours.split_once('-') {
-        format!("{f:0>2}:00 {} {t:0>2}:00", tokens::glyph::ARROW)
-    } else {
-        state.quiet_hours.clone()
+    let quiet = match state.quiet_hours() {
+        Some((f, t)) => format!("{f:02}:00 {} {t:02}:00", tokens::glyph::ARROW),
+        None => "off".to_string(),
     };
 
     let lines = vec![
@@ -417,12 +416,13 @@ fn render_slack_preview_box(state: &AppState, area: Rect, buf: &mut Buffer, mode
     let inner = block.inner(area);
     block.render(area, buf);
 
-    let first_line = if state.notify_detail == "minimal" {
+    let minimal = state.notify_minimal();
+    let first_line = if minimal {
         " docs — needs you, waiting 10m"
     } else {
         " docs · update API reference — needs you, waiting 10m"
     };
-    let second_line = if state.notify_detail == "minimal" {
+    let second_line = if minimal {
         " (mission and next step hidden)"
     } else {
         " Next: approve the new endpoint table"

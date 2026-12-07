@@ -1204,23 +1204,26 @@ pub fn load_turns_from_files(root: &Path, sid: &str, n: usize) -> Vec<Transcript
         .unwrap_or_default()
 }
 
+/// `logbook_days` and `logbook_after`, else their registry defaults.
+pub fn logbook_numbers(cfg: &Config) -> (u64, u64) {
+    let num = |key: &str| {
+        let default = settings::find(key)
+            .and_then(|s| s.default.parse().ok())
+            .unwrap_or(0);
+        Some(cfg.num(key, default))
+            .filter(|&v| v > 0)
+            .unwrap_or(default)
+    };
+    (num("logbook_days"), num("logbook_after"))
+}
+
 pub fn load_logbook_from_files(
     root: &Path,
     date: &str,
     now: i64,
     tz_offset_secs: Option<i32>,
 ) -> (Vec<LogbookEntryItem>, Vec<LogbookDayItem>, String, u64, u64) {
-    let cfg = Config::load(root);
-    let days_kept = cfg
-        .get("logbook_days")
-        .and_then(|v| v.parse::<u64>().ok())
-        .filter(|&v| v > 0)
-        .unwrap_or(30);
-    let after_min = cfg
-        .get("logbook_after")
-        .and_then(|v| v.parse::<u64>().ok())
-        .filter(|&v| v > 0)
-        .unwrap_or(60);
+    let (days_kept, after_min) = logbook_numbers(&Config::load(root));
     let raw_entries = Value::Array(logbook::entries(root, date));
     let entries = parse_logbook_entries(&raw_entries);
     let today = format_ymd(now, tz_offset_secs);

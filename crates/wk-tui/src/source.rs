@@ -196,17 +196,7 @@ pub fn load_logbook(
             )
             .and_then(|r| r.get("path").and_then(Value::as_str).map(str::to_string))
             .unwrap_or_else(|| wk_core::logbook::day_path(root, date).display().to_string());
-            let cfg = Config::load(root);
-            let days_kept = cfg
-                .get("logbook_days")
-                .and_then(|v| v.parse::<u64>().ok())
-                .filter(|&v| v > 0)
-                .unwrap_or(30);
-            let after_min = cfg
-                .get("logbook_after")
-                .and_then(|v| v.parse::<u64>().ok())
-                .filter(|&v| v > 0)
-                .unwrap_or(60);
+            let (days_kept, after_min) = model::logbook_numbers(&Config::load(root));
             return (entries, range, path, days_kept, after_min);
         }
     }
