@@ -714,5 +714,20 @@ else
   echo "skip: config parity (needs WATCHKEEPER_BIN)"
 fi
 
+# ---------------------------------------------------------------- SwiftBar compatibility stub (M4)
+# Older installers wrote a SwiftBar launcher that runs menubar/watchkeeper.30s.sh from the plugin
+# source. It must keep printing a menu, with no jq and no other tool, and its old click actions
+# must do nothing.
+mkdir -p "$T/no-tools"
+out=$(env -i PATH="$T/no-tools" HOME="$T/no-home" /bin/bash menubar/watchkeeper.30s.sh 2>&1)
+check "SwiftBar stub runs with no tools on PATH" "$?" "0"
+check "SwiftBar stub prints a title, a separator and one line" "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" "3"
+check "SwiftBar stub title" "$(printf '%s\n' "$out" | sed -n 1p)" "⚓"
+contains "SwiftBar stub points to the app and the installer" "$out" "Watchkeeper is now Watchkeeper.app: run the installer again"
+out=$(env -i PATH="$T/no-tools" HOME="$T/no-home" /bin/bash menubar/watchkeeper.30s.sh copy "x" 2>&1)
+check "SwiftBar stub click action exits 0" "$?" "0"
+check "SwiftBar stub click action prints nothing" "$out" ""
+check "SwiftBar stub wrote nothing" "$([ -e "$T/no-home" ] && echo wrote || echo none)" "none"
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" = 0 ]

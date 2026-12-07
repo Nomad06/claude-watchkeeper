@@ -19,7 +19,7 @@ jobs:
 
       - name: ShellCheck
         if: runner.os == 'Linux'
-        run: shellcheck -S warning -x install.sh scripts/*.sh macos/bundle.sh tests/run.sh tests/perf.sh tests/install.sh tests/simulate-day.sh tests/guard.sh
+        run: shellcheck -S warning -x install.sh scripts/*.sh menubar/watchkeeper.30s.sh macos/*.sh tests/run.sh tests/perf.sh tests/install.sh tests/simulate-day.sh tests/guard.sh
 
       - name: Versions agree
         run: |
