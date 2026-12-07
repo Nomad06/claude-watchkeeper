@@ -116,6 +116,14 @@ public enum Copy {
     public static let previousDay = "Previous day"
     public static let nextDay = "Next day"
     public static let sessionsPerDay = "Sessions per day, last 14 days"
+    /// One logbook bar for VoiceOver: "Fri 4 Dec, 6 sessions".
+    public static func barLabel(_ day: String, count n: Int) -> String {
+        switch n {
+        case 0: "\(day), no sessions"
+        case 1: "\(day), 1 session"
+        default: "\(day), \(n) sessions"
+        }
+    }
     public static func sessionsToday(_ n: Int) -> String { n == 1 ? "1 session today" : "\(n) sessions today" }
     public static let summaryGoal = "Goal"
     public static let summaryDone = "Done"

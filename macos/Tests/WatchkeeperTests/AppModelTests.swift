@@ -134,6 +134,24 @@ final class AppModelTests: XCTestCase {
         m2.now = quiet.now
         await m2.notifyAnyway()
         XCTAssertEqual(m2.toast, "docs isn't waiting anymore")
+
+        // Round 1: with two sessions in the catch-up, each result stays in the toast.
+        let docs = quiet.snapshot.sessions[0]
+        let api2 = Session(
+            sid: "api2-sid", name: "api", folder: "api", cwd: "/srv/code/api", state: .needsYou,
+            reason: "question", mission: "m", since: docs.since, capabilities: SessionCapabilities(jump: "iterm2")
+        )
+        let q = quiet.snapshot.signals
+        let sig = Signals(
+            quietUntil: q.quietUntil, sentToday: q.sentToday, dailyMax: q.dailyMax, channels: q.channels,
+            quietCatchup: q.quietCatchup + [QuietCatchupRow(at: q.quietUntil ?? 0, sid: api2.sid, folder: "api")]
+        )
+        let t3 = FakeTransport()
+        t3.notifyResult[api2.sid] = .serverError(code: "not_waiting", message: nil)
+        let (m3, _, _, _) = make(Snapshot(sessions: [docs, api2], signals: sig, problems: []), transport: t3)
+        m3.now = quiet.now
+        await m3.notifyAnyway()
+        XCTAssertEqual(m3.toast, "Message sent for docs\napi isn't waiting anymore")
     }
 
     /// Triage M9: the logbook file is the selected entry's own day, not the shown day.

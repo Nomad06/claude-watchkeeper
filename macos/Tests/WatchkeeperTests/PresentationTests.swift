@@ -167,6 +167,15 @@ final class PresentationTests: XCTestCase {
         XCTAssertEqual(bars.filter(\.selected).map(\.date), ["2026-12-04"])
     }
 
+    /// Round 1: each logbook bar reads its day and count to VoiceOver.
+    func testBarLabels() {
+        let bars = Presentation.bars(days: F.m4Days, today: "2026-12-04", selected: "2026-12-04", timeZone: F.tz, maxHeight: 30, emptyHeight: 2, minHeight: 3)
+        XCTAssertEqual(Presentation.barLabel(bars[13], today: "2026-12-04", timeZone: F.tz), "Today · Fri 4 Dec, 6 sessions")
+        XCTAssertEqual(Presentation.barLabel(bars[0], today: "2026-12-04", timeZone: F.tz), "Sat 21 Nov, no sessions")
+        let one = LogbookBar(date: "2026-12-01", count: 1, height: 3, selected: false)
+        XCTAssertEqual(Presentation.barLabel(one, today: "2026-12-04", timeZone: F.tz), "Tue 1 Dec, 1 session")
+    }
+
     func testKeyMap() {
         XCTAssertEqual(PanelKey.from(keyCode: 18, modifiers: .command, characters: "1", typing: false), .sessionsTab)
         XCTAssertEqual(PanelKey.from(keyCode: 19, modifiers: .command, characters: "2", typing: true), .logbookTab)

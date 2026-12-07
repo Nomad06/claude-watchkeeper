@@ -479,6 +479,10 @@ public enum Presentation {
     }
 
     /// 14 bars ending today. The tallest day is 30 pt; an empty day is a 2 pt line (`m4`).
+    public static func barLabel(_ bar: LogbookBar, today: String, timeZone: TimeZone) -> String {
+        Copy.barLabel(Format.dayTitle(dateString: bar.date, todayString: today, timeZone: timeZone), count: bar.count)
+    }
+
     public static func bars(
         days: [LogbookDayCount],
         today: String,

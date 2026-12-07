@@ -80,10 +80,17 @@ struct LogbookView: View {
                             model.selectedLogbookID = nil
                             Task { await model.loadLogbook(date: b.date) }
                         }
+                        .accessibilityElement()
+                        .accessibilityLabel(Presentation.barLabel(b, today: today, timeZone: model.timeZone))
+                        .accessibilityAddTraits(b.selected ? [.isButton, .isSelected] : .isButton)
+                        .accessibilityAction {
+                            model.selectedLogbookID = nil
+                            Task { await model.loadLogbook(date: b.date) }
+                        }
                 }
             }
             .frame(height: 34, alignment: .bottom)
-            .accessibilityElement(children: .ignore)
+            .accessibilityElement(children: .contain)
             .accessibilityLabel(Copy.sessionsPerDay)
             HStack {
                 Text(list.first.map { Format.shortDay(dateString: $0.date, timeZone: model.timeZone) } ?? "")

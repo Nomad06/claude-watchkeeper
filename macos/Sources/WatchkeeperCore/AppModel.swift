@@ -410,19 +410,23 @@ public final class AppModel: ObservableObject {
 
     /// "Notify me anyway" (m5 quiet hours): `notify_now` for each catch-up session that would be
     /// sent. The agent answers the same for "sent now" and "already sent", so the toast says only
-    /// that a message went out.
+    /// that a message went out. One toast holds a line per session, so no result is lost.
     public func notifyAnyway() async {
         guard let client else { return }
+        var lines: [String] = []
         for s in Presentation.notifyAnywayTargets(snapshot: snapshot, now: now) {
             let folder = Format.clean(s.folder)
             do {
                 try await client.notifyNow(sid: s.sid)
-                showToast(Copy.notifySent(folder))
+                lines.append(Copy.notifySent(folder))
             } catch AgentClientError.serverError(let code, _) {
-                showToast(Copy.notifyError(code, folder: folder))
+                lines.append(Copy.notifyError(code, folder: folder))
             } catch {
-                showToast(Copy.agentUnreachable)
+                lines.append(Copy.agentUnreachable)
             }
+        }
+        if !lines.isEmpty {
+            showToast(lines.joined(separator: "\n"))
         }
         await loadSnapshot()
     }
