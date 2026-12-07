@@ -273,14 +273,23 @@ fn agent_answers_no_dispatch() {
 
 #[test]
 fn hung_agent_falls_back() {
+    // The same fallback with no agent at all, timed just before: a hung agent
+    // may cost the hook its POKE_WAIT and little more. A bound relative to
+    // this run holds on a loaded CI machine (a fixed 300 ms failed there at
+    // 303 and 308 ms) and still fails a hook that waits on the agent.
+    let t = short_tempdir();
+    let bare = Fakes::new(t.path());
+    warm(&bare);
+    let base = hook(&bare, "Stop", &needs_you("s-0"));
+
     let a = AgentProc::start(Some(wall()));
     warm(a.fakes());
     stop(a.pid());
     let took = hook(a.fakes(), "Stop", &needs_you("s-1"));
     let s = stamp(a.fakes(), "s-1");
     assert!(
-        took >= POKE_WAIT && took <= Duration::from_millis(300),
-        "{took:?}"
+        took >= POKE_WAIT && took <= base + Duration::from_millis(250),
+        "{took:?} (no agent: {base:?})"
     );
     assert_eq!(sync_text(a.fakes()), timers("s-1", s));
 
