@@ -127,6 +127,7 @@ pub const DOCTOR_SLACK_APP_MISSING_TITLE: &str = "Slack app tokens are missing";
 pub const DOCTOR_SLACK_FALLBACK_TITLE: &str = "Slack link for the bash timers";
 pub const DOCTOR_SLACK_FALLBACK_MISSING_TITLE: &str = "No Slack link for the bash timers";
 pub const DOCTOR_SLACK_FALLBACK_MISSING_DETAIL: &str = "While the agent is down, Slack gets no pings. To add one, run the installer with --notifications, choose 2 or 3, then 5 or 6.";
+pub const DOCTOR_SLACK_FALLBACK_DOWN_DETAIL: &str = "The agent is not running, so Slack gets no pings. Start it, or add a link: run the installer with --notifications, choose 2 or 3, then 5 or 6.";
 pub const SLACK_APP_MUTE_BUTTON: &str = "Mute this session";
 pub const SLACK_APP_PERMISSION_CONTEXT: &str =
     "Permission prompts are answered on your computer, never from Slack.";
