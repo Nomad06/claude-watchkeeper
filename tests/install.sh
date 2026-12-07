@@ -723,6 +723,49 @@ if os_case 25 Darwin; then
   contains "fresh Mac /bin/bash: writes default notify" "$(cat "$D25/config" 2>/dev/null)" "notify=desktop"
 fi
 
+# ---------------------------------------------------------------- 26 plain --uninstall removes the tokens and notify= (file backend, every host)
+# IMPLEMENTATION §4 M10: uninstall removes the tokens even without --purge, and only them.
+SECRET_NAMES="slack-webhook slack-bot-token slack-app-token slack-channel"
+os_case 26 "$HOST_OS"
+fresh
+run_install "$REL"
+mkdir -p "$WK/secrets" "$WK/sessions" "$WK/events" "$WK/logbook"
+for s in $SECRET_NAMES; do
+  (umask 077; printf 'secret\n' > "$WK/secrets/$s")
+done
+printf '{"session_id":"s1"}\n' > "$WK/sessions/s1.json"
+printf '{"at":1}\n' > "$WK/events/2025-12-04.jsonl"
+printf '# log\n' > "$WK/logbook/2025-12-04.md"
+printf 'notify=desktop,slack\nnotify_after=5\n' > "$WK/config"
+run_install "$REL" --uninstall
+check "plain uninstall, file tokens: exit code" "$RC" "0"
+for s in $SECRET_NAMES; do
+  check "plain uninstall, file tokens: $s gone" "$(has "$WK/secrets/$s")" "no"
+done
+check "plain uninstall: notify= line gone, other settings kept" "$(cat "$WK/config" 2>/dev/null)" "notify_after=5"
+check "plain uninstall: sessions kept" "$(has "$WK/sessions/s1.json")" "yes"
+check "plain uninstall: events kept" "$(has "$WK/events/2025-12-04.jsonl")" "yes"
+check "plain uninstall: logbook kept" "$(has "$WK/logbook/2025-12-04.md")" "yes"
+
+# ---------------------------------------------------------------- 27 macOS plain --uninstall deletes the Keychain tokens
+# Only this one run uses the Keychain backend; `security` is the fake in $T/fakebin (checked first).
+if os_case 27 Darwin; then
+  fresh
+  run_install "$REL"
+  printf 'notify=desktop,slack\nnotify_after=5\n' > "$WK/config"
+  rm -f "$T/calls/security"
+  guard_fakes "$T/fakebin"
+  OUT=$(WATCHKEEPER_SECRET_BACKEND=keychain WATCHKEEPER_RELEASE_URL="file://$REL" bash "$REPO_DIR/install.sh" --yes --no-menubar --uninstall </dev/null 2>&1)
+  RC=$?
+  check "plain uninstall, Keychain: exit code" "$RC" "0"
+  for s in $SECRET_NAMES; do
+    contains "plain uninstall, Keychain: $s deleted" "$(calls security)" "delete-generic-password -s claude-watchkeeper -a $s"
+  done
+  contains "plain uninstall, Keychain: says so" "$OUT" "Slack link removed from the Keychain"
+  check "plain uninstall, Keychain: notify= line gone, other settings kept" "$(cat "$WK/config" 2>/dev/null)" "notify_after=5"
+  rm -f "$T/calls/security"
+fi
+
 # ---------------------------------------------------------------- 21 the guard fails closed (every host)
 os_case 21 "$HOST_OS"
 err=$( (PATH=/usr/bin:/bin; guard_fakes "$T/fakebin") 2>&1 )
