@@ -10,7 +10,7 @@ public struct SettingsView: View {
     @State private var editingRuleIndex: Int?
     @State private var ruleFolder = ""
     @State private var ruleWhen = "now"
-    @State private var ruleDesktop = true
+    @State private var ruleDesktop = false
     @State private var ruleSlack = false
 
     public init(
@@ -195,6 +195,7 @@ public struct SettingsView: View {
                     Task { await settings.saveNotifyChannels() }
                 }
             }
+            fieldError("notify_sound", "test_desktop")
 
             Divider().overlay(Tokens.Colors.divider)
 
@@ -207,9 +208,8 @@ public struct SettingsView: View {
                     slackStatusLine
                 }
                 Spacer()
-                WKActionButton("Change channel…", kind: .ghost, height: Tokens.Sizes.buttonHeightSm) {
-                    settings.statusNotice = "Run `install.sh --notifications` in Terminal to update the Slack link"
-                }
+                // "Change channel…" comes with Slack app mode (M8); until
+                // then the link changes only through install.sh (rule 3).
                 WKActionButton("Send test", kind: .secondary, height: Tokens.Sizes.buttonHeightSm) {
                     Task { await settings.sendTest(channel: "slack") }
                 }
@@ -217,6 +217,23 @@ public struct SettingsView: View {
                     settings.slackEnabled = next
                     Task { await settings.saveNotifyChannels() }
                 }
+            }
+            fieldError("notify", "test_slack")
+        }
+    }
+
+    /// A refused value, in words, next to its control (settings.md §5).
+    @ViewBuilder
+    private func fieldError(_ keys: String...) -> some View {
+        if let msg = keys.compactMap({ settings.fieldErrors[$0] }).first {
+            HStack(alignment: .top, spacing: 6) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11))
+                    .foregroundColor(Tokens.Colors.stateBlocked)
+                Text(msg)
+                    .font(.system(size: Tokens.TypeScale.meta, weight: .medium))
+                    .foregroundColor(Tokens.Colors.dangerControlText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -301,6 +318,7 @@ public struct SettingsView: View {
                 settings.notifyDone = next
                 Task { await settings.setSetting("notify_done", next ? "1" : "0") }
             }
+            fieldError("notify_on", "notify_done")
         }
     }
 
@@ -362,6 +380,7 @@ public struct SettingsView: View {
                 .font(.system(size: Tokens.TypeScale.meta))
                 .foregroundColor(Tokens.Colors.textDim)
                 .fixedSize(horizontal: false, vertical: true)
+            fieldError("quiet_hours", "quiet_all_day")
         }
     }
 
@@ -461,6 +480,7 @@ public struct SettingsView: View {
                 }
                 .buttonStyle(.plain)
             }
+            fieldError("notify_steps")
         }
     }
 
@@ -486,35 +506,25 @@ public struct SettingsView: View {
 
             HStack(spacing: 6) {
                 miniStepButton("−") {
-                    settings.steps[idx].minutes = max(1, step.minutes - 5)
-                    Task { await settings.saveSteps() }
+                    Task { await settings.setStepMinutes(id: step.id, to: step.minutes - 5) }
                 }
                 Text("\(step.minutes) min")
                     .font(.system(size: Tokens.TypeScale.body, weight: .semibold).monospacedDigit())
                     .foregroundColor(Tokens.Colors.text)
                     .frame(minWidth: 50)
                 miniStepButton("+") {
-                    settings.steps[idx].minutes = min(600, step.minutes + 5)
-                    Task { await settings.saveSteps() }
+                    Task { await settings.setStepMinutes(id: step.id, to: step.minutes + 5) }
                 }
             }
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 4) {
-                    stepChip("Mac", active: step.desktop) {
-                        settings.steps[idx].desktop.toggle()
-                        Task { await settings.saveSteps() }
-                    }
-                    stepChip("Slack", active: step.slack) {
-                        settings.steps[idx].slack.toggle()
-                        Task { await settings.saveSteps() }
-                    }
+            // No "Through Focus" chip: Time Sensitive banners need an
+            // entitlement only a Developer ID build has (rule 3).
+            HStack(spacing: 4) {
+                stepChip("Mac", active: step.desktop) {
+                    Task { await settings.toggleStepChannel(id: step.id, slack: false) }
                 }
-                if idx == total - 1 {
-                    stepChip("Through Focus", active: step.focus) {
-                        settings.steps[idx].focus.toggle()
-                        Task { await settings.saveSteps() }
-                    }
+                stepChip("Slack", active: step.slack) {
+                    Task { await settings.toggleStepChannel(id: step.id, slack: true) }
                 }
             }
         }
@@ -570,16 +580,14 @@ public struct SettingsView: View {
                     .foregroundColor(Tokens.Colors.text)
                 Spacer()
                 miniStepButton("−") {
-                    settings.dailyMax = max(1, settings.dailyMax - 1)
-                    Task { await settings.setSetting("notify_daily_max", "\(settings.dailyMax)") }
+                    Task { await settings.stepDailyMax(by: -1) }
                 }
                 Text("\(settings.dailyMax)")
                     .font(.system(size: Tokens.TypeScale.body, weight: .semibold).monospacedDigit())
                     .foregroundColor(Tokens.Colors.text)
                     .frame(minWidth: 28)
                 miniStepButton("+") {
-                    settings.dailyMax = min(200, settings.dailyMax + 1)
-                    Task { await settings.setSetting("notify_daily_max", "\(settings.dailyMax)") }
+                    Task { await settings.stepDailyMax(by: 1) }
                 }
                 Text("\(settings.signals.sentToday) sent today")
                     .font(.system(size: Tokens.TypeScale.meta))
@@ -603,6 +611,7 @@ public struct SettingsView: View {
                     .font(.system(size: Tokens.TypeScale.meta))
                     .foregroundColor(Tokens.Colors.textDim)
             }
+            fieldError("notify_daily_max", "notify_detail")
         }
     }
 
@@ -638,7 +647,7 @@ public struct SettingsView: View {
                         .padding(.vertical, 2)
                         .background(Tokens.Colors.pausedSurface)
                         .cornerRadius(Tokens.Radii.menuHighlight)
-                    Text(describeRule(rule))
+                    Text(settings.describe(rule))
                         .font(.system(size: Tokens.TypeScale.bodySmall))
                         .foregroundColor(Tokens.Colors.textSecondary)
                         .lineLimit(2)
@@ -648,8 +657,8 @@ public struct SettingsView: View {
                         editingRuleIndex = idx
                         ruleFolder = rule.folder
                         ruleWhen = rule.when
-                        ruleDesktop = rule.channels.isEmpty || rule.channels.contains("desktop")
-                        ruleSlack = rule.channels.contains("slack")
+                        ruleDesktop = rule.channels?.contains("desktop") ?? false
+                        ruleSlack = rule.channels?.contains("slack") ?? false
                         addingRule = true
                     }
                     .buttonStyle(.plain)
@@ -673,7 +682,7 @@ public struct SettingsView: View {
                     editingRuleIndex = nil
                     ruleFolder = ""
                     ruleWhen = "now"
-                    ruleDesktop = true
+                    ruleDesktop = false
                     ruleSlack = false
                     addingRule = true
                 } label: {
@@ -689,6 +698,7 @@ public struct SettingsView: View {
                 }
                 .buttonStyle(.plain)
             }
+            fieldError("rules")
         }
     }
 
@@ -709,6 +719,11 @@ public struct SettingsView: View {
                 HStack(spacing: 6) {
                     stepChip("Mac", active: ruleDesktop) { ruleDesktop.toggle() }
                     stepChip("Slack", active: ruleSlack) { ruleSlack.toggle() }
+                    if !ruleDesktop && !ruleSlack {
+                        Text("Uses the Send to channels")
+                            .font(.system(size: Tokens.TypeScale.meta))
+                            .foregroundColor(Tokens.Colors.textDim)
+                    }
                 }
             }
             HStack(spacing: 8) {
@@ -720,7 +735,8 @@ public struct SettingsView: View {
                         if ruleDesktop { chs.append("desktop") }
                         if ruleSlack { chs.append("slack") }
                     }
-                    let newRule = FolderRule(folder: cleanFolder, when: ruleWhen, channels: chs)
+                    // No channel picked: the rule keeps none of its own (uses `notify`).
+                    let newRule = FolderRule(folder: cleanFolder, when: ruleWhen, channels: chs.isEmpty ? nil : chs)
                     var next = settings.rules
                     if let idx = editingRuleIndex, idx < next.count {
                         next[idx] = newRule
@@ -748,19 +764,9 @@ public struct SettingsView: View {
         .cornerRadius(Tokens.Radii.pill)
     }
 
-    private func describeRule(_ rule: FolderRule) -> String {
-        if rule.when == "never" {
-            return "Never ping, menu only"
-        }
-        let chWords = rule.channels.isEmpty
-            ? "Mac"
-            : rule.channels.map(Format.channelWord).joined(separator: " and ")
-        return "Ping right away, \(chWords)"
-    }
-
     private var previewCard: some View {
         let preview = settings.previewBanner
-        let minimal = settings.detailMode == "minimal"
+        let slack = settings.slackPreview
         return SettingsCard {
             Text("Preview")
                 .font(.system(size: Tokens.TypeScale.popoverTitle, weight: .semibold))
@@ -781,7 +787,7 @@ public struct SettingsView: View {
                             Text("now")
                                 .font(.system(size: 11.5))
                         }
-                        .foregroundColor(Color(hex: 0x6B6455))
+                        .foregroundColor(Tokens.Notification.bannerLightMeta)
 
                         Text(preview.title)
                             .font(.system(size: 13.5, weight: .semibold))
@@ -794,11 +800,12 @@ public struct SettingsView: View {
                         Text(preview.body)
                             .font(.system(size: Tokens.TypeScale.body))
                             .foregroundColor(Tokens.Notification.bannerLightBody)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color(hex: 0xF3F2EF))
+                .background(Tokens.Notification.bannerLightBackground)
                 .cornerRadius(Tokens.Radii.large)
 
                 HStack(alignment: .top, spacing: 10) {
@@ -816,21 +823,18 @@ public struct SettingsView: View {
                                 .font(.system(size: 10, weight: .semibold))
                                 .foregroundColor(Tokens.Notification.bannerLightBody)
                                 .padding(.horizontal, 4)
-                                .background(Color(hex: 0xECEAE5))
+                                .background(Tokens.Notification.bannerLightButton)
                                 .cornerRadius(3)
-                            Text("14:30")
+                            Text(slack.time)
                                 .font(.system(size: 12))
-                                .foregroundColor(Color(hex: 0x6B6455))
+                                .foregroundColor(Tokens.Notification.bannerLightMeta)
                         }
-                        Text(
-                            minimal
-                                ? "✋ docs — needs you, waiting 10m"
-                                : "✋ docs · update API reference — needs you, waiting 10m"
-                        )
-                        .font(.system(size: 13.5))
-                        .foregroundColor(Tokens.Notification.bannerLightTitle)
-                        if !minimal {
-                            Text("Next: approve the new endpoint table")
+                        (Text("\(slack.emoji) ") + Text(slack.folder).bold() + Text(slack.tail))
+                            .font(.system(size: 13.5))
+                            .foregroundColor(Tokens.Notification.bannerLightTitle)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let next = slack.next {
+                            Text(next)
                                 .font(.system(size: 13.5))
                                 .foregroundColor(Tokens.Notification.bannerLightTitle)
                         }
@@ -876,6 +880,7 @@ public struct SettingsView: View {
                         Task { await settings.setSetting("stale_minutes", "\(settings.staleMinutes)") }
                     }
                 }
+                fieldError("stale_minutes")
             }
 
             SettingsCard {
@@ -956,6 +961,7 @@ public struct SettingsView: View {
                         Task { await settings.setSetting("logbook_summary", "ai") }
                     }
                 }
+                fieldError("logbook_after", "logbook_days", "logbook_summary")
             }
         }
     }
@@ -982,6 +988,7 @@ public struct SettingsView: View {
                         Task { await settings.setSetting("enforce_footer", next ? "1" : "0") }
                     }
                 }
+                fieldError("enforce_footer")
             }
         }
     }

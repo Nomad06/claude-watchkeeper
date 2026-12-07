@@ -12,7 +12,8 @@ final class SnapshotTests: XCTestCase {
     }
 
     func testSnapshotsMatchGoldens() throws {
-        let settingsFixture = SnapshotFixtures.makeSettingsFixture()
+        let settingsFixture = try NotificationFixtures.makeSettingsFixture()
+        let n2Cards = try NotificationFixtures.n2Cards()
         let cases: [(name: String, view: AnyView)] = [
             ("m1-icon", AnyView(StatusItemCatalogView(now: SnapshotFixtures.fixedNow))),
             ("m2-sessions", AnyView(PanelView(model: SnapshotFixtures.makeSessionsModel(), maxListHeight: 720, animatePulse: false, scrollable: false))),
@@ -23,7 +24,7 @@ final class SnapshotTests: XCTestCase {
             ("m5-problem", AnyView(PanelView(model: SnapshotFixtures.makeProblemModel(), maxListHeight: 720, animatePulse: false, scrollable: false))),
             ("m5-paused", AnyView(PanelView(model: SnapshotFixtures.makePausedModel(), maxListHeight: 720, animatePulse: false, scrollable: false))),
             ("n1-settings", AnyView(SettingsView(settings: settingsFixture.settings, appModel: settingsFixture.appModel, scrollable: false))),
-            ("n2-banners", AnyView(BannerCatalogView())),
+            ("n2-banners", AnyView(N2Board(cards: n2Cards))),
         ]
 
         let update = ProcessInfo.processInfo.environment["UPDATE_GOLDENS"] == "1"

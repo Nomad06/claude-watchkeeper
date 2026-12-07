@@ -663,6 +663,13 @@ public struct BannerPayload: Codable, Sendable, Equatable, Identifiable {
     public let kind: String
     public let wait: Int64
     public let folder: String
+    /// Epoch milliseconds after which the agent no longer waits for the ack.
+    public let deadlineMs: Int64?
+
+    public enum CodingKeys: String, CodingKey {
+        case id, thread, sid, title, subtitle, body, category, sound, level, state, kind, wait, folder
+        case deadlineMs = "deadline_ms"
+    }
 
     public init(
         id: String,
@@ -677,7 +684,8 @@ public struct BannerPayload: Codable, Sendable, Equatable, Identifiable {
         state: String = "needs-you",
         kind: String = "needs-you",
         wait: Int64 = 600,
-        folder: String
+        folder: String,
+        deadlineMs: Int64? = nil
     ) {
         self.id = id
         self.thread = thread
@@ -692,6 +700,7 @@ public struct BannerPayload: Codable, Sendable, Equatable, Identifiable {
         self.kind = kind
         self.wait = wait
         self.folder = folder
+        self.deadlineMs = deadlineMs
     }
 }
 
@@ -723,12 +732,14 @@ public struct SettingItem: Codable, Sendable, Equatable, Identifiable {
 }
 
 public struct FolderRule: Codable, Sendable, Equatable, Identifiable {
-    public var id: String { "\(folder)-\(when)-\(channels.joined(separator: ","))" }
+    public var id: String { "\(folder)-\(when)-\(channels?.joined(separator: ",") ?? "notify")" }
     public var folder: String
     public var when: String
-    public var channels: [String]
+    /// nil: the rule has no channels of its own and uses `notify`
+    /// (settings.md §3). `rules_get` sends it as null.
+    public var channels: [String]?
 
-    public init(folder: String, when: String, channels: [String] = []) {
+    public init(folder: String, when: String, channels: [String]? = nil) {
         self.folder = folder
         self.when = when
         self.channels = channels

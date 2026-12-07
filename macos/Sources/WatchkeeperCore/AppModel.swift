@@ -42,7 +42,7 @@ public final class AppModel: ObservableObject {
     public var onOpenSettings: (() -> Void)?
     public var onOpenInTerminal: ((String?) -> Void)?
     public var onPostNotification: ((BannerPayload) -> Void)?
-    public var onDismissNotification: ((String) -> Void)?
+    public var onWithdrawNotification: ((String) -> Void)?
 
     public let timeZone: TimeZone
     private let client: (any AgentTransport)?
@@ -138,14 +138,15 @@ public final class AppModel: ObservableObject {
         case .postNotification(let banner):
             agentReachable = true
             onPostNotification?(banner)
-        case .dismissNotification(let id):
+        case .withdrawNotification(let id):
             agentReachable = true
-            onDismissNotification?(id)
+            onWithdrawNotification?(id)
         }
     }
 
-    public func ackNotification(id: String) async {
-        try? await client?.ack(notificationID: id)
+    /// True when the agent had already fallen back: the banner must go.
+    public func ackNotification(id: String) async -> Bool {
+        (try? await client?.ack(notificationID: id)) ?? false
     }
 
     public func openPanelTab(_ tab: PanelTab) {

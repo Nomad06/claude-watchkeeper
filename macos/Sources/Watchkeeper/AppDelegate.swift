@@ -57,8 +57,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         model.onPostNotification = { [weak self] banner in
             self?.notificationDriver?.post(banner: banner)
         }
-        model.onDismissNotification = { [weak self] id in
-            self?.notificationDriver?.dismiss(id: id)
+        model.onWithdrawNotification = { [weak self] id in
+            self?.notificationDriver?.withdraw(id: id)
         }
 
         Publishers.CombineLatest3(model.$snapshot, model.$now, model.$agentReachable)
