@@ -447,8 +447,10 @@ pub struct EffectCtx<'a> {
     pub banner_jump: Option<&'a BannerJump>,
 }
 
-/// Whether the session in `file` can jump right now: the `capabilities.jump`
-/// check (a focus method, not the fallback), as the Mac banner's Jump uses.
+/// Whether the session in `file` can jump right now: a focus method, not the
+/// fallback. Stricter than `capabilities.jump`: it never counts on Claude
+/// Code's session list (`listed = false`), so a tmux or WezTerm session with
+/// no recorded tty gets no Linux Jump button, since the click's reply is dropped.
 pub(crate) fn can_jump(file: &Map<String, Value>, host: &jump::Host) -> bool {
     file.get("terminal")
         .and_then(Value::as_object)
@@ -1673,7 +1675,7 @@ mod tests {
         std::fs::remove_dir_all(d).unwrap();
     }
 
-    /// `capabilities.jump`'s check: a focus method on this host, not the fallback.
+    /// A focus method on this host, not the fallback, without the session list.
     #[test]
     fn can_jump_is_the_capability_check() {
         let file = |terminal: Value| -> Map<String, Value> {
