@@ -250,6 +250,7 @@ fn design_state() -> AppState {
             ],
             slack_connected: true,
             slack_channel: Some("#claude-pings".into()),
+            slack_stored_in: Some("keychain".into()),
             last_test_at: Some(NOW - 330 * 60),
             scheduled: vec![
                 ScheduledItem {
@@ -1681,6 +1682,31 @@ fn key_bars_carry_the_designs_words() {
 }
 
 /// Rule 3: a key that can't work for this session right now isn't shown.
+/// I12: where the Slack link is kept comes from the agent's
+/// `slack.stored_in`, not from the OS.
+#[test]
+fn slack_link_words_follow_stored_in() {
+    let cases = [
+        (Some("keychain"), Some("link kept in Keychain")),
+        (Some("file"), Some("link kept in a secret file")),
+        (None, None),
+    ];
+    for (stored, words) in cases {
+        let mut st = design_state();
+        st.tab = Tab::Signals;
+        st.is_mac = true;
+        st.data.signals.slack_stored_in = stored.map(String::from);
+        let text = buffer_to_string(&render_to_buffer(&st, 164, 34, ColorMode::NoColor));
+        match words {
+            Some(w) => assert!(text.contains(w), "{stored:?}:\n{text}"),
+            None => assert!(!text.contains("link kept"), "{stored:?}:\n{text}"),
+        }
+        if stored != Some("keychain") {
+            assert!(!text.contains("Keychain"), "{stored:?}:\n{text}");
+        }
+    }
+}
+
 /// I11: `quiet_hours` reads through `settings::parse_quiet`, so the spec's
 /// `22:00-08:00` form shows like `22-8`.
 #[test]

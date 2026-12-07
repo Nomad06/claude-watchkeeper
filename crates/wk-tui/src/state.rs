@@ -1406,6 +1406,7 @@ mod tests {
                 ],
                 slack_connected: true,
                 slack_channel: Some("#claude-pings".into()),
+                slack_stored_in: Some("keychain".into()),
                 ..Default::default()
             },
             problems: vec![],

@@ -149,11 +149,21 @@ fn render_channels_box(state: &AppState, area: Rect, buf: &mut Buffer, mode: Col
         } else {
             "not linked"
         });
+    // Where the link is, as the agent says (§3 `stored_in`); nothing when
+    // it doesn't say.
     let slack_store = if sig.slack_connected {
-        if state.is_mac {
-            format!("{} link kept in Keychain", tokens::glyph::SENT)
-        } else {
-            format!("{} link in secret file", tokens::glyph::SENT)
+        match sig.slack_stored_in.as_deref() {
+            Some("keychain") => format!(
+                "{} link kept {}",
+                tokens::glyph::SENT,
+                wk_core::copy::DOCTOR_SLACK_IN_KEYCHAIN
+            ),
+            Some("file") => format!(
+                "{} link kept {}",
+                tokens::glyph::SENT,
+                wk_core::copy::DOCTOR_SLACK_IN_FILE
+            ),
+            _ => String::new(),
         }
     } else {
         "s set up Slack".to_string()

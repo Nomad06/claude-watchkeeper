@@ -222,6 +222,9 @@ pub struct SignalsItem {
     pub channels: Vec<ChannelItem>,
     pub slack_connected: bool,
     pub slack_channel: Option<String>,
+    /// Where the Slack link is kept: `keychain` or `file` (§3); `None` when
+    /// not connected or not said.
+    pub slack_stored_in: Option<String>,
     pub last_test_at: Option<i64>,
     pub scheduled: Vec<ScheduledItem>,
     pub sent: Vec<SentItem>,
@@ -741,6 +744,7 @@ pub fn parse_signals(v: &Value) -> SignalsItem {
             .and_then(Value::as_bool)
             .unwrap_or(false),
         slack_channel: clean_opt(v.pointer("/slack/channel_name")),
+        slack_stored_in: clean_opt(v.pointer("/slack/stored_in")),
         last_test_at: v.get("last_test_at").and_then(Value::as_i64),
         scheduled,
         sent,
@@ -1304,6 +1308,16 @@ mod tests {
         assert_eq!(data.sessions[0].folder, "docs");
         assert_eq!(data.sessions[0].state, StateKind::NeedsYou);
         assert!(data.sessions[0].question.is_some());
+    }
+
+    /// I12: `slack.stored_in` (§3) is read, not guessed from the OS.
+    #[test]
+    fn signals_keep_where_the_slack_link_is() {
+        let v = serde_json::json!({"slack": {"mode": "webhook", "connected": true,
+            "stored_in": "file", "channel_name": null}});
+        assert_eq!(parse_signals(&v).slack_stored_in.as_deref(), Some("file"));
+        let v = serde_json::json!({"slack": {"connected": false, "stored_in": null}});
+        assert_eq!(parse_signals(&v).slack_stored_in, None);
     }
 
     /// I11: with the agent stopped, the Settings data box reads the same
