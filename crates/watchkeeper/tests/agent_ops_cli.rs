@@ -382,7 +382,18 @@ fn test_notify_slack_no_link() {
         json!({"id": 2, "ok": true})
     );
     let shown = std::fs::read_to_string(a.fakes().sent_log()).unwrap();
-    assert!(shown.contains("⚓ Watchkeeper"), "{shown}");
+    if cfg!(target_os = "macos") {
+        assert!(shown.contains("⚓ Watchkeeper"), "{shown}");
+    } else {
+        // Spec §3: app name `Watchkeeper`, then summary and body.
+        assert!(shown.starts_with("-a Watchkeeper "), "{shown}");
+        assert!(
+            shown.ends_with(
+                "-- Watchkeeper Test notification: this is how a waiting session will look.\n"
+            ),
+            "{shown}"
+        );
+    }
     let tests: Vec<Value> = events(&a.data(), TODAY)
         .into_iter()
         .filter(|e| e["kind"] == "test_sent")

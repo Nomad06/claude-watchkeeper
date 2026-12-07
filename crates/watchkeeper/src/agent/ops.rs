@@ -814,10 +814,14 @@ fn test_notify(cx: &EffectCtx, ch: Channel, now: i64) -> Out {
             let cfg = Config::load(cx.root);
             let sound = cfg.get("notify_sound");
             let banner = notify::test_banner(sound);
-            (cx.mac
-                && cfg.get("native_notifications").unwrap_or("auto") != "off"
-                && cx.native.is_some_and(|n| n.post_and_wait(&banner)))
-                || notify::desktop_with_sound(&sc, copy::TEST_TITLE, copy::TEST_BODY, sound)
+            if !cx.mac {
+                // Spec §3: the app name, summary and body of a Linux banner.
+                notify::linux_banner(&sc, &banner, None).0
+            } else {
+                (cfg.get("native_notifications").unwrap_or("auto") != "off"
+                    && cx.native.is_some_and(|n| n.post_and_wait(&banner)))
+                    || notify::desktop_with_sound(&sc, copy::TEST_TITLE, copy::TEST_BODY, sound)
+            }
         }
         Channel::Slack => match notify::slack_link(&sc) {
             Some(url) => notify::slack_to(&sc, &url, copy::TEST_SLACK),
@@ -963,5 +967,46 @@ mod tests {
             json!({"id": "a", "ok": true, "value": "1"})
         );
         assert!(is_op("doctor") && !is_op("version") && !is_op("bogus"));
+    }
+
+    /// On Linux the test is a §3 banner: app name, summary and body.
+    #[test]
+    fn linux_test_notification_is_a_section_3_banner() {
+        use std::cell::RefCell;
+        use wk_core::proc::{RunError, Spec};
+        let d = std::env::temp_dir().join(format!("wk-ops-test-notify-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let calls = RefCell::new(Vec::new());
+        let run = |s: &Spec, _t: std::time::Duration| -> Result<Vec<u8>, RunError> {
+            let mut c = vec![s.program.to_string()];
+            c.extend(s.args.iter().map(|a| a.to_string()));
+            calls.borrow_mut().push(c);
+            Ok(Vec::new())
+        };
+        let cx = EffectCtx {
+            root: &d,
+            run: &run,
+            mac: false,
+            keychain: false,
+            claude: "claude",
+            native: None,
+        };
+        assert!(test_notify(&cx, Channel::Desktop, 1_000).is_ok());
+        assert_eq!(
+            calls.into_inner(),
+            [[
+                "notify-send",
+                "-a",
+                "Watchkeeper",
+                "-p",
+                "-h",
+                "string:x-canonical-private-synchronous:wk.test",
+                "--",
+                copy::TEST_BANNER_TITLE,
+                copy::TEST_BODY
+            ]]
+        );
+        std::fs::remove_dir_all(d).unwrap();
     }
 }
