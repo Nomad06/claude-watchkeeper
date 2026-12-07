@@ -89,7 +89,7 @@ fn render_tokens_swift(root: &Value) -> String {
         let hex = hex_literal(&entry["hex"]);
         let _ = writeln!(
             s,
-            "        public static let {prop} = Color(hex: {hex})\n\
+            "        public static let {prop} = Color(hex: {hex})\n        \
              public static let {prop}NS = NSColor(hex: {hex})"
         );
     }
@@ -98,7 +98,7 @@ fn render_tokens_swift(root: &Value) -> String {
         let dark = hex_literal(&states[st]["color_dark"]);
         let _ = writeln!(
             s,
-            "        public static let state{upper} = Color(hex: {dark})\n\
+            "        public static let state{upper} = Color(hex: {dark})\n        \
              public static let state{upper}NS = NSColor(hex: {dark})",
             upper = capitalize_first(&prop)
         );
@@ -106,7 +106,7 @@ fn render_tokens_swift(root: &Value) -> String {
             let lh = hex_literal(light);
             let _ = writeln!(
                 s,
-                "        public static let state{upper}OnLight = Color(hex: {lh})\n\
+                "        public static let state{upper}OnLight = Color(hex: {lh})\n        \
                  public static let state{upper}OnLightNS = NSColor(hex: {lh})",
                 upper = capitalize_first(&prop)
             );
@@ -116,13 +116,13 @@ fn render_tokens_swift(root: &Value) -> String {
     let badge = &menu_bar["needs_fixing_badge"];
     let _ = writeln!(
         s,
-        "        public static let menuPillBackgroundNS = NSColor(hex: {})\n\
-         public static let menuPillTextNS = NSColor(hex: {})\n\
-         public static let menuWaitLightNS = NSColor(hex: {})\n\
-         public static let menuWaitDarkNS = NSColor(hex: {})\n\
-         public static let menuDoneLightNS = NSColor(hex: {})\n\
-         public static let menuDoneDarkNS = NSColor(hex: {})\n\
-         public static let menuBadgeBackgroundNS = NSColor(hex: {})\n\
+        "        public static let menuPillBackgroundNS = NSColor(hex: {})\n        \
+         public static let menuPillTextNS = NSColor(hex: {})\n        \
+         public static let menuWaitLightNS = NSColor(hex: {})\n        \
+         public static let menuWaitDarkNS = NSColor(hex: {})\n        \
+         public static let menuDoneLightNS = NSColor(hex: {})\n        \
+         public static let menuDoneDarkNS = NSColor(hex: {})\n        \
+         public static let menuBadgeBackgroundNS = NSColor(hex: {})\n        \
          public static let menuBadgeTextNS = NSColor(hex: {})",
         hex_literal(&pill["background"]),
         hex_literal(&pill["text"]),
@@ -159,15 +159,15 @@ fn render_tokens_swift(root: &Value) -> String {
     }
     let _ = writeln!(
         s,
-        "        public static let menuPillHeight: CGFloat = {}\n\
-         public static let menuPillMinWidth: CGFloat = {}\n\
-         public static let menuPillRadius: CGFloat = {}\n\
-         public static let menuPillPaddingX: CGFloat = {}\n\
-         public static let menuIconStroke: CGFloat = {}\n\
-         public static let menuGap: CGFloat = {}\n\
-         public static let menuSideIcon: CGFloat = {}\n\
-         public static let menuSideIconStroke: CGFloat = {}\n\
-         public static let menuDoneGlyph: CGFloat = {}\n\
+        "        public static let menuPillHeight: CGFloat = {}\n        \
+         public static let menuPillMinWidth: CGFloat = {}\n        \
+         public static let menuPillRadius: CGFloat = {}\n        \
+         public static let menuPillPaddingX: CGFloat = {}\n        \
+         public static let menuIconStroke: CGFloat = {}\n        \
+         public static let menuGap: CGFloat = {}\n        \
+         public static let menuSideIcon: CGFloat = {}\n        \
+         public static let menuSideIconStroke: CGFloat = {}\n        \
+         public static let menuDoneGlyph: CGFloat = {}\n        \
          public static let menuBadge: CGFloat = {}",
         num_f64(&pill["height"]),
         num_f64(&pill["min_width"]),
@@ -199,18 +199,18 @@ fn render_tokens_swift(root: &Value) -> String {
     let (badge_size, badge_weight) = font_spec(&badge["font"]);
     let _ = writeln!(
         s,
-        "        public static let menuPillFont: CGFloat = {pill_size}\n\
-         public static let menuPillWeight: NSFont.Weight = {pill_weight}\n\
-         public static let menuWaitFont: CGFloat = {wait_size}\n\
-         public static let menuWaitWeight: NSFont.Weight = {wait_weight}\n\
-         public static let menuDoneFont: CGFloat = {done_size}\n\
-         public static let menuDoneWeight: NSFont.Weight = {done_weight}\n\
-         public static let menuOpenFont: CGFloat = {open_size}\n\
-         public static let menuOpenWeight: NSFont.Weight = {open_weight}\n\
-         public static let menuBadgeFont: CGFloat = {badge_size}\n\
-         public static let menuBadgeWeight: NSFont.Weight = {badge_weight}\n\
-         public static let cardLabel: CGFloat = {}\n\
-         public static let sectionLabelTrackingEm: CGFloat = {}\n\
+        "        public static let menuPillFont: CGFloat = {pill_size}\n        \
+         public static let menuPillWeight: NSFont.Weight = {pill_weight}\n        \
+         public static let menuWaitFont: CGFloat = {wait_size}\n        \
+         public static let menuWaitWeight: NSFont.Weight = {wait_weight}\n        \
+         public static let menuDoneFont: CGFloat = {done_size}\n        \
+         public static let menuDoneWeight: NSFont.Weight = {done_weight}\n        \
+         public static let menuOpenFont: CGFloat = {open_size}\n        \
+         public static let menuOpenWeight: NSFont.Weight = {open_weight}\n        \
+         public static let menuBadgeFont: CGFloat = {badge_size}\n        \
+         public static let menuBadgeWeight: NSFont.Weight = {badge_weight}\n        \
+         public static let cardLabel: CGFloat = {}\n        \
+         public static let sectionLabelTrackingEm: CGFloat = {}\n        \
          public static let cardLabelTrackingEm: CGFloat = {}",
         num_f64(&native["card_label"]["size"]),
         num_f64(&native["section_label"]["letter_spacing_em"]),
@@ -242,20 +242,20 @@ fn render_tokens_swift(root: &Value) -> String {
     s.push_str("}\n\n");
 
     s.push_str(
-        "public extension NSColor {\n\
-             convenience init(hex: UInt32, alpha: CGFloat = 1.0) {\n\
-                 let r = CGFloat((hex >> 16) & 0xFF) / 255.0\n\
-                 let g = CGFloat((hex >> 8) & 0xFF) / 255.0\n\
-                 let b = CGFloat(hex & 0xFF) / 255.0\n\
-                 self.init(srgbRed: r, green: g, blue: b, alpha: alpha)\n\
+        "public extension NSColor {\n    \
+             convenience init(hex: UInt32, alpha: CGFloat = 1.0) {\n        \
+                 let r = CGFloat((hex >> 16) & 0xFF) / 255.0\n        \
+                 let g = CGFloat((hex >> 8) & 0xFF) / 255.0\n        \
+                 let b = CGFloat(hex & 0xFF) / 255.0\n        \
+                 self.init(srgbRed: r, green: g, blue: b, alpha: alpha)\n    \
              }\n\
          }\n\n\
-         public extension Color {\n\
-             init(hex: UInt32, opacity: Double = 1.0) {\n\
-                 let r = Double((hex >> 16) & 0xFF) / 255.0\n\
-                 let g = Double((hex >> 8) & 0xFF) / 255.0\n\
-                 let b = Double(hex & 0xFF) / 255.0\n\
-                 self.init(.sRGB, red: r, green: g, blue: b, opacity: opacity)\n\
+         public extension Color {\n    \
+             init(hex: UInt32, opacity: Double = 1.0) {\n        \
+                 let r = Double((hex >> 16) & 0xFF) / 255.0\n        \
+                 let g = Double((hex >> 8) & 0xFF) / 255.0\n        \
+                 let b = Double(hex & 0xFF) / 255.0\n        \
+                 self.init(.sRGB, red: r, green: g, blue: b, opacity: opacity)\n    \
              }\n\
          }\n",
     );

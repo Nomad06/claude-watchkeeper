@@ -7,91 +7,91 @@ import SwiftUI
 public enum Tokens {
     public enum Colors {
         public static let popover = Color(hex: 0x1C1A17)
-public static let popoverNS = NSColor(hex: 0x1C1A17)
+        public static let popoverNS = NSColor(hex: 0x1C1A17)
         public static let surface = Color(hex: 0x24211D)
-public static let surfaceNS = NSColor(hex: 0x24211D)
+        public static let surfaceNS = NSColor(hex: 0x24211D)
         public static let rowSelected = Color(hex: 0x2A2620)
-public static let rowSelectedNS = NSColor(hex: 0x2A2620)
+        public static let rowSelectedNS = NSColor(hex: 0x2A2620)
         public static let pausedSurface = Color(hex: 0x2E2820)
-public static let pausedSurfaceNS = NSColor(hex: 0x2E2820)
+        public static let pausedSurfaceNS = NSColor(hex: 0x2E2820)
         public static let control = Color(hex: 0x3A342C)
-public static let controlNS = NSColor(hex: 0x3A342C)
+        public static let controlNS = NSColor(hex: 0x3A342C)
         public static let border = Color(hex: 0x3A342C)
-public static let borderNS = NSColor(hex: 0x3A342C)
+        public static let borderNS = NSColor(hex: 0x3A342C)
         public static let divider = Color(hex: 0x2C2822)
-public static let dividerNS = NSColor(hex: 0x2C2822)
+        public static let dividerNS = NSColor(hex: 0x2C2822)
         public static let sidebar = Color(hex: 0x191714)
-public static let sidebarNS = NSColor(hex: 0x191714)
+        public static let sidebarNS = NSColor(hex: 0x191714)
         public static let input = Color(hex: 0x141310)
-public static let inputNS = NSColor(hex: 0x141310)
+        public static let inputNS = NSColor(hex: 0x141310)
         public static let codeBlock = Color(hex: 0x0F0E0C)
-public static let codeBlockNS = NSColor(hex: 0x0F0E0C)
+        public static let codeBlockNS = NSColor(hex: 0x0F0E0C)
         public static let text = Color(hex: 0xEDE8DD)
-public static let textNS = NSColor(hex: 0xEDE8DD)
+        public static let textNS = NSColor(hex: 0xEDE8DD)
         public static let textSecondary = Color(hex: 0xD9D2C3)
-public static let textSecondaryNS = NSColor(hex: 0xD9D2C3)
+        public static let textSecondaryNS = NSColor(hex: 0xD9D2C3)
         public static let textMuted = Color(hex: 0xB5AD9C)
-public static let textMutedNS = NSColor(hex: 0xB5AD9C)
+        public static let textMutedNS = NSColor(hex: 0xB5AD9C)
         public static let textDim = Color(hex: 0x8F8775)
-public static let textDimNS = NSColor(hex: 0x8F8775)
+        public static let textDimNS = NSColor(hex: 0x8F8775)
         public static let chartBar = Color(hex: 0x6B6455)
-public static let chartBarNS = NSColor(hex: 0x6B6455)
+        public static let chartBarNS = NSColor(hex: 0x6B6455)
         public static let disabledIcon = Color(hex: 0x5E574A)
-public static let disabledIconNS = NSColor(hex: 0x5E574A)
+        public static let disabledIconNS = NSColor(hex: 0x5E574A)
         public static let barEmpty = Color(hex: 0x4A443A)
-public static let barEmptyNS = NSColor(hex: 0x4A443A)
+        public static let barEmptyNS = NSColor(hex: 0x4A443A)
         public static let warningBorder = Color(hex: 0x6B5221)
-public static let warningBorderNS = NSColor(hex: 0x6B5221)
+        public static let warningBorderNS = NSColor(hex: 0x6B5221)
         public static let accent = Color(hex: 0xF2B544)
-public static let accentNS = NSColor(hex: 0xF2B544)
+        public static let accentNS = NSColor(hex: 0xF2B544)
         public static let onAccent = Color(hex: 0x2A1A00)
-public static let onAccentNS = NSColor(hex: 0x2A1A00)
+        public static let onAccentNS = NSColor(hex: 0x2A1A00)
         public static let danger = Color(hex: 0xC23A2E)
-public static let dangerNS = NSColor(hex: 0xC23A2E)
+        public static let dangerNS = NSColor(hex: 0xC23A2E)
         public static let dangerSurface = Color(hex: 0x331C19)
-public static let dangerSurfaceNS = NSColor(hex: 0x331C19)
+        public static let dangerSurfaceNS = NSColor(hex: 0x331C19)
         public static let dangerTextMuted = Color(hex: 0xD9C2BC)
-public static let dangerTextMutedNS = NSColor(hex: 0xD9C2BC)
+        public static let dangerTextMutedNS = NSColor(hex: 0xD9C2BC)
         public static let dangerControl = Color(hex: 0x4A2A25)
-public static let dangerControlNS = NSColor(hex: 0x4A2A25)
+        public static let dangerControlNS = NSColor(hex: 0x4A2A25)
         public static let dangerControlText = Color(hex: 0xF4E4E0)
-public static let dangerControlTextNS = NSColor(hex: 0xF4E4E0)
+        public static let dangerControlTextNS = NSColor(hex: 0xF4E4E0)
         public static let quietSurface = Color(hex: 0x23252B)
-public static let quietSurfaceNS = NSColor(hex: 0x23252B)
+        public static let quietSurfaceNS = NSColor(hex: 0x23252B)
         public static let quietIcon = Color(hex: 0xA9B4D0)
-public static let quietIconNS = NSColor(hex: 0xA9B4D0)
+        public static let quietIconNS = NSColor(hex: 0xA9B4D0)
         public static let chipNeedsYou = Color(hex: 0x3A2B10)
-public static let chipNeedsYouNS = NSColor(hex: 0x3A2B10)
+        public static let chipNeedsYouNS = NSColor(hex: 0x3A2B10)
         public static let chipDone = Color(hex: 0x1E2A1C)
-public static let chipDoneNS = NSColor(hex: 0x1E2A1C)
+        public static let chipDoneNS = NSColor(hex: 0x1E2A1C)
         public static let stateNeedsYou = Color(hex: 0xF2B544)
-public static let stateNeedsYouNS = NSColor(hex: 0xF2B544)
+        public static let stateNeedsYouNS = NSColor(hex: 0xF2B544)
         public static let stateNeedsYouOnLight = Color(hex: 0xD99A22)
-public static let stateNeedsYouOnLightNS = NSColor(hex: 0xD99A22)
+        public static let stateNeedsYouOnLightNS = NSColor(hex: 0xD99A22)
         public static let stateBlocked = Color(hex: 0xF27A6D)
-public static let stateBlockedNS = NSColor(hex: 0xF27A6D)
+        public static let stateBlockedNS = NSColor(hex: 0xF27A6D)
         public static let stateBlockedOnLight = Color(hex: 0xD2553F)
-public static let stateBlockedOnLightNS = NSColor(hex: 0xD2553F)
+        public static let stateBlockedOnLightNS = NSColor(hex: 0xD2553F)
         public static let stateDone = Color(hex: 0x95D08E)
-public static let stateDoneNS = NSColor(hex: 0x95D08E)
+        public static let stateDoneNS = NSColor(hex: 0x95D08E)
         public static let stateDoneOnLight = Color(hex: 0x2F7D3A)
-public static let stateDoneOnLightNS = NSColor(hex: 0x2F7D3A)
+        public static let stateDoneOnLightNS = NSColor(hex: 0x2F7D3A)
         public static let stateWorking = Color(hex: 0x6CC6D9)
-public static let stateWorkingNS = NSColor(hex: 0x6CC6D9)
+        public static let stateWorkingNS = NSColor(hex: 0x6CC6D9)
         public static let stateIdle = Color(hex: 0xA39B88)
-public static let stateIdleNS = NSColor(hex: 0xA39B88)
+        public static let stateIdleNS = NSColor(hex: 0xA39B88)
         public static let stateStale = Color(hex: 0xE0884A)
-public static let stateStaleNS = NSColor(hex: 0xE0884A)
+        public static let stateStaleNS = NSColor(hex: 0xE0884A)
         public static let stateStaleOnLight = Color(hex: 0x9A4A00)
-public static let stateStaleOnLightNS = NSColor(hex: 0x9A4A00)
+        public static let stateStaleOnLightNS = NSColor(hex: 0x9A4A00)
         public static let menuPillBackgroundNS = NSColor(hex: 0xF2B544)
-public static let menuPillTextNS = NSColor(hex: 0x2A1A00)
-public static let menuWaitLightNS = NSColor(hex: 0x9A4A00)
-public static let menuWaitDarkNS = NSColor(hex: 0xE0884A)
-public static let menuDoneLightNS = NSColor(hex: 0x2F7D3A)
-public static let menuDoneDarkNS = NSColor(hex: 0x95D08E)
-public static let menuBadgeBackgroundNS = NSColor(hex: 0xC23A2E)
-public static let menuBadgeTextNS = NSColor(hex: 0xFFFFFF)
+        public static let menuPillTextNS = NSColor(hex: 0x2A1A00)
+        public static let menuWaitLightNS = NSColor(hex: 0x9A4A00)
+        public static let menuWaitDarkNS = NSColor(hex: 0xE0884A)
+        public static let menuDoneLightNS = NSColor(hex: 0x2F7D3A)
+        public static let menuDoneDarkNS = NSColor(hex: 0x95D08E)
+        public static let menuBadgeBackgroundNS = NSColor(hex: 0xC23A2E)
+        public static let menuBadgeTextNS = NSColor(hex: 0xFFFFFF)
     }
 
     public enum Radii {
@@ -120,15 +120,15 @@ public static let menuBadgeTextNS = NSColor(hex: 0xFFFFFF)
         public static let menuBarIcon: CGFloat = 16.0
         public static let stateGlyph: CGFloat = 12.0
         public static let menuPillHeight: CGFloat = 16.0
-public static let menuPillMinWidth: CGFloat = 18.0
-public static let menuPillRadius: CGFloat = 8.0
-public static let menuPillPaddingX: CGFloat = 5.0
-public static let menuIconStroke: CGFloat = 1.4
-public static let menuGap: CGFloat = 5.0
-public static let menuSideIcon: CGFloat = 13.0
-public static let menuSideIconStroke: CGFloat = 1.5
-public static let menuDoneGlyph: CGFloat = 12.0
-public static let menuBadge: CGFloat = 16.0
+        public static let menuPillMinWidth: CGFloat = 18.0
+        public static let menuPillRadius: CGFloat = 8.0
+        public static let menuPillPaddingX: CGFloat = 5.0
+        public static let menuIconStroke: CGFloat = 1.4
+        public static let menuGap: CGFloat = 5.0
+        public static let menuSideIcon: CGFloat = 13.0
+        public static let menuSideIconStroke: CGFloat = 1.5
+        public static let menuDoneGlyph: CGFloat = 12.0
+        public static let menuBadge: CGFloat = 16.0
     }
 
     public enum TypeScale {
@@ -141,18 +141,18 @@ public static let menuBadge: CGFloat = 16.0
         public static let detailTitle: CGFloat = 20.0
         public static let settingsTitle: CGFloat = 22.0
         public static let menuPillFont: CGFloat = 11.5
-public static let menuPillWeight: NSFont.Weight = .bold
-public static let menuWaitFont: CGFloat = 12.5
-public static let menuWaitWeight: NSFont.Weight = .semibold
-public static let menuDoneFont: CGFloat = 12.5
-public static let menuDoneWeight: NSFont.Weight = .semibold
-public static let menuOpenFont: CGFloat = 12.5
-public static let menuOpenWeight: NSFont.Weight = .semibold
-public static let menuBadgeFont: CGFloat = 11.0
-public static let menuBadgeWeight: NSFont.Weight = .bold
-public static let cardLabel: CGFloat = 11.5
-public static let sectionLabelTrackingEm: CGFloat = 0.06
-public static let cardLabelTrackingEm: CGFloat = 0.04
+        public static let menuPillWeight: NSFont.Weight = .bold
+        public static let menuWaitFont: CGFloat = 12.5
+        public static let menuWaitWeight: NSFont.Weight = .semibold
+        public static let menuDoneFont: CGFloat = 12.5
+        public static let menuDoneWeight: NSFont.Weight = .semibold
+        public static let menuOpenFont: CGFloat = 12.5
+        public static let menuOpenWeight: NSFont.Weight = .semibold
+        public static let menuBadgeFont: CGFloat = 11.0
+        public static let menuBadgeWeight: NSFont.Weight = .bold
+        public static let cardLabel: CGFloat = 11.5
+        public static let sectionLabelTrackingEm: CGFloat = 0.06
+        public static let cardLabelTrackingEm: CGFloat = 0.04
     }
 
     public enum Glyphs {
@@ -173,19 +173,19 @@ public static let cardLabelTrackingEm: CGFloat = 0.04
 }
 
 public extension NSColor {
-convenience init(hex: UInt32, alpha: CGFloat = 1.0) {
-let r = CGFloat((hex >> 16) & 0xFF) / 255.0
-let g = CGFloat((hex >> 8) & 0xFF) / 255.0
-let b = CGFloat(hex & 0xFF) / 255.0
-self.init(srgbRed: r, green: g, blue: b, alpha: alpha)
-}
+    convenience init(hex: UInt32, alpha: CGFloat = 1.0) {
+        let r = CGFloat((hex >> 16) & 0xFF) / 255.0
+        let g = CGFloat((hex >> 8) & 0xFF) / 255.0
+        let b = CGFloat(hex & 0xFF) / 255.0
+        self.init(srgbRed: r, green: g, blue: b, alpha: alpha)
+    }
 }
 
 public extension Color {
-init(hex: UInt32, opacity: Double = 1.0) {
-let r = Double((hex >> 16) & 0xFF) / 255.0
-let g = Double((hex >> 8) & 0xFF) / 255.0
-let b = Double(hex & 0xFF) / 255.0
-self.init(.sRGB, red: r, green: g, blue: b, opacity: opacity)
-}
+    init(hex: UInt32, opacity: Double = 1.0) {
+        let r = Double((hex >> 16) & 0xFF) / 255.0
+        let g = Double((hex >> 8) & 0xFF) / 255.0
+        let b = Double(hex & 0xFF) / 255.0
+        self.init(.sRGB, red: r, green: g, blue: b, opacity: opacity)
+    }
 }
