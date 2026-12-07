@@ -714,6 +714,9 @@ if os_case 25 Darwin; then
   check "fresh Mac /bin/bash: link created" "$(has "$LINK")" "yes"
   check "fresh Mac /bin/bash: Watchkeeper.app installed" "$(has "$HOME/Applications/Watchkeeper.app/Contents/MacOS/Watchkeeper")" "yes"
   check "fresh Mac /bin/bash: plist there" "$(has "$PLIST")" "yes"
+  # No jq means no bash timers: the agent must come back by itself after a crash or kill.
+  contains "fresh Mac /bin/bash: KeepAlive restarts the agent after a failure" "$(cat "$PLIST" 2>/dev/null)" "<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>"
+  contains "fresh Mac /bin/bash: the agent starts at login" "$(cat "$PLIST" 2>/dev/null)" "<key>RunAtLoad</key><true/>"
   if [ "$HOST_OS" = Darwin ]; then
     check "fresh Mac /bin/bash: plutil accepts plist" "$(yes_if plutil -lint -s "$PLIST")" "yes"
   fi
