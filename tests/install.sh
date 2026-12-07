@@ -101,19 +101,22 @@ export PATH="$T/fakebin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 # ---------------------------------------------------------------- the test guard (ruling R2-1)
 # Every tool that could reach launchd, systemd, notifications, the Keychain, Claude Code, the
-# network, a terminal or the clipboard must be a fake in $T/fakebin, and so must uname. Fails
-# closed: nothing runs otherwise.
-guard_uname() {
-  local found
-  found=$(command -v uname 2>/dev/null || true)
-  case "$found" in
-    "$T/fakebin"/*) ;;
-    *) echo "guard: uname resolves to ${found:-nothing}, not a fake" >&2; exit 1 ;;
-  esac
+# network, a terminal or the clipboard must be a fake in $T/fakebin, and so must uname, defaults
+# (the user's real SwiftBar settings), pkill and pgrep. Fails closed: nothing runs otherwise.
+# guard() repeats this before each case, so a case that swaps a fake must put one back.
+guard_local_fakes() {
+  local name found
+  for name in uname defaults pkill pgrep; do
+    found=$(command -v "$name" 2>/dev/null || true)
+    case "$found" in
+      "$T/fakebin"/*) ;;
+      *) echo "guard: $name resolves to ${found:-nothing}, not a fake" >&2; exit 1 ;;
+    esac
+  done
 }
 terminal_fakes "$T/fakebin" "$T/calls"
 guard_fakes "$T/fakebin"
-guard_uname
+guard_local_fakes
 
 # ---------------------------------------------------------------- release files
 WK_VERSION=$(sed -n 's/^WK_VERSION="\(.*\)"/\1/p' install.sh)
@@ -192,9 +195,10 @@ contains() {  # contains NAME HAYSTACK NEEDLE
 WK="$WATCHKEEPER_DIR"
 LINK="$HOME/.local/bin/watchkeeper"
 OUT=""; RC=0
-guard() {  # abort unless every path we delete lives under the temporary folder
+guard() {  # abort unless every path we delete lives under the temporary folder, and the fakes are still first
   case "$HOME" in "$T"/home) ;; *) echo "tests/install.sh: HOME escaped the temporary folder" >&2; exit 1 ;; esac
   case "$WATCHKEEPER_DIR" in "$T"/home/*) ;; *) echo "tests/install.sh: WATCHKEEPER_DIR escaped" >&2; exit 1 ;; esac
+  guard_local_fakes
 }
 fresh() {  # an empty HOME whose config already has a notify setting, so no questions are asked
   guard
@@ -695,7 +699,7 @@ XEOF5
   run_install "$REL" --uninstall
   check "macOS app uninstall: exit code" "$RC" "0"
   check "macOS app uninstall: app gone" "$(has "$APP_DST")" "no"
-  rm -f "$T/fakebin/defaults"
+  fake defaults 0   # back to the plain fake: never the real defaults (the user's SwiftBar settings)
 fi
 
 # ---------------------------------------------------------------- 25 fresh Mac: /bin/bash, curl, claude only (no jq, no SwiftBar, no prior config)
@@ -777,9 +781,16 @@ contains "guard fails closed: real tools on PATH, the reason" "$err" "guard: osa
 err=$( (WATCHKEEPER_SECRET_BACKEND=; guard_fakes "$T/fakebin") 2>&1 )
 check "guard fails closed: Keychain backend" "$?" "1"
 contains "guard fails closed: Keychain backend, the reason" "$err" "guard: WATCHKEEPER_SECRET_BACKEND is not file"
-err=$( (PATH=/usr/bin:/bin; guard_uname) 2>&1 )
+err=$( (PATH=/usr/bin:/bin; guard_local_fakes) 2>&1 )
 check "guard fails closed: real uname" "$?" "1"
 contains "guard fails closed: real uname, the reason" "$err" "guard: uname resolves to"
+mkdir -p "$T/fakebin/only-uname"   # a fake uname alone on PATH (still under $T/fakebin), then the system
+ln -sfn "$T/fakebin/uname" "$T/fakebin/only-uname/uname"
+err=$( (PATH="$T/fakebin/only-uname:/usr/bin:/bin"; guard_local_fakes) 2>&1 )
+check "guard fails closed: real defaults" "$?" "1"
+contains "guard fails closed: real defaults, the reason" "$err" "guard: defaults resolves to"
+rm -rf "${T:?}/fakebin/only-uname"
+check "every case ended with the fake defaults" "$(command -v defaults)" "$T/fakebin/defaults"
 
 printf '%s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
