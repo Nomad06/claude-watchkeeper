@@ -18,7 +18,6 @@ pub mod paths;
 pub mod problems;
 pub mod proc;
 pub mod quiet;
-pub mod reply;
 pub mod rules;
 pub mod schedule;
 pub mod sessions;

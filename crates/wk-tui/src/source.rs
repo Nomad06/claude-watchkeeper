@@ -68,36 +68,12 @@ pub enum SourceCmd {
     RunDoctor,
     Refresh,
     Jump(String),
-    ToggleMute {
-        sid: String,
-        on: bool,
-    },
-    TogglePause {
-        pause: bool,
-    },
-    ResumeInNewTab {
-        sid: String,
-        resume_cmd: String,
-    },
-    Reply {
-        sid: String,
-        text: String,
-    },
-    Answer {
-        sid: String,
-        choice: String,
-        reason: Option<String>,
-    },
-    TestNotify {
-        channel: String,
-    },
-    ConfigSet {
-        key: String,
-        value: String,
-    },
-    ConfigReset {
-        key: String,
-    },
+    ToggleMute { sid: String, on: bool },
+    TogglePause { pause: bool },
+    ResumeInNewTab { sid: String, resume_cmd: String },
+    TestNotify { channel: String },
+    ConfigSet { key: String, value: String },
+    ConfigReset { key: String },
     OpenFile(String),
 }
 
@@ -428,65 +404,6 @@ fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
             let res = clipboard::copy_to_clipboard(&resume_cmd);
             let (tag, msg) = copy_feedback_label(res, "resume command");
             feedback(tx, msg, tag == "err");
-        }
-        SourceCmd::Reply { sid, text } => {
-            let reply = client::request(
-                root,
-                &json!({"op": "reply", "id": 50, "sid": sid, "text": text, "via": "tui"}),
-                ACTION_BUDGET,
-            );
-            match reply {
-                Some(rep) if rep.get("ok").and_then(Value::as_bool) == Some(true) => {
-                    let via = rep
-                        .get("method")
-                        .and_then(Value::as_str)
-                        .unwrap_or("terminal");
-                    push_snapshot(root, tx, now);
-                    feedback(tx, format!("Sent reply via {via}"), false);
-                }
-                Some(rep) => {
-                    let err = rep.get("error").and_then(Value::as_str).unwrap_or("failed");
-                    feedback(tx, format!("Reply failed: {err}"), true);
-                }
-                None => feedback(tx, "Agent not running; couldn't send reply", true),
-            }
-        }
-        SourceCmd::Answer {
-            sid,
-            choice,
-            reason,
-        } => {
-            let mut req = json!({
-                "op": "answer",
-                "id": 51,
-                "sid": sid,
-                "choice": choice,
-                "via": "tui"
-            });
-            if let Some(r) = reason.filter(|s| !s.trim().is_empty()) {
-                req["reason"] = Value::String(r);
-            }
-            let reply = client::request(root, &req, ACTION_BUDGET);
-            match reply {
-                Some(rep) if rep.get("ok").and_then(Value::as_bool) == Some(true) => {
-                    let via = rep
-                        .get("method")
-                        .and_then(Value::as_str)
-                        .unwrap_or("terminal");
-                    push_snapshot(root, tx, now);
-                    let msg = match choice.as_str() {
-                        "always_allow" => format!("Always allowed via {via}"),
-                        "deny" => format!("Denied via {via}"),
-                        _ => format!("Allowed once via {via}"),
-                    };
-                    feedback(tx, msg, false);
-                }
-                Some(rep) => {
-                    let err = rep.get("error").and_then(Value::as_str).unwrap_or("failed");
-                    feedback(tx, format!("Answer failed: {err}"), true);
-                }
-                None => feedback(tx, "Agent not running; couldn't send answer", true),
-            }
         }
         SourceCmd::TestNotify { channel } => {
             if let Some(rep) = client::request(

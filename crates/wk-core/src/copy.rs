@@ -114,7 +114,6 @@ pub const NOTIFY_SOUND_DESCRIPTION: &str = "Mac banner sound (or none)";
 pub const NATIVE_NOTIFICATIONS_DESCRIPTION: &str = "Mac app banners (auto, on, or off)";
 
 pub const SLACK_MODE_DESCRIPTION: &str = "webhook link, or app for threads and Mute";
-pub const REPLY_DESCRIPTION: &str = "1 = allow replying and answering permissions from Watchkeeper";
 pub const DIGEST_DESCRIPTION_OFF: &str = "no daily Slack summary (e.g. 18:00)";
 pub const DIGEST_REFUSED: &str = "Use HH:MM (24-hour, e.g. 18:00) or off";
 

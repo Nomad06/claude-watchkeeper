@@ -2,7 +2,7 @@
 
 use super::{boxed_block, sty, truncate_chars};
 use crate::model::{channel_word, compact_home_path, format_hhmm, HistorySegmentItem, SessionItem};
-use crate::state::{AppState, InputMode};
+use crate::state::AppState;
 use crate::tokens::{self, ColorMode};
 use ratatui::{
     buffer::Buffer,
@@ -33,88 +33,9 @@ pub fn render_full(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMo
         .constraints([Constraint::Percentage(63), Constraint::Percentage(37)])
         .split(chunks[1]);
 
-    if s.can_reply || state.mode == InputMode::Reply {
-        let left = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([Constraint::Min(6), Constraint::Length(5)])
-            .split(cols[0]);
-        render_transcript(state, &s, left[0], buf, mode);
-        render_reply_box(state, &s, left[1], buf, mode);
-    } else {
-        render_transcript(state, &s, cols[0], buf, mode);
-    }
+    // Pre-M9 rule: drop the reply box and give its full height to the transcript box.
+    render_transcript(state, &s, cols[0], buf, mode);
     render_sidebar(state, &s, cols[1], buf, mode);
-}
-
-fn render_reply_box(
-    state: &AppState,
-    s: &SessionItem,
-    area: Rect,
-    buf: &mut Buffer,
-    mode: ColorMode,
-) {
-    let outer = Rect {
-        x: area.x + 1,
-        y: area.y,
-        width: area.width.saturating_sub(1),
-        height: area.height.saturating_sub(1),
-    };
-    let active = state.mode == InputMode::Reply;
-    let border_tok = if active {
-        tokens::color::ACCENT
-    } else {
-        tokens::color::BORDER
-    };
-    let block = boxed_block(Line::default(), border_tok, None, mode);
-    let inner = block.inner(outer);
-    block.render(outer, buf);
-
-    let text = if active {
-        let last_line = state.reply_draft.lines().last().unwrap_or("");
-        format!("{last_line}▌")
-    } else {
-        "press r to type a reply…".to_string()
-    };
-    let text_col = if active {
-        tokens::color::TEXT
-    } else {
-        tokens::color::TEXT_DIM
-    };
-    Paragraph::new(Line::from(vec![
-        Span::styled(
-            " reply › ",
-            sty(tokens::color::ACCENT, None, mode).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            truncate_chars(&text, usize::from(inner.width).saturating_sub(10)),
-            sty(text_col, None, mode),
-        ),
-    ]))
-    .render(inner, buf);
-
-    if area.height >= 5 {
-        let hint_area = Rect {
-            x: outer.x,
-            y: outer.y + outer.height,
-            width: outer.width,
-            height: 1,
-        };
-        let target = s
-            .terminal_label
-            .as_deref()
-            .or(s.terminal_program.as_deref())
-            .unwrap_or("terminal");
-        let left = " ↵ send to the session · ⇧↵ new line · esc cancel";
-        let right = format!("goes to {target} ");
-        let gap = usize::from(hint_area.width)
-            .saturating_sub(left.chars().count() + right.chars().count());
-        Paragraph::new(Line::from(vec![
-            Span::styled(left, sty(tokens::color::TEXT_DIM, None, mode)),
-            Span::raw(" ".repeat(gap)),
-            Span::styled(right, sty(tokens::color::TEXT_DIM, None, mode)),
-        ]))
-        .render(hint_area, buf);
-    }
 }
 
 fn render_breadcrumb(

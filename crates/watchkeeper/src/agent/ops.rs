@@ -22,7 +22,7 @@ use wk_core::problems::Problem;
 use wk_core::schedule::Watch;
 use wk_core::slack_app;
 use wk_core::steps::{self, Channel};
-use wk_core::{copy, events, jump, logbook, paths, reply, rules, sessions, settings, transcript};
+use wk_core::{copy, events, jump, logbook, paths, rules, sessions, settings, transcript};
 
 /// The ops this file answers, in `IMPLEMENTATION.md` §3 order.
 const OPS: [&str; 27] = [
@@ -85,22 +85,6 @@ pub(crate) struct OpenJob {
     sid: String,
 }
 
-pub(crate) struct ReplyJob {
-    sid: String,
-    target: jump::Target,
-    text: String,
-    via: String,
-}
-
-pub(crate) struct AnswerJob {
-    sid: String,
-    target: jump::Target,
-    cwd: Option<PathBuf>,
-    choice: reply::Choice,
-    rule: Option<String>,
-    reason: Option<String>,
-}
-
 /// Work for a worker thread.
 pub(crate) enum Job {
     /// The last poll's result, if there was one.
@@ -109,8 +93,6 @@ pub(crate) enum Job {
     NotifyNow(Claimed),
     Jump(Box<JumpJob>),
     OpenTab(Box<OpenJob>),
-    Reply(Box<ReplyJob>),
-    Answer(Box<AnswerJob>),
     DemoNotify(Vec<notify::Banner>),
 }
 
@@ -252,14 +234,8 @@ pub(crate) fn handle(st: &AgentState, req: &Map<String, Value>, now: i64) -> Han
             Ok(Handled::Deferred(job)) => return Handled::Deferred(job),
             Err(f) => Err(f),
         },
-        "reply" => match reply_prepare(st, req) {
-            Ok(job) => return Handled::Deferred(Job::Reply(Box::new(job))),
-            Err(f) => Err(f),
-        },
-        "answer" => match answer_prepare(st, req) {
-            Ok(job) => return Handled::Deferred(Job::Answer(Box::new(job))),
-            Err(f) => Err(f),
-        },
+        // Rule 3: never fake a capability. Nothing is touched.
+        "reply" | "answer" => Err(Fail("unsupported", None)),
         "ack" => {
             if let Some(nid) = req
                 .get("notification_id")
@@ -344,8 +320,6 @@ pub(crate) fn run_job(cx: &EffectCtx, job: &Job, id: &Value, now: i64) -> Value 
         Job::NotifyNow(c) => notify_now_send(cx, c, now),
         Job::Jump(j) => jump_run(cx, j),
         Job::OpenTab(o) => open_tab_run(cx, o),
-        Job::Reply(r) => reply_run(cx, r, now),
-        Job::Answer(a) => answer_run(cx, a, now),
         Job::DemoNotify(banners) => demo_notify_run(cx, banners),
     };
     answer(id, out)
@@ -529,163 +503,6 @@ fn open_tab_run(cx: &EffectCtx, o: &OpenJob) -> Out {
     ) {
         Ok(m) => with(json!({"method": m.word()})),
         Err(e) => Err(Fail(e.word(), None)),
-    }
-}
-
-fn reply_via(req: &Map<String, Value>) -> Result<String, Fail> {
-    match req.get("via") {
-        None | Some(Value::Null) => Ok("cli".to_string()),
-        Some(Value::String(v)) => match v.as_str() {
-            "slack" => Err(Fail("unsupported", None)),
-            "tui" | "app" | "banner" | "cli" => Ok(v.clone()),
-            _ => Err(bad()),
-        },
-        Some(_) => Err(bad()),
-    }
-}
-
-fn reply_target_for_sid(
-    root: &Path,
-    req: &Map<String, Value>,
-) -> Result<(String, Map<String, Value>, jump::Target), Fail> {
-    let cfg = Config::load(root);
-    if cfg.get("reply") != Some("1") {
-        return Err(Fail("unsupported", None));
-    }
-    let _ = reply_via(req)?;
-    let sid = jump_sid(req)?.to_string();
-    let file = read_session(&session_path(root, &sid)).ok_or_else(not_found)?;
-    if file.get("state").and_then(Value::as_str) == Some("ended") {
-        return Err(Fail("gone", None));
-    }
-    let target = reply::target_from_file(&file);
-    if reply::method(&target, &jump::Host::here()).is_none() {
-        return Err(Fail("unsupported", None));
-    }
-    Ok((sid, file, target))
-}
-
-fn reply_prepare(st: &AgentState, req: &Map<String, Value>) -> Result<ReplyJob, Fail> {
-    let root = st.root.as_path();
-    let via = reply_via(req)?;
-    let (sid, _file, target) = reply_target_for_sid(root, req)?;
-    let raw = text(req, "text")?;
-    let clean = reply::sanitize_reply(raw).map_err(|e| Fail(e.word(), None))?;
-    Ok(ReplyJob {
-        sid,
-        target,
-        text: clean,
-        via,
-    })
-}
-
-fn answer_prepare(st: &AgentState, req: &Map<String, Value>) -> Result<AnswerJob, Fail> {
-    let root = st.root.as_path();
-    let (sid, file, target) = reply_target_for_sid(root, req)?;
-    let choice_str = text(req, "choice")?;
-    let choice = reply::Choice::parse(choice_str).ok_or_else(bad)?;
-    let reason = match req.get("reason") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(r)) => {
-            if r.trim().is_empty() {
-                None
-            } else {
-                Some(reply::sanitize_reply(r).map_err(|e| Fail(e.word(), None))?)
-            }
-        }
-        Some(_) => return Err(bad()),
-    };
-    let cwd = file
-        .get("cwd")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from);
-    let rule = if choice == reply::Choice::AlwaysAllow {
-        let file_tool = file.get("tool").and_then(Value::as_str).unwrap_or("");
-        let file_input = file
-            .get("permission_command")
-            .and_then(Value::as_str)
-            .or_else(|| {
-                file.get("tool_input")
-                    .and_then(|v| v.get("command").or_else(|| v.get("file_path")))
-                    .and_then(Value::as_str)
-            })
-            .unwrap_or("");
-        let (tool, input): (String, String) = if !file_tool.is_empty() {
-            (file_tool.to_string(), file_input.to_string())
-        } else {
-            let recorded = file.get("transcript_path").and_then(Value::as_str);
-            let path = match paths::claude_home() {
-                Some(home) => transcript::locate(&home, &sid, recorded),
-                None => recorded.map(PathBuf::from).filter(|p| p.is_file()),
-            };
-            match path.and_then(|p| transcript::read_tail(&p).pending_tool) {
-                Some(pt) => (pt.tool, pt.input),
-                None => (String::new(), String::new()),
-            }
-        };
-        let computed = reply::always_rule(&tool, &input).ok_or(Fail("failed", None))?;
-        if cwd
-            .as_deref()
-            .is_none_or(|p| !p.is_absolute() || !p.is_dir())
-        {
-            return Err(Fail("failed", None));
-        }
-        Some(computed)
-    } else {
-        None
-    };
-    Ok(AnswerJob {
-        sid,
-        target,
-        cwd,
-        choice,
-        rule,
-        reason,
-    })
-}
-
-fn reply_run(cx: &EffectCtx, job: &ReplyJob, now: i64) -> Out {
-    let m = reply::send_reply(cx.run, &jump::Host::here(), &job.target, &job.text)
-        .map_err(|e| Fail(e.word(), None))?;
-    // Privacy: log sid and via only; never log reply text.
-    let mut f = Map::new();
-    f.insert("sid".into(), job.sid.as_str().into());
-    f.insert("via".into(), job.via.as_str().into());
-    let _ = events::append(cx.root, now, "reply_sent", f);
-    if let Some(native) = cx.native {
-        native.dismiss_banner(&format!("wk.{}", job.sid));
-    }
-    with(json!({"method": m.word()}))
-}
-
-fn answer_run(cx: &EffectCtx, job: &AnswerJob, now: i64) -> Out {
-    let m = reply::send_answer(
-        cx.run,
-        &jump::Host::here(),
-        &job.target,
-        job.cwd.as_deref(),
-        job.choice,
-        job.rule.as_deref(),
-        job.reason.as_deref(),
-    )
-    .map_err(|e| Fail(e.word(), None))?;
-    // Privacy: log sid and choice only; never log reason text.
-    let mut f = Map::new();
-    f.insert("sid".into(), job.sid.as_str().into());
-    f.insert("choice".into(), job.choice.word().into());
-    let _ = events::append(cx.root, now, "prompt_answered", f);
-    if let Some(native) = cx.native {
-        native.dismiss_banner(&format!("wk.{}", job.sid));
-    }
-    if let Some(rule) = &job.rule {
-        with(json!({
-            "method": m.word(),
-            "rule": rule,
-            "rule_file": reply::RULE_FILE,
-        }))
-    } else {
-        with(json!({"method": m.word()}))
     }
 }
 

@@ -52,11 +52,6 @@ impl NativeDeliverer {
         }
     }
 
-    pub fn dismiss_banner(&self, notif_id: &str) {
-        let line = json!({"event": "dismiss_notification", "id": notif_id}).to_string();
-        self.broadcast(&line);
-    }
-
     pub fn has_subscribers(&self) -> bool {
         self.subs.lock().is_ok_and(|g| !g.is_empty())
     }
@@ -636,13 +631,6 @@ pub(crate) fn session_banner(
     let step = steps_list.get(step_idx).or_else(|| steps_list.last());
     let focus = step.is_some_and(|s| s.focus);
     let sound = cfg.get("notify_sound");
-    let can_reply = cfg.get("reply") == Some("1")
-        && file.get("state").and_then(Value::as_str) != Some("ended")
-        && wk_core::reply::method(
-            &wk_core::reply::target_from_file(file),
-            &wk_core::jump::Host::here(),
-        )
-        .is_some();
     notify::banner_for_session(&BannerOpts {
         sid,
         file,
@@ -654,7 +642,6 @@ pub(crate) fn session_banner(
         last_reminder_time: None,
         question: question.as_deref(),
         permission_cmd: None,
-        can_reply,
     })
 }
 

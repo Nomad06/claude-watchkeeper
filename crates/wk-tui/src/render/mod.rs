@@ -182,35 +182,17 @@ pub fn render(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
         Tab::Watch => {
             if state.open_sid.is_some() {
                 session::render_full(state, chunks[1], buf, mode);
-                let can_reply = state
-                    .selected_session()
-                    .is_some_and(|s| s.can_reply || s.can_answer);
-                if can_reply {
-                    &[
-                        ("esc", "back", false),
-                        ("↑↓", "scroll", false),
-                        ("r", "reply", true),
-                        ("^j", "jump", false),
-                        ("a", "attach", false),
-                        ("y", "resume", false),
-                        ("m", "mute", false),
-                        ("l", "logbook", false),
-                        ("?", "help", false),
-                        ("q", "quit", false),
-                    ]
-                } else {
-                    &[
-                        ("esc", "back", false),
-                        ("↑↓", "scroll", false),
-                        ("^j", "jump", true),
-                        ("a", "attach", false),
-                        ("y", "resume", false),
-                        ("m", "mute", false),
-                        ("l", "logbook", false),
-                        ("?", "help", false),
-                        ("q", "quit", false),
-                    ]
-                }
+                &[
+                    ("esc", "back", false),
+                    ("↑↓", "scroll", false),
+                    ("^j", "jump", true),
+                    ("a", "attach", false),
+                    ("y", "resume", false),
+                    ("m", "mute", false),
+                    ("l", "logbook", false),
+                    ("?", "help", false),
+                    ("q", "quit", false),
+                ]
             } else {
                 watch::render_full(state, chunks[1], buf, mode);
                 &[
@@ -274,10 +256,6 @@ pub fn render(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
 fn render_active_overlay(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
     match state.mode {
         InputMode::Palette => overlay::render_palette(state, area, buf, mode),
-        InputMode::Permission | InputMode::DenyReason => {
-            overlay::render_permission(state, area, buf, mode)
-        }
-        InputMode::ConfirmSend => overlay::render_confirm_send(state, area, buf, mode),
         InputMode::Help => overlay::render_help(state, area, buf, mode),
         _ => {}
     }
