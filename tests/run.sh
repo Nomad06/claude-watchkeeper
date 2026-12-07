@@ -664,6 +664,14 @@ WATCHKEEPER_NOW=$((S0 + 600)) run "$D" check d-1 "$S0" notify 1
 check "app mode, no agent: the bash timer still sends to Slack" "$(grep -c slack "$FAKE_OUT/sends")" "1"
 contains "app mode, no agent: through the webhook link" "$(cat "$FAKE_OUT/curl.config")" "url = \"$URL\""
 
+# A failed app setup keeps the webhook link that was there, and Slack stays on through it.
+reset_out; answer 6 "$BOT" "$APP" "$CHAN" "$BOT" "$APP" "$CHAN" "$BOT" "$APP" "$CHAN"
+FAKE_PROBE_BODY='{"ok":false,"error":"invalid_auth"}' WATCHKEEPER_TTY="$T/answers" run "$SETUP" >/dev/null
+check "setup 6 fails, a webhook link was there: Slack stays on through it" "$(cnf notify),$(cnf slack_mode)" "slack,webhook"
+check "setup 6 fails, a webhook link was there: the link stays" "$(gone slack-webhook)" "kept"
+check "setup 6 fails, a webhook link was there: app tokens not kept" "$(gone slack-app-token)" "gone"
+rm -f "$W/secrets/slack-webhook"
+
 reset_out; answer 5 "$BOT" "$APP" "$CHAN" "$BOT" "$APP" "$CHAN" "$BOT" "$APP" "$CHAN"
 FAKE_BODY='{"ok":false,"error":"channel_not_found"}' WATCHKEEPER_TTY="$T/answers" run "$SETUP" >/dev/null
 check "setup 5, Slack answers ok:false: falls back" "$(cnf notify)" "desktop"

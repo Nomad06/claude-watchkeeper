@@ -179,6 +179,11 @@ EOF
         if ask_slack_app; then
           # A webhook link stays: the bash timers send through it while the agent is down.
           conf_set slack_mode app
+        elif valid_slack_url "$(secret_get slack-webhook)"; then
+          # A failed app setup keeps the webhook link that was there (rule 6).
+          warn "Slack app is not set up. Slack keeps using your webhook link; run this setup again any time."
+          clear_slack_app_secrets
+          conf_set slack_mode webhook
         else
           warn "Slack app is not set up. Using $DESK for now; run this setup again any time."
           clear_all_slack_secrets; want=desktop
