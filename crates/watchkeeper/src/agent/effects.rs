@@ -831,15 +831,6 @@ pub(crate) fn send_slack(sc: &SendCtx, cfg: &Config, sp: &SlackPing<'_>) -> bool
     }
 }
 
-fn effect_send_ctx<'a>(cx: &'a EffectCtx) -> SendCtx<'a> {
-    SendCtx {
-        run: cx.run,
-        root: cx.root,
-        mac: cx.mac,
-        keychain: cx.keychain,
-    }
-}
-
 /// Edits the first message and replies in its thread: the parts in `owed`
 /// (`edit`, `reply`). Each part that fails is owed again: the claim settles
 /// `core::answered_outcome`, and the tick tries again later (`core::retry`).
@@ -862,7 +853,7 @@ fn slack_answered(
             &core::answered_outcome(attempt, answered_at, edit, reply),
         );
     };
-    let sc = effect_send_ctx(cx);
+    let sc = send_ctx(cx);
     let Some((bot_token, default_channel)) = notify::slack_app_post_creds(&sc) else {
         failed(owed.0, owed.1);
         return;
@@ -919,7 +910,7 @@ fn slack_muted(
     original_text: Option<&str>,
     now: i64,
 ) {
-    let sc = effect_send_ctx(cx);
+    let sc = send_ctx(cx);
     let Some((bot_token, _)) = notify::slack_app_post_creds(&sc) else {
         return;
     };
@@ -1102,7 +1093,7 @@ fn slack_digest(cx: &EffectCtx, date: &str, digest_time: &str, attempt: u32, now
         settle_digest(cx.root, now, "empty");
         return;
     }
-    let sc = effect_send_ctx(cx);
+    let sc = send_ctx(cx);
     let Some((bot_token, channel)) = notify::slack_app_post_creds(&sc) else {
         settle_digest(cx.root, now, &format!("failed:{attempt}"));
         return;
