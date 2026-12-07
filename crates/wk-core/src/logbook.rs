@@ -486,6 +486,9 @@ fn shape(e: &Value) -> Value {
     );
     m.insert("state".into(), get("state"));
     m.insert("reason".into(), get("reason"));
+    if let Some(next) = e.get("next").filter(|v| v.is_string()) {
+        m.insert("next".into(), next.clone());
+    }
     m.insert("started_at".into(), get("started_at"));
     m.insert("ended_at".into(), get("ended_at"));
     m.insert("resume_cmd".into(), json!(resume));
@@ -883,6 +886,25 @@ mod tests {
         assert_eq!(got[1]["summary_model"], "Haiku");
         assert_eq!(got[1]["ended_at"], D1);
         assert_eq!(entries(d.path(), "1999-01-01"), Vec::<Value>::new());
+    }
+
+    /// The basic summary shows Goal = mission and Next = next (native plan Part A item 6), so
+    /// the op carries `next` when the stored entry has one.
+    #[test]
+    fn entries_carry_next() {
+        let d = tempdir();
+        let dir = d.path().join("logbook/data").join(day(D1));
+        std::fs::create_dir_all(&dir).unwrap();
+        let with = json!({"session_id": "n-1", "cwd": "/x/api", "mission": "fix the test",
+            "next": "open the PR", "state": "idle", "started_at": D1 - 60, "ended_at": D1});
+        let without = json!({"session_id": "n-2", "cwd": "/x/web", "mission": "m",
+            "next": null, "state": "done", "started_at": D1 - 30, "ended_at": D1});
+        std::fs::write(dir.join("n-1.json"), with.to_string()).unwrap();
+        std::fs::write(dir.join("n-2.json"), without.to_string()).unwrap();
+        let got = entries(d.path(), &day(D1));
+        let by = |sid: &str| got.iter().find(|e| e["sid"] == sid).cloned().unwrap();
+        assert_eq!(by("n-1")["next"], "open the PR");
+        assert!(by("n-2").get("next").is_none());
     }
 
     #[test]
