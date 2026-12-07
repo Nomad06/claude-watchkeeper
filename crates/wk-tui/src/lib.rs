@@ -5,6 +5,8 @@ pub mod model;
 pub mod render;
 pub mod source;
 pub mod state;
+#[cfg(test)]
+mod testutil;
 pub mod tokens;
 
 use crate::clipboard::CopyResult;

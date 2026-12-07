@@ -299,7 +299,7 @@ pub(crate) fn handle(st: &AgentState, req: &Map<String, Value>, now: i64) -> Han
         }),
         "history" => history(root, req, now),
         "transcript_tail" => transcript_tail(root, req),
-        "data_stats" => Ok(data_stats(root)),
+        "data_stats" => Ok(wk_core::usage::data_stats(root)),
         _ => Err(Fail("unknown_op", None)),
     };
     let mut reply = answer(&id, out);
@@ -800,45 +800,6 @@ fn detailed_turn(t: transcript::Turn) -> Value {
         m.insert("tools".into(), tools.into());
     }
     Value::Object(m)
-}
-
-/// Files and bytes under `dir`; links are counted, not followed.
-fn usage(dir: &Path) -> (u64, u64) {
-    let (mut files, mut bytes) = (0, 0);
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(d) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&d) else {
-            continue;
-        };
-        for e in rd.flatten() {
-            let Ok(meta) = std::fs::symlink_metadata(e.path()) else {
-                continue;
-            };
-            if meta.is_dir() {
-                stack.push(e.path());
-            } else {
-                files += 1;
-                bytes += meta.len();
-            }
-        }
-    }
-    (files, bytes)
-}
-
-fn data_stats(root: &Path) -> Map<String, Value> {
-    let mut total = 0;
-    let folders: Vec<Value> = ["sessions", "events", "logbook", "state"]
-        .iter()
-        .map(|name| {
-            let (files, bytes) = usage(&root.join(name));
-            total += bytes;
-            json!({"name": name, "files": files, "bytes": bytes})
-        })
-        .collect();
-    let mut m = Map::new();
-    m.insert("folders".into(), folders.into());
-    m.insert("total_bytes".into(), total.into());
-    m
 }
 
 /// `doctor::checks` with this machine's probe; the agent is running, so the
