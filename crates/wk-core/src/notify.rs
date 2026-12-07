@@ -470,13 +470,17 @@ pub fn several_banner(waiting: &[(String, i64)]) -> Option<Banner> {
     })
 }
 
-/// When the last step of `steps` falls due for a wait that began at `stamp`,
-/// for a ping at `level` that isn't the last step; `None` on the last step.
+/// When the last step that reaches the Mac falls due, for a wait that began
+/// at `stamp` and a ping at `level` (1-based) before it; `None` from that
+/// step on, and when no step sends to the Mac.
 pub fn last_step_at(stamp: i64, steps: &[crate::steps::Step], level: u32) -> Option<i64> {
-    let last = steps.last()?;
-    if (level as usize) >= steps.len() {
+    let at = steps
+        .iter()
+        .rposition(|s| s.channels.contains(&Channel::Desktop))?;
+    if (level as usize) > at {
         return None;
     }
+    let last = &steps[at];
     let secs = i64::try_from(last.minutes.saturating_mul(60)).ok()?;
     Some(stamp.saturating_add(secs))
 }
@@ -1404,6 +1408,16 @@ mod tests {
         assert_eq!(last_step_at(N2, &steps, 3), None);
         assert_eq!(last_step_at(N2, &steps, 7), None);
         assert_eq!(last_step_at(N2, &[], 1), None);
+        // "Last reminder" names the last step that reaches the Mac: a later
+        // Slack-only step doesn't count, and the last Mac step is itself last.
+        let slack_last = crate::steps::parse_steps("10:desktop,30:desktop,90:slack").unwrap();
+        assert_eq!(last_step_at(N2, &slack_last, 1), Some(N2 + 1800));
+        assert_eq!(last_step_at(N2, &slack_last, 2), None);
+        let mixed = crate::steps::parse_steps("10:desktop,30:slack,60:desktop+slack").unwrap();
+        assert_eq!(last_step_at(N2, &mixed, 1), Some(N2 + 3600));
+        assert_eq!(last_step_at(N2, &mixed, 3), None);
+        let none = crate::steps::parse_steps("10:slack").unwrap();
+        assert_eq!(last_step_at(N2, &none, 1), None);
     }
 
     #[test]
