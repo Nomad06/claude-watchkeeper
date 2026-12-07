@@ -1026,3 +1026,84 @@ fn folders_outside_home_show_no_full_path() {
         assert!(!text.contains("/Users/"), "full path on screen:\n{text}");
     }
 }
+
+#[test]
+fn logbook_screen_follows_the_template() {
+    let mut st = design_state();
+    st.tab = Tab::Logbook;
+    let text = screen_text(&st, 164, 34);
+    let lines: Vec<&str> = text.lines().collect();
+
+    // Day bar: 3ch apart; before M7 the search hint stays hidden.
+    assert!(
+        lines[1].starts_with("  ◀ Thu 3 Dec   Fri 4 Dec · today   ▶"),
+        "{text}"
+    );
+    assert!(
+        lines[1].ends_with("   ~/.claude/watchkeeper/logbook/2026-12-04.md"),
+        "{text}"
+    );
+    assert_eq!(lines[1].chars().count(), 162);
+    assert!(!text.contains("search the last"), "{text}");
+    assert_eq!(lines[2], "");
+
+    // One sparkline row over the day numbers, 4ch a day from column 17.
+    let glyphs: Vec<char> = lines[3].chars().collect();
+    let expect = "··▄▆▃▇▅·▁▆█▅▇▆";
+    for (i, g) in expect.chars().enumerate() {
+        assert_eq!(glyphs[19 + 4 * i], g, "day {i}\n{text}");
+    }
+    assert_eq!(col_on_row(&text, 4, "last 14 days"), Some(2));
+    assert_eq!(col_on_row(&text, 4, "21  22  23"), Some(18));
+    assert_eq!(col_on_row(&text, 4, "sessions per day"), Some(76));
+    assert_eq!(lines[5], "");
+
+    // Entries: 2ch 15ch 15ch 1fr 13ch 17ch, 2ch apart, sized to the 6 entries.
+    assert_eq!(col_on_row(&text, 6, "┌ 6 entries ─"), Some(2));
+    for (label, col) in [
+        ("▶", 4),
+        ("09:05 → 10:40", 8),
+        ("api", 25),
+        ("fix flaky test", 42),
+        ("✓ done", 128),
+        ("ended", 143),
+    ] {
+        assert_eq!(col_on_row(&text, 7, label), Some(col), "{label}\n{text}");
+    }
+    assert_eq!(col_on_row(&text, 9, "idle, still open"), Some(143));
+    assert_eq!(col_on_row(&text, 12, "stripe webhook retries"), Some(42));
+    assert!(lines[13].trim_start().starts_with('└'), "{text}");
+    assert_eq!(lines[14], "");
+
+    // The selected entry: facts on the left, the summary on the right.
+    assert_eq!(
+        col_on_row(&text, 15, "┌ ## 09:05 → 10:40 · api — fix flaky test ─"),
+        Some(2)
+    );
+    for (y, label, col) in [
+        (16, "state   ✓ done", 4),
+        (16, "summary · written by Haiku", 85),
+        (17, "next    open the PR", 4),
+        (
+            17,
+            "Goal     make the reconnect test stop failing on CI",
+            85,
+        ),
+        (18, "folder  ~/code/api", 4),
+        (19, "resume  cd ~/code/api && claude -r 6f1c2a9e", 4),
+        (20, "Blocked  nothing", 85),
+    ] {
+        assert_eq!(col_on_row(&text, y, label), Some(col), "{label}\n{text}");
+    }
+    assert!(lines[21].trim_start().starts_with('└'), "{text}");
+
+    assert_eq!(
+        col_on_row(
+            &text,
+            32,
+            "An entry is written when a session ends or sits idle for 1h. Entries are kept for 30 days."
+        ),
+        Some(2)
+    );
+    assert!(!text.contains("/Users/"), "full path on screen:\n{text}");
+}
