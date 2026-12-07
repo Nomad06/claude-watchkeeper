@@ -885,6 +885,9 @@ pub fn load_from_files(root: &Path, now: i64) -> AppData {
 /// How many transcript turns the session screen loads.
 pub const DETAIL_TURNS: usize = 20;
 
+/// The Watch detail box shows only the last reply's footer: one turn.
+pub const PREVIEW_TURNS: usize = 1;
+
 pub fn load_session_detail_from_files(
     root: &Path,
     sid: &str,
@@ -911,6 +914,11 @@ pub fn load_session_detail_from_files(
         })
         .collect();
 
+    (history, load_turns_from_files(root, sid, DETAIL_TURNS))
+}
+
+/// The last `n` turns of `sid`'s transcript, with tool calls and footers.
+pub fn load_turns_from_files(root: &Path, sid: &str, n: usize) -> Vec<TranscriptTurnItem> {
     let recorded = std::fs::read_to_string(root.join("sessions").join(format!("{sid}.json")))
         .ok()
         .and_then(|txt| serde_json::from_str::<Value>(&txt).ok())
@@ -925,9 +933,9 @@ pub fn load_session_detail_from_files(
             .map(std::path::PathBuf::from)
             .filter(|p| p.is_file()),
     };
-    let turns = tpath
+    tpath
         .map(|p| {
-            transcript::turns_detailed(&p, DETAIL_TURNS)
+            transcript::turns_detailed(&p, n)
                 .into_iter()
                 .map(|t| TranscriptTurnItem {
                     role: t.role.to_string(),
@@ -938,8 +946,7 @@ pub fn load_session_detail_from_files(
                 })
                 .collect()
         })
-        .unwrap_or_default();
-    (history, turns)
+        .unwrap_or_default()
 }
 
 pub fn load_logbook_from_files(

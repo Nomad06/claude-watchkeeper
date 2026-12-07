@@ -9,7 +9,7 @@ use wk_tui::model::{
     TranscriptTurnItem,
 };
 use wk_tui::source::{LiveSource, SourceEvent};
-use wk_tui::state::{AppState, Tab};
+use wk_tui::state::{AppState, Preview, Tab};
 use wk_tui::tokens::{self, ColorMode};
 use wk_tui::{buffer_to_string, render_to_buffer};
 
@@ -262,6 +262,12 @@ fn design_state() -> AppState {
     ];
     st.detail_sid = st.data.sessions[0].sid.clone();
     st.detail_turns = design_transcript();
+    // The Watch detail box's footer: the last reply, read for the selection.
+    st.preview = Some(Preview {
+        sid: st.data.sessions[0].sid.clone(),
+        at: st.data.sessions[0].last_reply_at,
+        footer: design_transcript().last().unwrap().footer.clone(),
+    });
     st.logbook_path = "~/.claude/watchkeeper/logbook/2026-12-04.md".into();
     st.logbook_entries = design_logbook();
     // Entries per day, 21 Nov .. 4 Dec: the template's bar heights.
@@ -326,9 +332,10 @@ fn design_transcript() -> Vec<TranscriptTurnItem> {
         note: Some("built in 9.2s".into()),
         ..tool("Bash", "npm run docs:build")
     }];
+    // Written when the session list says the last reply was (14:20:08).
     let mut reply = turn(
         "assistant",
-        at(14, 20),
+        NOW - 12 * 60,
         "I've regenerated the endpoint table from openapi.yaml. Two endpoints changed shape, /v2/invoices and /v2/refunds. Should I mark the old ones deprecated, or remove them from the reference?",
     );
     reply.footer = Some(
@@ -627,7 +634,7 @@ fn live_source_falls_back_to_files() {
         concat!(
             r#"{"type":"user","timestamp":"2026-12-04T14:12:00Z","message":{"content":"check the socket"}}"#,
             "\n",
-            r#"{"type":"assistant","timestamp":"2026-12-04T14:22:08Z","message":{"content":[{"type":"text","text":"Planted reply from the temp transcript?"}]}}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-04T14:22:08Z","message":{"content":[{"type":"text","text":"Planted reply from the temp transcript?\n⟦mission: live socket check⟧ ⟦state: needs-you⟧ ⟦next: answer it⟧"}]}}"#,
             "\n"
         ),
     )
@@ -669,6 +676,14 @@ fn live_source_falls_back_to_files() {
         Some("Planted reply from the temp transcript?")
     );
     drop(live);
+
+    // The Watch preview reads only the last reply: its time and footer.
+    let (at, footer) = wk_tui::source::load_preview(&wk, "s-live");
+    assert_eq!(at, s.last_reply_at);
+    assert_eq!(
+        footer.as_deref(),
+        Some("⟦mission: live socket check⟧ ⟦state: needs-you⟧ ⟦next: answer it⟧")
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1197,6 +1212,7 @@ fn a_transcript_read_up_to_the_cap_claims_no_total() {
         });
     }
     st.detail_turns = turns;
+    st.data.sessions[0].last_reply_at = Some(at(13, 31));
     let text = screen_text(&st, 164, 34);
     assert!(text.contains("─ last 2 turns ┐"), "{text}");
     assert!(!text.contains(" of 20"), "{text}");
@@ -1210,4 +1226,18 @@ fn a_transcript_read_up_to_the_cap_claims_no_total() {
     let text = screen_text(&st, 164, 34);
     assert!(text.contains("··· older turns not shown"), "{text}");
     assert!(text.contains("of the last 20"), "{text}");
+}
+
+#[test]
+fn a_footer_from_an_older_reply_is_not_shown() {
+    let footer = "⟦mission: update API reference⟧ ⟦state: needs-you⟧";
+    // A newer reply arrived after the transcript was read.
+    let mut st = design_state();
+    st.data.sessions[0].last_reply_at = Some(NOW - 60);
+    let watch = screen_text(&st, 164, 34);
+    assert!(!watch.contains(footer), "{watch}");
+
+    st.open_sid = Some(st.data.sessions[0].sid.clone());
+    let session = screen_text(&st, 164, 34);
+    assert!(!session.contains("footer    "), "{session}");
 }

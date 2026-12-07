@@ -145,8 +145,10 @@ fn event_loop(
             state.apply_source(ev);
         }
         state.now = wk_core::now();
+        let mut width = 0;
         guard.terminal.draw(|f| {
             let area = f.area();
+            width = area.width;
             render::render(state, area, f.buffer_mut(), mode);
         })?;
 
@@ -169,8 +171,8 @@ fn event_loop(
             }
         }
 
-        if let Some(sid) = state.preview_to_load() {
-            live.send(source::SourceCmd::LoadDetail(sid));
+        for cmd in state.loads(width) {
+            live.send(cmd);
         }
         if state.should_quit {
             break;

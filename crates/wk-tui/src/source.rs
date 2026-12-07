@@ -33,6 +33,12 @@ pub enum SourceEvent {
         history: Vec<HistorySegmentItem>,
         turns: Vec<TranscriptTurnItem>,
     },
+    /// The last reply of `sid` as its transcript has it: when and its footer.
+    Preview {
+        sid: String,
+        at: Option<i64>,
+        footer: Option<String>,
+    },
     Logbook {
         date: String,
         entries: Vec<LogbookEntryItem>,
@@ -43,9 +49,10 @@ pub enum SourceEvent {
     },
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SourceCmd {
     LoadDetail(String),
+    LoadPreview(String),
     LoadLogbook(String),
     Refresh,
 }
@@ -99,19 +106,36 @@ pub fn load_detail(
     )
     .filter(|r| r.get("ok").and_then(Value::as_bool) == Some(true))
     .map(|r| parse_history(&r));
-    let turns = client::request(
-        root,
-        &json!({"op": "transcript_tail", "id": 11, "sid": sid,
-            "turns": model::DETAIL_TURNS, "detail": true}),
-        AGENT_BUDGET,
-    )
-    .filter(|r| r.get("ok").and_then(Value::as_bool) == Some(true))
-    .map(|r| parse_transcript_tail(&r));
+    let turns = agent_turns(root, sid, model::DETAIL_TURNS);
 
     match (hist, turns) {
         (Some(h), Some(t)) => (h, t),
         _ => model::load_session_detail_from_files(root, sid, now, tz_offset),
     }
+}
+
+/// `transcript_tail` with `detail` from the agent; `None` when it can't answer.
+fn agent_turns(root: &Path, sid: &str, n: usize) -> Option<Vec<TranscriptTurnItem>> {
+    client::request(
+        root,
+        &json!({"op": "transcript_tail", "id": 11, "sid": sid, "turns": n, "detail": true}),
+        AGENT_BUDGET,
+    )
+    .filter(|r| r.get("ok").and_then(Value::as_bool) == Some(true))
+    .map(|r| parse_transcript_tail(&r))
+}
+
+/// The Watch detail box's footer: the last turn only, no state history.
+/// `(when the reply was written, its footer)`, or nothing when the last turn
+/// isn't a reply with text.
+pub fn load_preview(root: &Path, sid: &str) -> (Option<i64>, Option<String>) {
+    let turns = agent_turns(root, sid, model::PREVIEW_TURNS)
+        .unwrap_or_else(|| model::load_turns_from_files(root, sid, model::PREVIEW_TURNS));
+    turns
+        .into_iter()
+        .last()
+        .filter(|t| t.role == "assistant" && !t.text.trim().is_empty())
+        .map_or((None, None), |t| (t.at, t.footer))
 }
 
 pub fn load_logbook(
@@ -185,6 +209,10 @@ fn handle_cmds(root: &Path, tx: &Sender<SourceEvent>, cmd_rx: &Receiver<SourceCm
                     history,
                     turns,
                 });
+            }
+            SourceCmd::LoadPreview(sid) => {
+                let (at, footer) = load_preview(root, &sid);
+                let _ = tx.send(SourceEvent::Preview { sid, at, footer });
             }
             SourceCmd::LoadLogbook(date) => {
                 let (entries, range, path, days_kept, after_min) =

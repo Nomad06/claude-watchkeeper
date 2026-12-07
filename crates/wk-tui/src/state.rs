@@ -75,6 +75,23 @@ pub struct AppState {
     pub should_quit: bool,
     /// `stale_minutes` from the config (spec §1), for the Watch summary.
     pub stale_minutes: u64,
+    /// The selected session's last reply as its transcript has it (Watch).
+    pub preview: Option<Preview>,
+    /// What each load was for: the session and its `last_reply_at` then.
+    preview_seen: Option<ReplyKey>,
+    preview_asked: Option<ReplyKey>,
+    detail_asked: Option<ReplyKey>,
+}
+
+/// A session and the `last_reply_at` its loaded data belongs to.
+type ReplyKey = (String, Option<i64>);
+
+/// The last reply of `sid`: when it was written and its footer line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Preview {
+    pub sid: String,
+    pub at: Option<i64>,
+    pub footer: Option<String>,
 }
 
 impl AppState {
@@ -107,36 +124,61 @@ impl AppState {
             home_dir: std::env::var("HOME").ok(),
             should_quit: false,
             stale_minutes: 15,
+            preview: None,
+            preview_seen: None,
+            preview_asked: None,
+            detail_asked: None,
         }
     }
 
-    /// The Watch detail box shows the selected session's last footer line,
-    /// which only the transcript has: the sid to load it for, once per
-    /// selection. `None` while a session screen is open.
-    pub fn preview_to_load(&mut self) -> Option<String> {
-        if self.tab != Tab::Watch || self.open_sid.is_some() {
-            return None;
+    /// What to load now, called once per tick with the screen width.
+    ///
+    /// - An open session reloads when its `last_reply_at` changes, so the
+    ///   transcript and its footer row follow the snapshot.
+    /// - On Watch (full width only: compact layouts show no footer), the
+    ///   selected session's last reply is read once the selection has stayed
+    ///   the same for one tick, and again when its `last_reply_at` changes.
+    pub fn loads(&mut self, width: u16) -> Vec<SourceCmd> {
+        if let Some(open) = &self.open_sid {
+            let Some(s) = self.data.sessions.iter().find(|s| &s.sid == open) else {
+                return Vec::new();
+            };
+            let want = (s.sid.clone(), s.last_reply_at);
+            if self.detail_asked.as_ref() == Some(&want) {
+                return Vec::new();
+            }
+            self.detail_asked = Some(want);
+            return vec![SourceCmd::LoadDetail(s.sid.clone())];
         }
-        let sid = self.selected_session()?.sid;
-        if sid == self.detail_sid {
-            return None;
+        if self.tab != Tab::Watch || width < crate::tokens::layout::FULL_TABLE_MIN_COLS {
+            return Vec::new();
         }
-        self.detail_sid = sid.clone();
-        self.detail_history.clear();
-        self.detail_turns.clear();
-        Some(sid)
+        let Some(s) = self
+            .selected_session()
+            .filter(|s| s.last_reply_at.is_some())
+        else {
+            return Vec::new();
+        };
+        let want = (s.sid.clone(), s.last_reply_at);
+        if self.preview_asked.as_ref() == Some(&want) {
+            return Vec::new();
+        }
+        if self.preview_seen.as_ref() != Some(&want) {
+            self.preview_seen = Some(want);
+            return Vec::new();
+        }
+        self.preview_asked = Some(want);
+        vec![SourceCmd::LoadPreview(s.sid)]
     }
 
-    /// The footer line of `sid`'s last reply, when its transcript was read.
-    pub fn preview_footer(&self, sid: &str) -> Option<String> {
-        if self.detail_sid != sid {
+    /// The footer of `s`'s last reply, only when the transcript's last reply
+    /// is the one the session list shows (same `last_reply_at`).
+    pub fn preview_footer(&self, s: &SessionItem) -> Option<String> {
+        let p = self.preview.as_ref()?;
+        if p.sid != s.sid || p.at.is_none() || p.at != s.last_reply_at {
             return None;
         }
-        self.detail_turns
-            .iter()
-            .rev()
-            .find(|t| t.role == "assistant" && (!t.text.is_empty() || t.footer.is_some()))
-            .and_then(|t| t.footer.clone())
+        p.footer.clone()
     }
 
     pub fn clock_hhmmss(&self) -> String {
@@ -173,6 +215,15 @@ impl AppState {
                     self.detail_history = history;
                     self.detail_turns = turns;
                     self.detail_scroll = 0;
+                }
+            }
+            SourceEvent::Preview { sid, at, footer } => {
+                if self
+                    .preview_asked
+                    .as_ref()
+                    .is_some_and(|(asked, _)| *asked == sid)
+                {
+                    self.preview = Some(Preview { sid, at, footer });
                 }
             }
             SourceEvent::Logbook {
@@ -460,6 +511,7 @@ impl AppState {
                 if let Some(s) = self.selected_session() {
                     let sid = s.sid.clone();
                     self.open_sid = Some(sid.clone());
+                    self.detail_asked = Some((sid.clone(), s.last_reply_at));
                     if self.detail_sid != sid {
                         self.detail_history.clear();
                         self.detail_turns.clear();
@@ -700,6 +752,75 @@ mod tests {
         });
         assert_eq!(st.detail_sid, open);
         assert!(st.detail_turns.is_empty());
+    }
+
+    fn snapshot_with_reply_at(st: &mut AppState, at: i64) {
+        let mut data = st.data.clone();
+        for s in &mut data.sessions {
+            s.last_reply_at = Some(at);
+        }
+        st.apply_source(SourceEvent::Snapshot(data));
+    }
+
+    #[test]
+    fn preview_waits_one_tick_and_loads_only_the_last_reply() {
+        let mut st = sample_state();
+        snapshot_with_reply_at(&mut st, 1_000);
+        let sid = st.selected_session().unwrap().sid;
+        // Moving every tick loads nothing; a selection held for one tick loads.
+        assert!(st.loads(164).is_empty());
+        st.handle_key(key(KeyCode::Down));
+        assert!(st.loads(164).is_empty());
+        st.handle_key(key(KeyCode::Up));
+        assert!(st.loads(164).is_empty());
+        assert_eq!(st.loads(164), vec![SourceCmd::LoadPreview(sid.clone())]);
+        assert!(st.loads(164).is_empty(), "asked once");
+        // Compact widths show no footer, so nothing is read.
+        let mut narrow = sample_state();
+        snapshot_with_reply_at(&mut narrow, 1_000);
+        for _ in 0..3 {
+            assert!(narrow.loads(100).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_newer_reply_hides_the_old_footer_and_reloads_it() {
+        let mut st = sample_state();
+        snapshot_with_reply_at(&mut st, 1_000);
+        let sid = st.selected_session().unwrap().sid;
+        st.loads(164);
+        st.loads(164);
+        st.apply_source(SourceEvent::Preview {
+            sid: sid.clone(),
+            at: Some(1_000),
+            footer: Some("⟦state: needs-you⟧".into()),
+        });
+        let s = st.selected_session().unwrap();
+        assert_eq!(st.preview_footer(&s).as_deref(), Some("⟦state: needs-you⟧"));
+
+        snapshot_with_reply_at(&mut st, 2_000);
+        let s = st.selected_session().unwrap();
+        assert_eq!(st.preview_footer(&s), None, "old footer under a new reply");
+        st.loads(164);
+        assert_eq!(st.loads(164), vec![SourceCmd::LoadPreview(sid)]);
+    }
+
+    #[test]
+    fn an_open_session_reloads_when_its_reply_changes() {
+        let mut st = sample_state();
+        snapshot_with_reply_at(&mut st, 1_000);
+        let acts = st.handle_key(key(KeyCode::Char('o')));
+        let sid = st.open_sid.clone().unwrap();
+        assert_eq!(acts, vec![Action::LoadDetail(sid.clone())]);
+        assert!(st.loads(164).is_empty(), "already asked");
+        st.apply_source(SourceEvent::Detail {
+            sid: sid.clone(),
+            history: vec![],
+            turns: vec![],
+        });
+        assert!(st.loads(164).is_empty());
+        snapshot_with_reply_at(&mut st, 2_000);
+        assert_eq!(st.loads(164), vec![SourceCmd::LoadDetail(sid)]);
     }
 
     #[test]

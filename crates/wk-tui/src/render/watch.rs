@@ -602,7 +602,7 @@ fn preview_lines(
             )));
         }
         // The footer line as the reply wrote it, when the transcript was read.
-        if let Some(footer) = state.preview_footer(&s.sid) {
+        if let Some(footer) = state.preview_footer(s) {
             for l in wrap_words(&footer, width) {
                 lines.push(Line::from(Span::styled(
                     l,

@@ -550,12 +550,16 @@ fn session_lines(
         ),
         fact("started", text(started), mode),
     ];
-    // Over the replies read so far; hidden until there is one.
+    // Over the replies read so far; hidden until there is one, and while the
+    // newest one read isn't the session's last reply (a reload is on its way).
     let replies: Vec<&TranscriptTurnItem> = own_turns(state, s)
         .iter()
         .filter(|t| t.role != "user" && !t.text.trim().is_empty())
         .collect();
-    if !replies.is_empty() {
+    let current = replies
+        .last()
+        .is_some_and(|t| t.at.is_some() && t.at == s.last_reply_at);
+    if current {
         let with = replies.iter().filter(|t| t.footer.is_some()).count();
         let r = replies.len();
         // At the read cap, older replies weren't seen: say which ones count.
