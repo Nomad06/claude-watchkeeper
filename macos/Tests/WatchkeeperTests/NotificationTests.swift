@@ -218,7 +218,7 @@ final class NotificationTests: XCTestCase {
 
     func testPostsPastTheirDeadlineAreDropped() throws {
         let raw = """
-        {"event":"post_notification","notification":{"id":"wk.s","thread":"wk.s","sid":"s","title":"t","subtitle":null,"body":"b","category":"WK_SESSION","sound":null,"level":"active","state":"needs-you","kind":"needs-you","wait":600,"folder":"docs","deadline_ms":5000}}
+        {"event":"post_notification","post_notification":{"id":"wk.s","thread":"wk.s","sid":"s","title":"t","subtitle":null,"body":"b","category":"WK_SESSION","sound":null,"level":"active","state":"needs-you","kind":"needs-you","wait":600,"folder":"docs","deadline_ms":5000}}
         """
         guard case .postNotification(let banner)? = UnixAgentClient.decodeEvent(Data(raw.utf8)) else {
             return XCTFail("post_notification not decoded")
@@ -231,11 +231,14 @@ final class NotificationTests: XCTestCase {
     }
 
     func testWithdrawEventAndLateAck() {
-        let ev = UnixAgentClient.decodeEvent(Data(#"{"event":"withdraw_notification","id":"wk.s-1"}"#.utf8))
-        guard case .withdrawNotification(let id)? = ev else {
+        // IMPLEMENTATION.md §3: the payload sits under the event's own name.
+        let raw = #"{"event":"withdraw_notification","withdraw_notification":{"id":"wk.s-1"}}"#
+        guard case .withdrawNotification(let id)? = UnixAgentClient.decodeEvent(Data(raw.utf8)) else {
             return XCTFail("withdraw_notification not decoded")
         }
         XCTAssertEqual(id, "wk.s-1")
+        XCTAssertNil(UnixAgentClient.decodeEvent(Data(#"{"event":"withdraw_notification","id":"wk.s-1"}"#.utf8)))
+        XCTAssertNil(UnixAgentClient.decodeEvent(Data(#"{"event":"post_notification","notification":{"id":"x"}}"#.utf8)))
         XCTAssertNil(UnixAgentClient.decodeEvent(Data(#"{"event":"dismiss_notification","id":"wk.s-1"}"#.utf8)))
         XCTAssertTrue(UnixAgentClient.ackWasLate(Data(#"{"id":3,"ok":true,"late":true}"#.utf8)))
         XCTAssertFalse(UnixAgentClient.ackWasLate(Data(#"{"id":3,"ok":true}"#.utf8)))

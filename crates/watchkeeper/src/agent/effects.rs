@@ -92,9 +92,13 @@ impl NativeDeliverer {
         true
     }
 
-    /// `withdraw_notification` (IMPLEMENTATION.md §3) to every subscriber.
+    /// `withdraw_notification` (IMPLEMENTATION.md §3) to every subscriber:
+    /// `{event, <event>: {id}}`, like every event line.
     pub fn withdraw(&self, id: &str) {
-        self.broadcast(&json!({"event": "withdraw_notification", "id": id}).to_string());
+        self.broadcast(
+            &json!({"event": "withdraw_notification", "withdraw_notification": {"id": id}})
+                .to_string(),
+        );
     }
 
     pub fn post_and_wait(&self, banner: &Banner) -> bool {
@@ -124,7 +128,9 @@ impl NativeDeliverer {
         for b in banners {
             let mut n = b.to_json();
             n["deadline_ms"] = json!(deadline_ms as u64);
-            self.broadcast(&json!({"event": "post_notification", "notification": n}).to_string());
+            self.broadcast(
+                &json!({"event": "post_notification", "post_notification": n}).to_string(),
+            );
         }
         let mut g = lock(&self.acks);
         loop {
@@ -714,8 +720,16 @@ mod tests {
         assert_eq!(shown, [false], "no ack in time");
         assert!(!nd.ack("wk.test"), "after the fallback: late");
         let posted: Value = serde_json::from_str(&lines.lock().unwrap()[0]).unwrap();
+        // IMPLEMENTATION.md §3: the payload sits under the event's own name.
         assert_eq!(posted["event"], "post_notification");
-        assert!(posted["notification"]["deadline_ms"].as_u64().unwrap() > 0);
+        assert_eq!(posted["post_notification"]["id"], "wk.test");
+        assert!(posted["post_notification"]["deadline_ms"].as_u64().unwrap() > 0);
+        nd.withdraw("wk.test");
+        let gone: Value = serde_json::from_str(&lines.lock().unwrap()[1]).unwrap();
+        assert_eq!(
+            gone,
+            json!({"event": "withdraw_notification", "withdraw_notification": {"id": "wk.test"}})
+        );
     }
 
     /// `--demo all`: every banner is posted first, then one wait covers

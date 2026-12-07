@@ -1307,7 +1307,7 @@ fn native_post_notification_ack_and_fallback() {
             v.get("event") == Some(&json!("post_notification"))
         })
         .expect("expected post_notification");
-    let notif = &ev["notification"];
+    let notif = &ev["post_notification"];
     assert_eq!(notif["id"], "wk.demo-needs-you");
     assert_eq!(notif["thread"], "wk.demo-needs-you");
     // Neutral demo words, never the design's sample data (rule 2).
@@ -1401,7 +1401,7 @@ fn real_pings_post_spec_words() {
                 v.get("event") == Some(&json!("post_notification"))
             })
             .unwrap_or_else(|| panic!("posts so far: {posts:?}"));
-        let n = ev["notification"].clone();
+        let n = ev["post_notification"].clone();
         let id = n["id"].as_str().unwrap().to_string();
         sub.send(&json!({"op": "ack", "id": next_id, "notification_id": id}));
         next_id += 1;
@@ -1468,7 +1468,12 @@ fn real_pings_post_spec_words() {
                 v.get("event") == Some(&json!("withdraw_notification"))
             })
             .unwrap_or_else(|| panic!("withdrawn so far: {gone:?}"));
-        gone.push(ev["id"].as_str().unwrap().to_string());
+        gone.push(
+            ev["withdraw_notification"]["id"]
+                .as_str()
+                .unwrap()
+                .to_string(),
+        );
     }
     gone.sort();
     assert_eq!(gone, ["wk.s-rem", "wk.several"]);
@@ -1493,7 +1498,10 @@ fn withdraw_notification_on_answer() {
             v.get("event") == Some(&json!("withdraw_notification"))
         })
         .expect("expected withdraw_notification");
-    assert_eq!(withdrawn["id"], "wk.s-1");
+    assert_eq!(
+        withdrawn,
+        json!({"event": "withdraw_notification", "withdraw_notification": {"id": "wk.s-1"}})
+    );
 }
 
 #[test]

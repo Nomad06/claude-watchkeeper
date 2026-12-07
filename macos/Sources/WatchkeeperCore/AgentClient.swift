@@ -391,9 +391,10 @@ public final class UnixAgentClient: AgentTransport, @unchecked Sendable {
         case "problems":
             return sub("problems", [Problem].self).map { .problems($0) }
         case "post_notification":
-            return sub("notification", BannerPayload.self).map { .postNotification($0) }
+            return sub("post_notification", BannerPayload.self).map { .postNotification($0) }
         case "withdraw_notification":
-            return (obj["id"] as? String).map { .withdrawNotification(id: $0) }
+            return ((obj["withdraw_notification"] as? [String: Any])?["id"] as? String)
+                .map { .withdrawNotification(id: $0) }
         default:
             return nil
         }
