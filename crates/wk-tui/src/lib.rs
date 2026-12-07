@@ -10,6 +10,7 @@ use crate::source::{LiveSource, SourceEvent};
 use crate::state::AppState;
 use crate::tokens::{detect_color_mode, ColorMode};
 use crossterm::{
+    cursor::Show,
     event::{self, Event},
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
@@ -60,6 +61,19 @@ pub fn render_once_for_perf(root: &Path, width: u16, height: u16) -> String {
     buffer_to_string(&buf)
 }
 
+/// The escape sequences that give the terminal back (main screen). Raw mode is
+/// switched off separately, with `disable_raw_mode`.
+pub fn write_restore(out: &mut impl io::Write) -> io::Result<()> {
+    execute!(out, LeaveAlternateScreen, Show)
+}
+
+/// Raw mode off, main screen back, cursor shown. Errors are ignored: this runs
+/// on the way out (drop, panic, quit signal), when the terminal may be gone.
+fn restore_terminal() {
+    let _ = disable_raw_mode();
+    let _ = write_restore(&mut io::stdout());
+}
+
 struct TerminalGuard {
     terminal: Terminal<CrosstermBackend<Stdout>>,
 }
@@ -87,18 +101,19 @@ impl TerminalGuard {
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
         let _ = disable_raw_mode();
-        let _ = execute!(self.terminal.backend_mut(), LeaveAlternateScreen);
-        let _ = self.terminal.show_cursor();
+        let _ = write_restore(self.terminal.backend_mut());
     }
 }
 
 pub fn run(root: &Path) -> io::Result<()> {
     let prev_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let _ = disable_raw_mode();
-        let _ = execute!(io::stdout(), LeaveAlternateScreen);
+        restore_terminal();
         prev_hook(info);
     }));
+    // SIGTERM and SIGHUP only set a flag; the loop below sees it, and the
+    // screen is restored before the process exits by that signal.
+    wk_core::signals::catch_quit_signals();
 
     let mut guard = TerminalGuard::enter()?;
     let mode = detect_color_mode(&|k| std::env::var(k).ok());
@@ -106,18 +121,44 @@ pub fn run(root: &Path) -> io::Result<()> {
     let live = LiveSource::start(root.to_path_buf(), tx);
     let mut state = AppState::new(wk_core::now(), None);
 
-    loop {
+    let result = event_loop(&mut guard, &mut state, &live, &rx, mode);
+    // Give the terminal back first: stopping the source can wait on the agent.
+    drop(guard);
+    drop(live);
+    if let Some(sig) = wk_core::signals::quit_signal() {
+        wk_core::signals::reraise(sig);
+    }
+    result
+}
+
+fn event_loop(
+    guard: &mut TerminalGuard,
+    state: &mut AppState,
+    live: &LiveSource,
+    rx: &mpsc::Receiver<SourceEvent>,
+    mode: ColorMode,
+) -> io::Result<()> {
+    while wk_core::signals::quit_signal().is_none() {
         while let Ok(ev) = rx.try_recv() {
             state.apply_source(ev);
         }
         state.now = wk_core::now();
         guard.terminal.draw(|f| {
             let area = f.area();
-            render::render(&state, area, f.buffer_mut(), mode);
+            render::render(state, area, f.buffer_mut(), mode);
         })?;
 
-        if event::poll(Duration::from_millis(250))? {
-            if let Event::Key(key) = event::read()? {
+        // A quit signal interrupts the wait (EINTR): look at the flag again.
+        let ready = match event::poll(Duration::from_millis(250)) {
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => false,
+            other => other?,
+        };
+        if ready {
+            let ev = match event::read() {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                other => other?,
+            };
+            if let Event::Key(key) = ev {
                 for act in state.handle_key(key) {
                     if let Some(cmd) = act.into_source_cmd() {
                         live.send(cmd);
@@ -130,6 +171,5 @@ pub fn run(root: &Path) -> io::Result<()> {
             break;
         }
     }
-
     Ok(())
 }
