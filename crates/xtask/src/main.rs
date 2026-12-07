@@ -45,6 +45,29 @@ fn num_f64(v: &Value) -> String {
     }
 }
 
+/// "11.5 bold" -> ("11.5", ".bold"): a size and an `NSFont.Weight`.
+fn font_spec(v: &Value) -> (String, &'static str) {
+    let s = v.as_str().expect("font string like \"11.5 bold\"");
+    let mut parts = s.split_whitespace();
+    let size: f64 = parts
+        .next()
+        .and_then(|p| p.parse().ok())
+        .expect("font size");
+    let weight = match parts.next().unwrap_or("regular") {
+        "bold" => ".bold",
+        "semibold" => ".semibold",
+        "medium" => ".medium",
+        "regular" => ".regular",
+        other => panic!("unknown font weight {other:?}"),
+    };
+    let size = if size.fract() == 0.0 {
+        format!("{size:.1}")
+    } else {
+        format!("{size}")
+    };
+    (size, weight)
+}
+
 fn render_tokens_swift(root: &Value) -> String {
     let mut s = String::new();
     s.push_str(
@@ -138,10 +161,24 @@ fn render_tokens_swift(root: &Value) -> String {
         s,
         "        public static let menuPillHeight: CGFloat = {}\n\
          public static let menuPillMinWidth: CGFloat = {}\n\
-         public static let menuPillRadius: CGFloat = {}",
+         public static let menuPillRadius: CGFloat = {}\n\
+         public static let menuPillPaddingX: CGFloat = {}\n\
+         public static let menuIconStroke: CGFloat = {}\n\
+         public static let menuGap: CGFloat = {}\n\
+         public static let menuSideIcon: CGFloat = {}\n\
+         public static let menuSideIconStroke: CGFloat = {}\n\
+         public static let menuDoneGlyph: CGFloat = {}\n\
+         public static let menuBadge: CGFloat = {}",
         num_f64(&pill["height"]),
         num_f64(&pill["min_width"]),
         num_f64(&pill["radius"]),
+        num_f64(&pill["padding_x"]),
+        num_f64(&menu_bar["icon_stroke"]),
+        num_f64(&menu_bar["gap"]),
+        num_f64(&menu_bar["side_icon"]["size"]),
+        num_f64(&menu_bar["side_icon"]["stroke"]),
+        num_f64(&menu_bar["done_only"]["glyph_size"]),
+        num_f64(&badge["size"]),
     );
     s.push_str("    }\n\n");
 
@@ -155,9 +192,23 @@ fn render_tokens_swift(root: &Value) -> String {
             num_f64(val)
         );
     }
+    let (pill_size, pill_weight) = font_spec(&pill["font"]);
+    let (wait_size, wait_weight) = font_spec(&menu_bar["longest_wait"]["font"]);
+    let (done_size, done_weight) = font_spec(&menu_bar["done_only"]["font"]);
+    let (open_size, open_weight) = font_spec(&menu_bar["open_count"]["font"]);
+    let (badge_size, badge_weight) = font_spec(&badge["font"]);
     let _ = writeln!(
         s,
-        "        public static let menuPillFont: CGFloat = 11.5\n\
+        "        public static let menuPillFont: CGFloat = {pill_size}\n\
+         public static let menuPillWeight: NSFont.Weight = {pill_weight}\n\
+         public static let menuWaitFont: CGFloat = {wait_size}\n\
+         public static let menuWaitWeight: NSFont.Weight = {wait_weight}\n\
+         public static let menuDoneFont: CGFloat = {done_size}\n\
+         public static let menuDoneWeight: NSFont.Weight = {done_weight}\n\
+         public static let menuOpenFont: CGFloat = {open_size}\n\
+         public static let menuOpenWeight: NSFont.Weight = {open_weight}\n\
+         public static let menuBadgeFont: CGFloat = {badge_size}\n\
+         public static let menuBadgeWeight: NSFont.Weight = {badge_weight}\n\
          public static let cardLabel: CGFloat = {}\n\
          public static let sectionLabelTrackingEm: CGFloat = {}\n\
          public static let cardLabelTrackingEm: CGFloat = {}",
@@ -174,6 +225,11 @@ fn render_tokens_swift(root: &Value) -> String {
         let g = states[st]["glyph"].as_str().expect("glyph");
         let _ = writeln!(s, "        public static let {prop}: String = {g:?}");
     }
+    let badge_glyph = badge["glyph"].as_str().expect("badge glyph");
+    let _ = writeln!(
+        s,
+        "        public static let needsFixing: String = {badge_glyph:?}"
+    );
     s.push_str("    }\n\n");
 
     s.push_str("    public enum Shortcuts {\n");

@@ -122,6 +122,13 @@ public static let menuBadgeTextNS = NSColor(hex: 0xFFFFFF)
         public static let menuPillHeight: CGFloat = 16.0
 public static let menuPillMinWidth: CGFloat = 18.0
 public static let menuPillRadius: CGFloat = 8.0
+public static let menuPillPaddingX: CGFloat = 5.0
+public static let menuIconStroke: CGFloat = 1.4
+public static let menuGap: CGFloat = 5.0
+public static let menuSideIcon: CGFloat = 13.0
+public static let menuSideIconStroke: CGFloat = 1.5
+public static let menuDoneGlyph: CGFloat = 12.0
+public static let menuBadge: CGFloat = 16.0
     }
 
     public enum TypeScale {
@@ -134,6 +141,15 @@ public static let menuPillRadius: CGFloat = 8.0
         public static let detailTitle: CGFloat = 20.0
         public static let settingsTitle: CGFloat = 22.0
         public static let menuPillFont: CGFloat = 11.5
+public static let menuPillWeight: NSFont.Weight = .bold
+public static let menuWaitFont: CGFloat = 12.5
+public static let menuWaitWeight: NSFont.Weight = .semibold
+public static let menuDoneFont: CGFloat = 12.5
+public static let menuDoneWeight: NSFont.Weight = .semibold
+public static let menuOpenFont: CGFloat = 12.5
+public static let menuOpenWeight: NSFont.Weight = .semibold
+public static let menuBadgeFont: CGFloat = 11.0
+public static let menuBadgeWeight: NSFont.Weight = .bold
 public static let cardLabel: CGFloat = 11.5
 public static let sectionLabelTrackingEm: CGFloat = 0.06
 public static let cardLabelTrackingEm: CGFloat = 0.04
@@ -146,6 +162,7 @@ public static let cardLabelTrackingEm: CGFloat = 0.04
         public static let working: String = "●"
         public static let idle: String = "○"
         public static let stale: String = "~"
+        public static let needsFixing: String = "!"
     }
 
     public enum Shortcuts {

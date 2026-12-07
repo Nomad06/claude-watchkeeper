@@ -1,331 +1,261 @@
 import SwiftUI
 
-public struct SessionDetailView: View {
-    @ObservedObject public var model: AppModel
-    public let session: Session
-    public var animatePulse: Bool
+/// One session (`m3a`), or its permission prompt (`m3b`). Until M9 there is no reply box and no
+/// Allow once, Always allow or Deny (rule 3): a permission prompt offers the terminal instead.
+struct SessionDetailView: View {
+    @ObservedObject var model: AppModel
+    let session: Session
 
-    public init(model: AppModel, session: Session, animatePulse: Bool = true) {
-        self.model = model
-        self.session = session
-        self.animatePulse = animatePulse
-    }
-
-    public var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            backHeader
-            summaryCard
-            if let perm = session.permission {
-                permissionCard(perm)
-            } else if let q = session.question, !q.isEmpty {
-                questionCard(q)
+    var body: some View {
+        let d = Presentation.detail(session, now: model.now, timeZone: model.timeZone)
+        VStack(alignment: .leading, spacing: 0) {
+            topBar(d)
+            head(d)
+            if d.isPermission {
+                permissionBody(d)
+            } else {
+                sessionBody(d)
             }
-            historyCard
-            if let pings = session.pings {
-                pingsCard(pings)
-            }
-            if !model.detailTurns.isEmpty {
-                transcriptCard
-            }
-            bottomActions
         }
     }
 
-    private var backHeader: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Button {
-                    model.switchTab(.sessions)
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: Tokens.TypeScale.meta, weight: .semibold))
-                        Text("Sessions")
-                            .font(.system(size: Tokens.TypeScale.bodySmall, weight: .medium))
-                    }
-                    .foregroundColor(Tokens.Colors.textMuted)
+    private func topBar(_ d: DetailModel) -> some View {
+        HStack {
+            Button {
+                model.route = .sessions
+            } label: {
+                HStack(spacing: 4) {
+                    StrokeIcon(IconPaths.chevron(left: true), box: 24, size: 14, lineWidth: 2.2, color: Tokens.Colors.textMuted)
+                    Text(Copy.backToSessions)
+                        .font(WKFont.ui(Tokens.TypeScale.bodySmall, .medium))
+                        .foregroundColor(Tokens.Colors.textMuted)
                 }
-                .buttonStyle(.plain)
-
-                Spacer()
-                StateChip(state: session.state)
-                if let since = session.since {
-                    Text(Format.age(seconds: model.now - since))
-                        .font(.system(size: Tokens.TypeScale.meta, weight: .medium).monospacedDigit())
-                        .foregroundColor(session.stale ? Tokens.Colors.stateStale : Tokens.Colors.textMuted)
-                }
-                if session.muted {
-                    Image(systemName: "bell.slash.fill")
-                        .font(.system(size: 11))
-                        .foregroundColor(Tokens.Colors.textDim)
-                }
+                .contentShape(Rectangle())
             }
-
-            HStack(spacing: 8) {
-                StateGlyphView(state: session.state, size: 14, animate: animatePulse)
-                Text(Format.clean(session.folder))
-                    .font(.system(size: Tokens.TypeScale.detailTitle, weight: .semibold))
-                    .foregroundColor(Tokens.Colors.text)
+            .buttonStyle(.plain)
+            Spacer(minLength: 8)
+            if let label = d.terminalLabel {
+                Text(label)
+                    .font(WKFont.ui(Tokens.TypeScale.meta))
+                    .foregroundColor(Tokens.Colors.textDim)
                     .lineLimit(1)
             }
-            if let label = session.terminal?.label, !label.isEmpty {
-                Text(label)
-                    .font(.system(size: Tokens.TypeScale.meta))
-                    .foregroundColor(Tokens.Colors.textDim)
-            }
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .overlay(alignment: .bottom) { Divider1() }
     }
 
-    private var summaryCard: some View {
+    private func head(_ d: DetailModel) -> some View {
         VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                StateGlyphView(state: d.chipState, size: 10, animate: false)
+                Text(d.chip)
+            }
+            .font(WKFont.ui(Tokens.TypeScale.meta, .semibold))
+            .foregroundColor(d.chipState.color)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(chipBackground(d.chipState)))
+            Text(Format.clean(session.folder))
+                .font(WKFont.ui(Tokens.TypeScale.detailTitle, .semibold))
+                .tracking(-0.01 * Tokens.TypeScale.detailTitle)
+                .foregroundColor(Tokens.Colors.text)
+                .lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
             let mission = Format.clean(session.mission)
             if !mission.isEmpty {
                 Text(mission)
-                    .font(.system(size: Tokens.TypeScale.body, weight: .medium))
-                    .foregroundColor(Tokens.Colors.text)
-            }
-            let reason = Format.clean(session.reason)
-            if !reason.isEmpty {
-                Text(reason)
-                    .font(.system(size: Tokens.TypeScale.bodySmall))
+                    .font(WKFont.ui(Tokens.TypeScale.rowTitle))
                     .foregroundColor(Tokens.Colors.textMuted)
-            }
-            if let next = session.next, !next.isEmpty {
-                Text("Next: \(Format.clean(next))")
-                    .font(.system(size: Tokens.TypeScale.bodySmall))
-                    .foregroundColor(Tokens.Colors.textSecondary)
+                    .lineLimit(2)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(Tokens.Colors.surface)
-        .cornerRadius(Tokens.Radii.card)
-        .overlay(
-            RoundedRectangle(cornerRadius: Tokens.Radii.card)
-                .stroke(Tokens.Colors.border, lineWidth: 1)
-        )
+        .padding(.horizontal, Tokens.Sizes.popoverPadding)
+        .padding(.top, 14)
+        .padding(.bottom, 6)
     }
 
-    private func permissionCard(_ perm: SessionPermission) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("PERMISSION NEEDED")
-                    .font(.system(size: Tokens.TypeScale.sectionLabel, weight: .semibold))
-                    .tracking(Tokens.TypeScale.sectionLabel * Tokens.TypeScale.sectionLabelTrackingEm)
-                    .foregroundColor(Tokens.Colors.stateNeedsYou)
-                Spacer()
-                Text(perm.tool)
-                    .font(.system(size: Tokens.TypeScale.meta, weight: .semibold))
-                    .foregroundColor(Tokens.Colors.text)
-            }
+    private func chipBackground(_ state: SessionState) -> Color {
+        switch state {
+        case .needsYou, .blocked: Tokens.Colors.chipNeedsYou
+        case .done: Tokens.Colors.chipDone
+        case .idle, .working: Tokens.Colors.surface
+        }
+    }
 
-            Text(Format.clean(perm.input))
-                .font(.system(size: Tokens.TypeScale.meta, design: .monospaced))
-                .foregroundColor(Tokens.Colors.textSecondary)
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Tokens.Colors.codeBlock)
-                .cornerRadius(Tokens.Radii.strip)
-                .textSelection(.enabled)
+    // MARK: m3a
 
-            if let rule = perm.alwaysRule, !rule.isEmpty {
-                Text("Rule: \(rule)")
-                    .font(.system(size: Tokens.TypeScale.sectionLabel))
-                    .foregroundColor(Tokens.Colors.textDim)
-            }
-
-            if session.capabilities.jump != nil {
-                WKActionButton("Jump to the terminal instead", systemImage: "arrow.up.forward.app", kind: .accent, fullWidth: true) {
-                    Task { await model.jump(sid: session.sid) }
+    @ViewBuilder
+    private func sessionBody(_ d: DetailModel) -> some View {
+        if d.cardText != nil || d.cardNext != nil {
+            VStack(alignment: .leading, spacing: 6) {
+                if let label = d.cardLabel {
+                    CapsLabel.card(label)
                 }
-            } else {
-                WKActionButton("Copy attach command", systemImage: "doc.on.doc", kind: .secondary, fullWidth: true) {
-                    Task { await model.copyAttachCommand(session: session) }
+                if let text = d.cardText {
+                    // Native plan Part A item 7: the card shows up to 4 lines.
+                    Text(text)
+                        .font(WKFont.ui(Tokens.TypeScale.rowTitle))
+                        .lineSpacing(3)
+                        .foregroundColor(Tokens.Colors.text)
+                        .lineLimit(4)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-            }
-        }
-        .padding(12)
-        .background(Tokens.Colors.surface)
-        .cornerRadius(Tokens.Radii.card)
-        .overlay(
-            RoundedRectangle(cornerRadius: Tokens.Radii.card)
-                .stroke(Tokens.Colors.warningBorder, lineWidth: 1)
-        )
-    }
-
-    private func questionCard(_ question: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("WAITING ON YOUR ANSWER")
-                .font(.system(size: Tokens.TypeScale.sectionLabel, weight: .semibold))
-                .tracking(Tokens.TypeScale.sectionLabel * Tokens.TypeScale.sectionLabelTrackingEm)
-                .foregroundColor(Tokens.Colors.stateNeedsYou)
-            Text(Format.clean(question))
-                .font(.system(size: Tokens.TypeScale.body))
-                .foregroundColor(Tokens.Colors.text)
-                .textSelection(.enabled)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(Tokens.Colors.surface)
-        .cornerRadius(Tokens.Radii.card)
-        .overlay(
-            RoundedRectangle(cornerRadius: Tokens.Radii.card)
-                .stroke(Tokens.Colors.warningBorder, lineWidth: 1)
-        )
-    }
-
-    private var historyCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                SectionHeaderLabel("Session history")
-                if let started = session.startedAt {
-                    Text("Started \(Format.clock(epoch: started, timeZone: model.timeZone))")
-                        .font(.system(size: Tokens.TypeScale.sectionLabel))
+                if let next = d.cardNext {
+                    Text(Copy.next(next))
+                        .font(WKFont.ui(Tokens.TypeScale.bodySmall))
                         .foregroundColor(Tokens.Colors.textDim)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .background(RoundedRectangle(cornerRadius: Tokens.Radii.card).fill(Tokens.Colors.surface))
+            .padding(.horizontal, Tokens.Sizes.popoverPadding)
+            .padding(.top, 8)
+        }
 
-            if model.detailHistory.isEmpty {
-                RoundedRectangle(cornerRadius: Tokens.Radii.bar)
-                    .fill(session.state.color.opacity(0.85))
-                    .frame(height: 8)
-            } else {
-                GeometryReader { geo in
-                    let total = max(1, model.detailHistory.reduce(0) { acc, seg in
-                        acc + max(1, (seg.to ?? model.now) - seg.from)
-                    })
-                    HStack(spacing: 2) {
-                        ForEach(Array(model.detailHistory.enumerated()), id: \.offset) { _, seg in
-                            let dur = max(1, (seg.to ?? model.now) - seg.from)
-                            let fraction = CGFloat(dur) / CGFloat(total)
-                            let segState = SessionState(rawValue: seg.state) ?? .idle
-                            RoundedRectangle(cornerRadius: 2)
-                                .fill(segState.color)
-                                .frame(width: max(3, (geo.size.width - CGFloat(max(0, model.detailHistory.count - 1) * 2)) * fraction))
+        ColumnGrid(d.actions, columns: 2, spacing: 6) { a in
+            Button(actionTitle(a)) { model.perform(a, on: session) }
+                .buttonStyle(WKButtonStyle(.secondary, height: Tokens.Sizes.buttonHeight, fill: true))
+        }
+        .padding(.horizontal, Tokens.Sizes.popoverPadding)
+        .padding(.top, 14)
+
+        if !d.pingTiles.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                CapsLabel.card(Copy.pingsLabel)
+                ColumnGrid(d.pingTiles.indices.map { $0 }, columns: 3, spacing: 6) { i in
+                    pingTile(d.pingTiles[i])
+                }
+            }
+            .padding(.horizontal, Tokens.Sizes.popoverPadding)
+            .padding(.top, 16)
+        }
+
+        if let h = Presentation.history(model.detailHistory, now: model.now, timeZone: model.timeZone) {
+            VStack(alignment: .leading, spacing: 6) {
+                CapsLabel.card(h.since)
+                GeometryReader { g in
+                    let total = max(1, h.parts.reduce(0) { $0 + $1.seconds })
+                    HStack(spacing: 0) {
+                        ForEach(h.parts.indices, id: \.self) { i in
+                            Rectangle()
+                                .fill(historyColor(h.parts[i].state))
+                                .frame(width: g.size.width * CGFloat(h.parts[i].seconds) / CGFloat(total))
                         }
                     }
                 }
                 .frame(height: 8)
+                .clipShape(RoundedRectangle(cornerRadius: Tokens.Radii.bar))
+                .accessibilityHidden(true)
+                HStack {
+                    ForEach(h.legend.indices, id: \.self) { i in
+                        if i > 0 { Spacer(minLength: 8) }
+                        Text(h.legend[i])
+                    }
+                }
+                .font(WKFont.ui(Tokens.TypeScale.meta))
+                .foregroundColor(Tokens.Colors.textMuted)
             }
+            .padding(.horizontal, Tokens.Sizes.popoverPadding)
+            .padding(.top, 16)
         }
-        .padding(12)
-        .background(Tokens.Colors.surface)
-        .cornerRadius(Tokens.Radii.card)
+        Color.clear.frame(height: 16)
+    }
+
+    private func pingTile(_ t: PingTile) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(t.title)
+                .font(WKFont.ui(Tokens.TypeScale.bodySmall, .semibold))
+                .foregroundColor(t.sent ? Tokens.Colors.stateDone : Tokens.Colors.text)
+            Text(t.meta)
+                .font(WKFont.ui(Tokens.TypeScale.cardLabel))
+                .foregroundColor(Tokens.Colors.textDim)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: Tokens.Radii.pill).fill(t.sent ? Tokens.Colors.surface : .clear))
         .overlay(
-            RoundedRectangle(cornerRadius: Tokens.Radii.card)
-                .stroke(Tokens.Colors.divider, lineWidth: 1)
+            RoundedRectangle(cornerRadius: Tokens.Radii.pill)
+                .strokeBorder(t.sent ? .clear : Tokens.Colors.control, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
         )
     }
 
-    private func pingsCard(_ pings: SessionPings) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                SectionHeaderLabel("Last pings")
-                WKActionButton("Ping now", systemImage: "bell", kind: .secondary, height: Tokens.Sizes.buttonHeightXs) {
-                    Task { await model.notifyNow(sid: session.sid) }
-                }
-            }
+    private func historyColor(_ state: String) -> Color {
+        SessionState(rawValue: state)?.color ?? Tokens.Colors.textDim
+    }
 
-            if let next = pings.next {
-                HStack {
-                    Text("Next ping (L\(next.level))")
-                        .font(.system(size: Tokens.TypeScale.bodySmall))
-                        .foregroundColor(Tokens.Colors.textSecondary)
-                    Spacer()
-                    Text(Format.clock(epoch: next.due, timeZone: model.timeZone))
-                        .font(.system(size: Tokens.TypeScale.meta).monospacedDigit())
-                        .foregroundColor(Tokens.Colors.accent)
-                }
-            }
+    private func actionTitle(_ a: DetailAction) -> String {
+        switch a {
+        case .jump: Copy.jumpToTerminal
+        case .mute(let muted): muted ? Copy.unmutePings : Copy.mutePings
+        case .copyAttach: Copy.copyAttachCommand
+        case .copyResume: Copy.copyResumeCommand
+        }
+    }
 
-            ForEach(pings.sent, id: \.at) { rec in
-                HStack {
-                    Text("Sent L\(rec.level)")
-                        .font(.system(size: Tokens.TypeScale.bodySmall))
-                        .foregroundColor(Tokens.Colors.textMuted)
-                    Spacer()
-                    Text(rec.channels.map(Format.channelWord).joined(separator: " + "))
-                        .font(.system(size: Tokens.TypeScale.meta))
+    // MARK: m3b
+
+    @ViewBuilder
+    private func permissionBody(_ d: DetailModel) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            CapsLabel.card(Copy.claudeWantsToRun)
+            VStack(alignment: .leading, spacing: 3) {
+                commandText(d)
+                    .font(WKFont.mono(Tokens.TypeScale.body))
+                    .fixedSize(horizontal: false, vertical: true)
+                if let folder = d.commandFolder {
+                    Text(Copy.inFolder(folder))
+                        .font(WKFont.ui(Tokens.TypeScale.meta))
                         .foregroundColor(Tokens.Colors.textDim)
-                    Text(Format.clock(epoch: rec.at, timeZone: model.timeZone))
-                        .font(.system(size: Tokens.TypeScale.meta).monospacedDigit())
-                        .foregroundColor(Tokens.Colors.textMuted)
                 }
             }
-
-            if pings.sent.isEmpty && pings.next == nil {
-                Text("No pings sent yet")
-                    .font(.system(size: Tokens.TypeScale.bodySmall))
-                    .foregroundColor(Tokens.Colors.textDim)
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(RoundedRectangle(cornerRadius: Tokens.Radii.row).fill(Tokens.Colors.codeBlock))
+            .overlay(RoundedRectangle(cornerRadius: Tokens.Radii.row).strokeBorder(Tokens.Colors.divider, lineWidth: 1))
         }
-        .padding(12)
-        .background(Tokens.Colors.surface)
-        .cornerRadius(Tokens.Radii.card)
-        .overlay(
-            RoundedRectangle(cornerRadius: Tokens.Radii.card)
-                .stroke(Tokens.Colors.divider, lineWidth: 1)
-        )
+        .padding(.horizontal, Tokens.Sizes.popoverPadding)
+        .padding(.top, 8)
+
+        if let why = d.why {
+            VStack(alignment: .leading, spacing: 4) {
+                CapsLabel.card(Copy.whyFromLastReply)
+                Text(why)
+                    .font(WKFont.ui(Tokens.TypeScale.rowTitle))
+                    .lineSpacing(3)
+                    .foregroundColor(Tokens.Colors.text)
+                    .lineLimit(4)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .background(RoundedRectangle(cornerRadius: Tokens.Radii.card).fill(Tokens.Colors.surface))
+            .padding(.horizontal, Tokens.Sizes.popoverPadding)
+            .padding(.top, 12)
+        }
+
+        if let a = d.permissionAction {
+            Button(a == .jump ? Copy.jumpToTerminalInstead : Copy.copyAttachCommand) { model.perform(a, on: session) }
+                .buttonStyle(WKButtonStyle(.link, height: Tokens.Sizes.buttonHeightMd, fontSize: Tokens.TypeScale.body, fill: true))
+                .padding(.horizontal, Tokens.Sizes.popoverPadding)
+                .padding(.top, 16)
+        }
+        Color.clear.frame(height: 16)
     }
 
-    private var transcriptCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SectionHeaderLabel("Recent transcript")
-            ForEach(Array(model.detailTurns.enumerated()), id: \.offset) { _, turn in
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(turn.role == "user" ? "You" : "Claude")
-                        .font(.system(size: Tokens.TypeScale.sectionLabel, weight: .semibold))
-                        .foregroundColor(turn.role == "user" ? Tokens.Colors.accent : Tokens.Colors.stateWorking)
-                    Text(Format.clean(turn.text))
-                        .font(.system(size: Tokens.TypeScale.bodySmall))
-                        .foregroundColor(Tokens.Colors.textSecondary)
-                        .lineLimit(4)
-                        .textSelection(.enabled)
-                }
-                .padding(8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Tokens.Colors.codeBlock)
-                .cornerRadius(Tokens.Radii.strip)
-            }
-        }
-        .padding(12)
-        .background(Tokens.Colors.surface)
-        .cornerRadius(Tokens.Radii.card)
-        .overlay(
-            RoundedRectangle(cornerRadius: Tokens.Radii.card)
-                .stroke(Tokens.Colors.divider, lineWidth: 1)
-        )
-    }
-
-    private var bottomActions: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                if session.capabilities.jump != nil && session.permission == nil {
-                    WKActionButton("Jump to terminal", systemImage: "arrow.up.forward.app", kind: .accent, fullWidth: true) {
-                        Task { await model.jump(sid: session.sid) }
-                    }
-                } else if session.permission == nil {
-                    WKActionButton("Copy attach command", systemImage: "doc.on.doc", kind: .secondary, fullWidth: true) {
-                        Task { await model.copyAttachCommand(session: session) }
-                    }
-                }
-                WKActionButton(
-                    session.muted ? "Unmute pings" : "Mute pings",
-                    systemImage: session.muted ? "bell" : "bell.slash",
-                    kind: .secondary,
-                    fullWidth: true
-                ) {
-                    Task { await model.toggleMute(sid: session.sid, currentMuted: session.muted) }
-                }
-            }
-            HStack(spacing: 8) {
-                WKActionButton("Copy resume cmd", systemImage: "terminal", kind: .secondary, fullWidth: true) {
-                    Task { await model.copyResumeCommand(session: session) }
-                }
-                WKActionButton("Open in Finder", systemImage: "folder", kind: .secondary, fullWidth: true) {
-                    model.openFolderInFinder(session.cwd)
-                }
-            }
-        }
+    private func commandText(_ d: DetailModel) -> Text {
+        let input = Text(d.commandInput.flatMap { $0.isEmpty ? nil : $0 } ?? Copy.permissionUnknown)
+            .foregroundColor(Tokens.Colors.text)
+        guard let tool = d.commandTool, !tool.isEmpty else { return input }
+        return Text(tool).foregroundColor(Tokens.Colors.stateWorking) + Text("  ") + input
     }
 }

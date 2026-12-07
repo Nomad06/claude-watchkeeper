@@ -17,16 +17,17 @@ public enum MenuBarAppearance: Sendable, Equatable {
     }
 }
 
-/// Resolved presentation for the NSStatusItem following `m1-icon.html` precedence:
-/// 1. needsFixing (`!` red badge) when agent unreachable or snapshot has problems
-/// 2. paused (bell-slash + optional waiting pill)
-/// 3. quiet (moon + optional waiting pill)
-/// 4. waiting (amber pill + optional orange longest wait when any waiting session is stale)
-/// 5. done (green check + count when waiting == 0 && done > 0)
-/// 6. open (plain open-session count when idle/working exist and no waiting/done)
-/// 7. clear (anchor only)
+/// What the status item shows (`m1`). First match wins (native plan Part A item 6):
+/// 1. needs fixing: red `!` when the agent can't be reached or a problem is an `error`
+///    (warn and info problems never turn the icon red)
+/// 2. paused: bell with a slash, plus the amber pill when someone waits
+/// 3. quiet hours: moon, plus the pill
+/// 4. waiting: the amber pill, plus the longest wait once the oldest waiting session is stale
+/// 5. done: green check and count, when only done sessions are left to look at
+/// 6. open: the plain count of open sessions
+/// 7. clear: the anchor alone
 public enum StatusItemPresentation: Sendable, Equatable {
-    case needsFixing(count: Int?)
+    case needsFixing
     case paused(waitingCount: Int)
     case quiet(waitingCount: Int)
     case waiting(count: Int, longestStaleWait: String?)
@@ -42,10 +43,9 @@ public enum StatusItemPresentation: Sendable, Equatable {
         let waitingSessions = snapshot.sessions.filter { $0.group == 1 }
         let waitingCount = waitingSessions.count
         let doneCount = snapshot.sessions.filter { $0.group == 2 }.count
-        let openCount = snapshot.sessions.count
 
-        if !agentReachable || !snapshot.problems.isEmpty {
-            return .needsFixing(count: waitingCount > 0 ? waitingCount : nil)
+        if !agentReachable || snapshot.problems.contains(where: \.isError) {
+            return .needsFixing
         }
         if let pausedUntil = snapshot.signals.pausedUntil, pausedUntil > now {
             return .paused(waitingCount: waitingCount)
@@ -54,18 +54,17 @@ public enum StatusItemPresentation: Sendable, Equatable {
             return .quiet(waitingCount: waitingCount)
         }
         if waitingCount > 0 {
-            let staleSince = waitingSessions
-                .filter(\.stale)
-                .compactMap(\.since)
-                .min()
-            let waitText = staleSince.map { Format.age(seconds: now - $0) }
-            return .waiting(count: waitingCount, longestStaleWait: waitText)
+            // The longest wait shows only when the oldest waiting session is stale (tokens
+            // `menu_bar.longest_wait.when`).
+            let oldest = waitingSessions.filter { $0.since != nil }.min { ($0.since ?? 0) < ($1.since ?? 0) }
+            let wait = oldest.flatMap { s in s.stale ? s.since.map { Format.age(seconds: now - $0) } : nil }
+            return .waiting(count: waitingCount, longestStaleWait: wait)
         }
         if doneCount > 0 {
             return .done(count: doneCount)
         }
-        if openCount > 0 {
-            return .open(count: openCount)
+        if !snapshot.sessions.isEmpty {
+            return .open(count: snapshot.sessions.count)
         }
         return .clear
     }
@@ -73,309 +72,151 @@ public enum StatusItemPresentation: Sendable, Equatable {
     public var accessibilityLabel: String {
         switch self {
         case .needsFixing:
-            return "Watchkeeper — needs attention"
+            return "Watchkeeper, needs fixing"
         case .paused(let count):
-            return count > 0
-                ? "Watchkeeper — paused, \(count) waiting"
-                : "Watchkeeper — notifications paused"
+            return count > 0 ? "Watchkeeper, pings paused, \(count) waiting" : "Watchkeeper, pings paused"
         case .quiet(let count):
-            return count > 0
-                ? "Watchkeeper — quiet hours, \(count) waiting"
-                : "Watchkeeper — quiet hours active"
+            return count > 0 ? "Watchkeeper, quiet hours, \(count) waiting" : "Watchkeeper, quiet hours"
         case .waiting(let count, let wait):
-            if let wait {
-                return "Watchkeeper — \(count) waiting, longest \(wait)"
-            }
-            return "Watchkeeper — \(count) waiting"
+            let base = "Watchkeeper, \(count) waiting on you"
+            return wait.map { "\(base), longest \($0)" } ?? base
         case .done(let count):
-            return "Watchkeeper — \(count) done"
+            return "Watchkeeper, \(count) done"
         case .open(let count):
-            return "Watchkeeper — \(count) open"
+            return count == 1 ? "Watchkeeper, 1 session open" : "Watchkeeper, \(count) sessions open"
         case .clear:
             return "Watchkeeper"
         }
     }
 }
 
+/// Draws the status item (`m1`, tokens `native.menu_bar`). The anchor and side icons use the
+/// menu bar's own label color, as a template image would; the pill, wait, check and badge keep
+/// their token colors, which a template image can't.
 public enum StatusItemRenderer {
     public static func render(
         presentation: StatusItemPresentation,
         appearance: MenuBarAppearance
     ) -> NSImage {
-        let iconHeight: CGFloat = 20
-        let iconSize = Tokens.Sizes.menuBarIcon // 16
-        let fgColor: NSColor = appearance == .dark
-            ? NSColor(white: 1.0, alpha: 0.92)
-            : NSColor(white: 0.0, alpha: 0.85)
-        let mutedFgColor: NSColor = appearance == .dark
-            ? NSColor(white: 1.0, alpha: 0.55)
-            : NSColor(white: 0.0, alpha: 0.50)
+        let height: CGFloat = 22
+        let pad: CGFloat = 2
+        let gap = Tokens.Sizes.menuGap
+        let fg = labelColor(appearance)
+        let pillFont = NSFont.systemFont(ofSize: Tokens.TypeScale.menuPillFont, weight: Tokens.TypeScale.menuPillWeight)
+        let waitFont = NSFont.systemFont(ofSize: Tokens.TypeScale.menuWaitFont, weight: Tokens.TypeScale.menuWaitWeight)
+        let doneFont = NSFont.systemFont(ofSize: Tokens.TypeScale.menuDoneFont, weight: Tokens.TypeScale.menuDoneWeight)
+        let openFont = NSFont.systemFont(ofSize: Tokens.TypeScale.menuOpenFont, weight: Tokens.TypeScale.menuOpenWeight)
+        let badgeFont = NSFont.systemFont(ofSize: Tokens.TypeScale.menuBadgeFont, weight: Tokens.TypeScale.menuBadgeWeight)
+        let waitColor = appearance == .dark ? Tokens.Colors.menuWaitDarkNS : Tokens.Colors.menuWaitLightNS
+        let doneColor = appearance == .dark ? Tokens.Colors.menuDoneDarkNS : Tokens.Colors.menuDoneLightNS
 
-        let pillFont = NSFont.monospacedDigitSystemFont(ofSize: Tokens.TypeScale.menuPillFont, weight: .semibold)
-        let textFont = NSFont.monospacedDigitSystemFont(ofSize: Tokens.TypeScale.meta, weight: .medium)
-
-        var componentsWidth: CGFloat = iconSize // anchor
-        let gap: CGFloat = 5
-
-        let pillTitle: String? = switch presentation {
-        case .waiting(let count, _): "\(count)"
-        case .paused(let count) where count > 0: "\(count)"
-        case .quiet(let count) where count > 0: "\(count)"
-        default: nil
+        // Lay out the parts left to right after the anchor, then draw them.
+        enum Part {
+            case sideIcon(Path)
+            case pill(String)
+            case text(String, NSFont, NSColor)
+            case check
+            case badge
         }
-
-        let pillWidth: CGFloat = pillTitle.map { title in
-            let measured = (title as NSString).size(withAttributes: [.font: pillFont]).width + 10
-            return max(Tokens.Sizes.menuPillMinWidth, ceil(measured))
-        } ?? 0
-
-        if pillWidth > 0 {
-            componentsWidth += gap + pillWidth
-        }
-
-        let waitText: String? = if case .waiting(_, let w) = presentation { w } else { nil }
-        let waitWidth: CGFloat = waitText.map {
-            ceil(($0 as NSString).size(withAttributes: [.font: textFont]).width)
-        } ?? 0
-        if waitWidth > 0 {
-            componentsWidth += 4 + waitWidth
-        }
-
+        var parts: [Part] = []
         switch presentation {
         case .needsFixing:
-            componentsWidth += 4 + 14 // red "!" badge
-        case .paused, .quiet:
-            componentsWidth += 4 + 12 // bell-slash or moon
-        case .done(let count):
-            let w = ceil(("\(count)" as NSString).size(withAttributes: [.font: pillFont]).width)
-            componentsWidth += gap + 11 + 3 + w
-        case .open(let count):
-            let w = ceil(("\(count)" as NSString).size(withAttributes: [.font: textFont]).width)
-            componentsWidth += 4 + w
-        case .waiting, .clear:
-            break
+            parts = [.badge]
+        case .paused(let n):
+            parts = [.sideIcon(IconPaths.bellSlash)] + (n > 0 ? [.pill("\(n)")] : [])
+        case .quiet(let n):
+            parts = [.sideIcon(IconPaths.moon)] + (n > 0 ? [.pill("\(n)")] : [])
+        case .waiting(let n, let wait):
+            parts = [.pill("\(n)")] + (wait.map { [.text($0, waitFont, waitColor)] } ?? [])
+        case .done(let n):
+            parts = [.check, .text("\(n)", doneFont, doneColor)]
+        case .open(let n):
+            parts = [.text("\(n)", openFont, fg)]
+        case .clear:
+            parts = []
         }
 
-        let totalWidth = ceil(componentsWidth + 8)
-        let size = NSSize(width: totalWidth, height: iconHeight)
-
-        let image = NSImage(size: size, flipped: false) { bounds in
-            var x: CGFloat = 4
-            let anchorColor: NSColor = switch presentation {
-            case .paused, .quiet: mutedFgColor
-            default: fgColor
+        func width(_ p: Part) -> CGFloat {
+            switch p {
+            case .sideIcon: return Tokens.Sizes.menuSideIcon
+            case .pill(let t): return pillWidth(t, font: pillFont)
+            case .text(let t, let f, _): return ceil((t as NSString).size(withAttributes: [.font: f]).width)
+            case .check: return Tokens.Sizes.menuDoneGlyph
+            case .badge: return Tokens.Sizes.menuBadge
             }
-            let anchorRect = CGRect(
-                x: x,
-                y: (bounds.height - iconSize) / 2,
-                width: iconSize,
-                height: iconSize
+        }
+
+        let icon = Tokens.Sizes.menuBarIcon
+        let total = pad + icon + parts.reduce(0) { $0 + gap + width($1) } + pad
+        let image = NSImage(size: NSSize(width: ceil(total), height: height), flipped: false) { bounds in
+            var x = pad
+            IconDrawing.stroke(
+                IconPaths.anchor, box: 16,
+                in: CGRect(x: x, y: (bounds.height - icon) / 2, width: icon, height: icon),
+                lineWidth: Tokens.Sizes.menuIconStroke, color: fg
             )
-            WatchkeeperIcons.drawAnchor(in: anchorRect, color: anchorColor)
-            x += iconSize
-
-            switch presentation {
-            case .needsFixing:
-                x += 4
-                let badgeSize: CGFloat = 14
-                let badgeRect = CGRect(
-                    x: x,
-                    y: (bounds.height - badgeSize) / 2,
-                    width: badgeSize,
-                    height: badgeSize
-                )
-                Tokens.Colors.menuBadgeBackgroundNS.setFill()
-                NSBezierPath(ovalIn: badgeRect).fill()
-                let attrs: [NSAttributedString.Key: Any] = [
-                    .font: NSFont.systemFont(ofSize: 10.5, weight: .bold),
-                    .foregroundColor: Tokens.Colors.menuBadgeTextNS,
-                ]
-                let str = "!" as NSString
-                let s = str.size(withAttributes: attrs)
-                str.draw(
-                    at: CGPoint(
-                        x: badgeRect.midX - s.width / 2,
-                        y: badgeRect.midY - s.height / 2 + 0.3
-                    ),
-                    withAttributes: attrs
-                )
-
-            case .paused(let count):
-                x += 4
-                let bellRect = CGRect(x: x, y: (bounds.height - 12) / 2, width: 12, height: 12)
-                WatchkeeperIcons.drawBellSlash(in: bellRect, color: mutedFgColor)
-                x += 12
-                if count > 0 {
-                    x += gap
-                    drawPill(
-                        title: "\(count)",
-                        x: x,
-                        width: pillWidth,
-                        height: bounds.height,
-                        font: pillFont,
-                        dimmed: true
-                    )
-                }
-
-            case .quiet(let count):
-                x += 4
-                let moonRect = CGRect(x: x, y: (bounds.height - 12) / 2, width: 12, height: 12)
-                let moonColor = appearance == .dark ? Tokens.Colors.quietIconNS : mutedFgColor
-                WatchkeeperIcons.drawMoon(in: moonRect, color: moonColor)
-                x += 12
-                if count > 0 {
-                    x += gap
-                    drawPill(
-                        title: "\(count)",
-                        x: x,
-                        width: pillWidth,
-                        height: bounds.height,
-                        font: pillFont,
-                        dimmed: true
-                    )
-                }
-
-            case .waiting(let count, let wait):
+            x += icon
+            for part in parts {
                 x += gap
-                drawPill(
-                    title: "\(count)",
-                    x: x,
-                    width: pillWidth,
-                    height: bounds.height,
-                    font: pillFont,
-                    dimmed: false
-                )
-                x += pillWidth
-                if let wait {
-                    x += 4
-                    let waitColor = appearance == .dark ? Tokens.Colors.menuWaitDarkNS : Tokens.Colors.menuWaitLightNS
-                    let attrs: [NSAttributedString.Key: Any] = [
-                        .font: textFont,
-                        .foregroundColor: waitColor,
-                    ]
-                    let str = wait as NSString
-                    let s = str.size(withAttributes: attrs)
-                    str.draw(at: CGPoint(x: x, y: (bounds.height - s.height) / 2), withAttributes: attrs)
+                let w = width(part)
+                switch part {
+                case .sideIcon(let path):
+                    let side = Tokens.Sizes.menuSideIcon
+                    IconDrawing.stroke(
+                        path, box: 16,
+                        in: CGRect(x: x, y: (bounds.height - side) / 2, width: side, height: side),
+                        lineWidth: Tokens.Sizes.menuSideIconStroke, color: fg
+                    )
+                case .pill(let t):
+                    let h = Tokens.Sizes.menuPillHeight
+                    let rect = CGRect(x: x, y: (bounds.height - h) / 2, width: w, height: h)
+                    Tokens.Colors.menuPillBackgroundNS.setFill()
+                    NSBezierPath(roundedRect: rect, xRadius: Tokens.Sizes.menuPillRadius, yRadius: Tokens.Sizes.menuPillRadius).fill()
+                    drawCentered(t, font: pillFont, color: Tokens.Colors.menuPillTextNS, in: rect)
+                case .text(let t, let f, let c):
+                    drawCentered(t, font: f, color: c, in: CGRect(x: x, y: 0, width: w, height: bounds.height))
+                case .check:
+                    let g = Tokens.Sizes.menuDoneGlyph
+                    IconDrawing.stroke(
+                        IconPaths.check, box: 12,
+                        in: CGRect(x: x, y: (bounds.height - g) / 2, width: g, height: g),
+                        lineWidth: 2, color: doneColor
+                    )
+                case .badge:
+                    let b = Tokens.Sizes.menuBadge
+                    let rect = CGRect(x: x, y: (bounds.height - b) / 2, width: b, height: b)
+                    Tokens.Colors.menuBadgeBackgroundNS.setFill()
+                    NSBezierPath(ovalIn: rect).fill()
+                    drawCentered(Tokens.Glyphs.needsFixing, font: badgeFont, color: Tokens.Colors.menuBadgeTextNS, in: rect)
                 }
-
-            case .done(let count):
-                x += gap
-                let doneColor = appearance == .dark ? Tokens.Colors.menuDoneDarkNS : Tokens.Colors.menuDoneLightNS
-                let checkRect = CGRect(x: x, y: (bounds.height - 11) / 2, width: 11, height: 11)
-                WatchkeeperIcons.drawCheckmark(in: checkRect, color: doneColor)
-                x += 14
-                let attrs: [NSAttributedString.Key: Any] = [
-                    .font: pillFont,
-                    .foregroundColor: doneColor,
-                ]
-                let str = "\(count)" as NSString
-                let s = str.size(withAttributes: attrs)
-                str.draw(at: CGPoint(x: x, y: (bounds.height - s.height) / 2), withAttributes: attrs)
-
-            case .open(let count):
-                x += 4
-                let attrs: [NSAttributedString.Key: Any] = [
-                    .font: textFont,
-                    .foregroundColor: fgColor,
-                ]
-                let str = "\(count)" as NSString
-                let s = str.size(withAttributes: attrs)
-                str.draw(at: CGPoint(x: x, y: (bounds.height - s.height) / 2), withAttributes: attrs)
-
-            case .clear:
-                break
+                x += w
             }
             return true
         }
         image.isTemplate = false
+        image.accessibilityDescription = presentation.accessibilityLabel
         return image
     }
 
-    private static func drawPill(
-        title: String,
-        x: CGFloat,
-        width: CGFloat,
-        height: CGFloat,
-        font: NSFont,
-        dimmed: Bool
-    ) {
-        let h = Tokens.Sizes.menuPillHeight
-        let rect = CGRect(x: x, y: (height - h) / 2, width: width, height: h)
-        let bg = dimmed
-            ? Tokens.Colors.menuPillBackgroundNS.withAlphaComponent(0.55)
-            : Tokens.Colors.menuPillBackgroundNS
-        bg.setFill()
-        NSBezierPath(
-            roundedRect: rect,
-            xRadius: Tokens.Sizes.menuPillRadius,
-            yRadius: Tokens.Sizes.menuPillRadius
-        ).fill()
-
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: Tokens.Colors.menuPillTextNS,
-        ]
-        let str = title as NSString
-        let s = str.size(withAttributes: attrs)
-        str.draw(
-            at: CGPoint(x: rect.midX - s.width / 2, y: rect.midY - s.height / 2),
-            withAttributes: attrs
-        )
-    }
-}
-
-/// SwiftUI view rendering all 7 `m1` menu bar states in light and dark strips for snapshot verification.
-public struct StatusItemCatalogView: View {
-    public let now: Int64
-
-    public init(now: Int64 = 1_760_000_000) {
-        self.now = now
-    }
-
-    private var entries: [(label: String, presentation: StatusItemPresentation)] {
-        [
-            ("Needs fixing (!)", .needsFixing(count: 1)),
-            ("Paused + waiting", .paused(waitingCount: 2)),
-            ("Quiet + waiting", .quiet(waitingCount: 1)),
-            ("Waiting + stale", .waiting(count: 2, longestStaleWait: "18m")),
-            ("Done only", .done(count: 1)),
-            ("Open only", .open(count: 2)),
-            ("Clear (idle)", .clear),
-        ]
-    }
-
-    public var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Menu bar icon — M1 states (light & dark)")
-                .font(.system(size: Tokens.TypeScale.popoverTitle, weight: .semibold))
-                .foregroundColor(Tokens.Colors.text)
-
-            ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
-                HStack(spacing: 12) {
-                    Text(entry.label)
-                        .font(.system(size: Tokens.TypeScale.meta))
-                        .foregroundColor(Tokens.Colors.textMuted)
-                        .frame(width: 120, alignment: .leading)
-
-                    strip(presentation: entry.presentation, appearance: .light)
-                    strip(presentation: entry.presentation, appearance: .dark)
-                }
-            }
+    /// The menu bar's label color for this appearance, the color a template image gets.
+    public static func labelColor(_ appearance: MenuBarAppearance) -> NSColor {
+        let name: NSAppearance.Name = appearance == .dark ? .darkAqua : .aqua
+        var color = NSColor.labelColor
+        NSAppearance(named: name)?.performAsCurrentDrawingAppearance {
+            color = NSColor.labelColor.usingColorSpace(.sRGB) ?? NSColor.labelColor
         }
-        .padding(Tokens.Sizes.popoverPadding)
-        .frame(width: 460)
-        .background(Tokens.Colors.popover)
+        return color
     }
 
-    @ViewBuilder
-    private func strip(presentation: StatusItemPresentation, appearance: MenuBarAppearance) -> some View {
-        let img = StatusItemRenderer.render(presentation: presentation, appearance: appearance)
-        HStack {
-            Image(nsImage: img)
-        }
-        .padding(.horizontal, 10)
-        .frame(height: 28)
-        .background(appearance == .dark ? Color(hex: 0x1F1F23) : Color(hex: 0xE7E7EC))
-        .cornerRadius(Tokens.Radii.strip)
+    static func pillWidth(_ title: String, font: NSFont) -> CGFloat {
+        let text = (title as NSString).size(withAttributes: [.font: font]).width
+        return max(Tokens.Sizes.menuPillMinWidth, ceil(text + 2 * Tokens.Sizes.menuPillPaddingX))
+    }
+
+    private static func drawCentered(_ text: String, font: NSFont, color: NSColor, in rect: CGRect) {
+        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+        let str = text as NSString
+        let size = str.size(withAttributes: attrs)
+        str.draw(at: CGPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2), withAttributes: attrs)
     }
 }

@@ -1,300 +1,576 @@
 import SwiftUI
 
+/// The menu bar panel (`docs/design/menubar/m2`–`m5`): 400 pt wide, a fixed header and footer,
+/// and a list that scrolls once the panel reaches 80 % of the screen.
 public struct PanelView: View {
-    @ObservedObject public var model: AppModel
-    public var maxListHeight: CGFloat
-    public var animatePulse: Bool
-    public var scrollable: Bool
+    @ObservedObject var model: AppModel
+    let maxListHeight: CGFloat
+    let animatePulse: Bool
+    let scrollable: Bool
 
-    public init(
-        model: AppModel,
-        maxListHeight: CGFloat = 520,
-        animatePulse: Bool = true,
-        scrollable: Bool = true
-    ) {
+    public init(model: AppModel, maxListHeight: CGFloat, animatePulse: Bool = true, scrollable: Bool = true) {
         self.model = model
         self.maxListHeight = maxListHeight
         self.animatePulse = animatePulse
         self.scrollable = scrollable
     }
 
-    private var activeTab: PanelTab {
-        switch model.route {
-        case .logbook: .logbook
-        case .sessions, .detail: .sessions
-        }
-    }
-
     public var body: some View {
-        VStack(spacing: 0) {
-            headerBar
-            bannersSection
-            if scrollable {
-                ScrollView(.vertical, showsIndicators: true) {
-                    panelBody
-                }
-                .frame(maxHeight: maxListHeight)
-            } else {
-                panelBody
-            }
-
-            if let toast = model.toast {
-                Text(toast)
-                    .font(.system(size: Tokens.TypeScale.bodySmall, weight: .medium))
-                    .foregroundColor(Tokens.Colors.text)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Tokens.Colors.control)
-                    .cornerRadius(Tokens.Radii.pill)
-                    .padding(.bottom, 8)
-                    .accessibilityAddTraits(.isStaticText)
-            }
-
-            footerBar
-        }
-        .frame(width: Tokens.Sizes.popoverWidth)
-        .background(Tokens.Colors.popover)
-        .cornerRadius(Tokens.Radii.popover)
-        .overlay(
-            RoundedRectangle(cornerRadius: Tokens.Radii.popover)
-                .stroke(Tokens.Colors.border, lineWidth: 1)
-        )
-        .preferredColorScheme(.dark)
-    }
-
-    private var panelBody: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            switch model.route {
-            case .sessions:
-                SessionsView(model: model, animatePulse: animatePulse)
-            case .detail(let sid):
-                if let session = model.snapshot.sessions.first(where: { $0.sid == sid }) {
-                    SessionDetailView(model: model, session: session, animatePulse: animatePulse)
-                } else {
-                    SessionsView(model: model, animatePulse: animatePulse)
-                }
-            case .logbook:
-                LogbookView(model: model)
-            }
-        }
-        .padding(.horizontal, Tokens.Sizes.popoverPadding)
-        .padding(.vertical, 12)
-    }
-
-    private var headerBar: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 8) {
-                AnchorIcon(size: 15, color: Tokens.Colors.accent)
-                Text("Watchkeeper")
-                    .font(.system(size: Tokens.TypeScale.popoverTitle, weight: .semibold))
-                    .foregroundColor(Tokens.Colors.text)
-                Spacer()
-                Button {
-                    Task { await model.refreshNow() }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: Tokens.TypeScale.bodySmall, weight: .medium))
-                        .foregroundColor(Tokens.Colors.textMuted)
-                        .frame(width: 26, height: 26)
-                        .background(Tokens.Colors.surface)
-                        .cornerRadius(Tokens.Radii.button)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Refresh sessions")
-
-                Button {
-                    model.onOpenSettings?()
-                } label: {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: Tokens.TypeScale.bodySmall, weight: .medium))
-                        .foregroundColor(Tokens.Colors.textMuted)
-                        .frame(width: 26, height: 26)
-                        .background(Tokens.Colors.surface)
-                        .cornerRadius(Tokens.Radii.button)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Settings")
-            }
-
-            if case .detail = model.route {
-                EmptyView()
-            } else {
-                HStack(spacing: 6) {
-                    tabButton(.sessions, title: "Sessions", badge: model.waitingCount > 0 ? model.waitingCount : nil, highlight: true)
-                    tabButton(.logbook, title: "Logbook", badge: model.todayClosedCount > 0 ? model.todayClosedCount : nil, highlight: false)
-                }
-                .padding(3)
-                .background(Tokens.Colors.sidebar)
-                .cornerRadius(Tokens.Radii.pill)
-            }
-        }
-        .padding(.horizontal, Tokens.Sizes.popoverPadding)
-        .padding(.top, 14)
-        .padding(.bottom, 10)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(Tokens.Colors.divider).frame(height: 1)
-        }
-    }
-
-    private func tabButton(_ tab: PanelTab, title: String, badge: Int?, highlight: Bool) -> some View {
-        let isSelected = activeTab == tab
-        return Button {
-            model.switchTab(tab)
-        } label: {
-            HStack(spacing: 6) {
-                Text(title)
-                    .font(.system(size: Tokens.TypeScale.bodySmall, weight: isSelected ? .semibold : .medium))
-                    .foregroundColor(isSelected ? Tokens.Colors.text : Tokens.Colors.textMuted)
-                if let badge {
-                    Text("\(badge)")
-                        .font(.system(size: Tokens.TypeScale.sectionLabel, weight: .semibold).monospacedDigit())
-                        .foregroundColor(highlight ? Tokens.Colors.onAccent : Tokens.Colors.textMuted)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1)
-                        .background(highlight ? Tokens.Colors.accent : Tokens.Colors.surface)
-                        .cornerRadius(Tokens.Radii.chip)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: 26)
-            .background(isSelected ? Tokens.Colors.control : Color.clear)
-            .cornerRadius(Tokens.Radii.button)
-        }
-        .buttonStyle(.plain)
+        content
+            .frame(width: Tokens.Sizes.popoverWidth)
+            .background(Tokens.Colors.popover)
+            .clipShape(RoundedRectangle(cornerRadius: Tokens.Radii.popover))
+            .overlay(RoundedRectangle(cornerRadius: Tokens.Radii.popover).strokeBorder(Tokens.Colors.border, lineWidth: 1))
+            .overlay(alignment: .bottom) { toast }
+            .environment(\.colorScheme, .dark)
     }
 
     @ViewBuilder
-    private var bannersSection: some View {
-        VStack(spacing: 6) {
-            if !model.agentReachable {
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundColor(Tokens.Colors.stateBlocked)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Agent unreachable")
-                            .font(.system(size: Tokens.TypeScale.bodySmall, weight: .semibold))
-                            .foregroundColor(Tokens.Colors.dangerControlText)
-                        Text("Watchkeeper couldn't reach agent.sock")
-                            .font(.system(size: Tokens.TypeScale.sectionLabel))
-                            .foregroundColor(Tokens.Colors.dangerTextMuted)
-                    }
-                    Spacer()
-                    WKActionButton("Retry", kind: .danger, height: Tokens.Sizes.buttonHeightXs) {
-                        Task { await model.loadSnapshot() }
-                    }
-                }
-                .padding(10)
-                .background(Tokens.Colors.dangerSurface)
-                .cornerRadius(Tokens.Radii.strip)
-                .overlay(
-                    RoundedRectangle(cornerRadius: Tokens.Radii.strip)
-                        .stroke(Tokens.Colors.danger.opacity(0.6), lineWidth: 1)
-                )
-            } else if !model.snapshot.problems.isEmpty {
-                ForEach(model.snapshot.problems) { problem in
-                    HStack(spacing: 8) {
-                        Image(systemName: "exclamationmark.circle.fill")
-                            .foregroundColor(Tokens.Colors.stateBlocked)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(Format.clean(problem.title))
-                                .font(.system(size: Tokens.TypeScale.bodySmall, weight: .semibold))
-                                .foregroundColor(Tokens.Colors.dangerControlText)
-                            Text(Format.clean(problem.detail))
-                                .font(.system(size: Tokens.TypeScale.sectionLabel))
-                                .foregroundColor(Tokens.Colors.dangerTextMuted)
-                                .lineLimit(2)
-                        }
-                        Spacer()
-                        if let fix = problem.fixCommand, !fix.isEmpty {
-                            WKActionButton("Copy fix", kind: .danger, height: Tokens.Sizes.buttonHeightXs) {
-                                model.copyText(fix, feedback: "Copied fix command")
-                            }
-                        } else {
-                            WKActionButton("Re-check", kind: .danger, height: Tokens.Sizes.buttonHeightXs) {
-                                Task { await model.runDoctorChecks() }
-                            }
-                        }
-                    }
-                    .padding(10)
-                    .background(Tokens.Colors.dangerSurface)
-                    .cornerRadius(Tokens.Radii.strip)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: Tokens.Radii.strip)
-                            .stroke(Tokens.Colors.danger.opacity(0.55), lineWidth: 1)
-                    )
-                }
+    private var content: some View {
+        switch model.route {
+        case .detail(let sid):
+            if let s = model.session(sid) {
+                SessionDetailView(model: model, session: s)
+            } else {
+                sessions
             }
-
-            if let pausedUntil = model.snapshot.signals.pausedUntil, pausedUntil > model.now {
-                HStack(spacing: 8) {
-                    Image(systemName: "bell.slash.fill")
-                        .foregroundColor(Tokens.Colors.accent)
-                    Text("Pings paused until \(Format.clock(epoch: pausedUntil, timeZone: model.timeZone))")
-                        .font(.system(size: Tokens.TypeScale.bodySmall))
-                        .foregroundColor(Tokens.Colors.textSecondary)
-                    Spacer()
-                    WKActionButton("Resume", kind: .secondary, height: Tokens.Sizes.buttonHeightXs) {
-                        Task { await model.resumePings() }
-                    }
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .background(Tokens.Colors.pausedSurface)
-                .cornerRadius(Tokens.Radii.strip)
-                .overlay(
-                    RoundedRectangle(cornerRadius: Tokens.Radii.strip)
-                        .stroke(Tokens.Colors.warningBorder, lineWidth: 1)
-                )
-            } else if let quietUntil = model.snapshot.signals.quietUntil, quietUntil > model.now {
-                HStack(spacing: 8) {
-                    Image(systemName: "moon.fill")
-                        .foregroundColor(Tokens.Colors.quietIcon)
-                    Text("Quiet hours until \(Format.clock(epoch: quietUntil, timeZone: model.timeZone))")
-                        .font(.system(size: Tokens.TypeScale.bodySmall))
-                        .foregroundColor(Tokens.Colors.textSecondary)
-                    Spacer()
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .background(Tokens.Colors.quietSurface)
-                .cornerRadius(Tokens.Radii.strip)
-            }
+        case .logbook:
+            LogbookView(model: model, maxListHeight: maxListHeight, scrollable: scrollable)
+        case .sessions:
+            sessions
         }
-        .padding(.horizontal, Tokens.Sizes.popoverPadding)
-        .padding(.top, (!model.agentReachable || !model.snapshot.problems.isEmpty || (model.snapshot.signals.pausedUntil ?? 0) > model.now || (model.snapshot.signals.quietUntil ?? 0) > model.now) ? 10 : 0)
     }
 
-    private var footerBar: some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(model.snapshot.signals.channelSummary)
-                    .font(.system(size: Tokens.TypeScale.meta, weight: .medium))
-                    .foregroundColor(Tokens.Colors.textMuted)
-                if model.snapshot.signals.sentToday > 0 {
-                    Text("\(model.snapshot.signals.sentToday)/\(model.snapshot.signals.dailyMax) pings today")
-                        .font(.system(size: Tokens.TypeScale.sectionLabel))
-                        .foregroundColor(Tokens.Colors.textDim)
+    @ViewBuilder
+    private var sessions: some View {
+        if model.isNothingRunning {
+            NothingRunningView(model: model)
+        } else {
+            VStack(spacing: 0) {
+                PanelHeader(model: model, compact: false)
+                ScrollList(maxHeight: maxListHeight, scrollable: scrollable, scrollTo: model.selectedSessionID) {
+                    SessionsList(model: model, animatePulse: animatePulse)
+                }
+                SessionsFooter(model: model)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var toast: some View {
+        if let message = model.toast {
+            Text(message)
+                .font(WKFont.ui(Tokens.TypeScale.meta, .medium))
+                .foregroundColor(Tokens.Colors.text)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(RoundedRectangle(cornerRadius: Tokens.Radii.button).fill(Tokens.Colors.control))
+                .padding(.horizontal, 16)
+                .padding(.bottom, 12)
+                .accessibilityAddTraits(.updatesFrequently)
+        }
+    }
+}
+
+// MARK: Header and tabs (m2, m4)
+
+struct PanelHeader: View {
+    @ObservedObject var model: AppModel
+    /// The logbook header has no channels chip and no subtitle.
+    let compact: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                HStack(spacing: 8) {
+                    AnchorIcon(size: 18)
+                    Text(Copy.appName)
+                        .font(WKFont.ui(Tokens.TypeScale.popoverTitle, .semibold))
+                        .foregroundColor(Tokens.Colors.text)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                Spacer(minLength: 0)
+                HStack(spacing: 6) {
+                    if !compact {
+                        Button {
+                            model.showNotice(.general)
+                        } label: {
+                            HStack(spacing: 6) {
+                                StrokeIcon(IconPaths.bell, box: 16, size: 13, lineWidth: 1.5, color: Tokens.Colors.textSecondary)
+                                Text(model.snapshot.signals.channelSummary)
+                            }
+                        }
+                        .buttonStyle(ChipButtonStyle())
+                    }
+                    Button {
+                        model.showNotice(.general)
+                    } label: {
+                        StrokeIcon(IconPaths.sliders, box: 24, size: 15, lineWidth: 2, color: Tokens.Colors.textMuted)
+                            .frame(width: Tokens.Sizes.buttonHeightSm, height: Tokens.Sizes.buttonHeightSmall)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Copy.settingsLabel)
                 }
             }
-            Spacer()
-            if let pausedUntil = model.snapshot.signals.pausedUntil, pausedUntil > model.now {
-                WKActionButton("Resume", systemImage: "bell", kind: .secondary, height: Tokens.Sizes.buttonHeightXs) {
-                    Task { await model.resumePings() }
+            .padding(.horizontal, Tokens.Sizes.popoverPadding)
+            .padding(.top, 14)
+            .padding(.bottom, compact ? 10 : 4)
+
+            if !compact && model.agentReachable {
+                Text(Presentation.subtitle(model.snapshot.sessions, now: model.now))
+                    .font(WKFont.ui(Tokens.TypeScale.meta))
+                    .foregroundColor(Tokens.Colors.textDim)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, 42)
+                    .padding(.trailing, Tokens.Sizes.popoverPadding)
+                    .padding(.bottom, 10)
+            }
+
+            TabsView(model: model)
+                .padding(.horizontal, Tokens.Sizes.popoverPadding)
+                .padding(.bottom, compact ? 10 : 6)
+        }
+    }
+}
+
+/// The channels chip in the `m2` header ("Mac + Slack").
+struct ChipButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(WKFont.ui(Tokens.TypeScale.meta))
+            .foregroundColor(Tokens.Colors.textSecondary)
+            .padding(.horizontal, 9)
+            .frame(height: Tokens.Sizes.buttonHeightSmall)
+            .background(RoundedRectangle(cornerRadius: Tokens.Radii.button).fill(
+                configuration.isPressed ? Tokens.Colors.control : Tokens.Colors.rowSelected
+            ))
+    }
+}
+
+struct TabsView: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        HStack(spacing: 0) {
+            tab(.sessions) {
+                HStack(spacing: 6) {
+                    Text(Copy.tabSessions)
+                    if model.waitingCount > 0 {
+                        Text("\(model.waitingCount)").foregroundColor(Tokens.Colors.accent)
+                    }
                 }
+            }
+            tab(.logbook) { Text(Copy.tabLogbook) }
+        }
+        .padding(3)
+        .background(RoundedRectangle(cornerRadius: Tokens.Radii.row).fill(Tokens.Colors.surface))
+    }
+
+    private func tab<L: View>(_ t: PanelTab, @ViewBuilder label: () -> L) -> some View {
+        let active = model.activeTab == t
+        return Button {
+            model.switchTab(t)
+        } label: {
+            label()
+                .font(WKFont.ui(Tokens.TypeScale.bodySmall, active ? .semibold : .medium))
+                .foregroundColor(active ? Tokens.Colors.text : Tokens.Colors.textMuted)
+                .frame(maxWidth: .infinity)
+                .frame(height: Tokens.Sizes.buttonHeightSmall)
+                .background(RoundedRectangle(cornerRadius: Tokens.Radii.button).fill(active ? Tokens.Colors.control : .clear))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+}
+
+// MARK: List
+
+/// A list that grows with its content up to `maxHeight`, then scrolls.
+struct ScrollList<Content: View>: View {
+    let maxHeight: CGFloat
+    let scrollable: Bool
+    let scrollTo: String?
+    @ViewBuilder let content: () -> Content
+    @State private var height: CGFloat = 0
+
+    var body: some View {
+        if scrollable {
+            ScrollViewReader { proxy in
+                ScrollView(.vertical, showsIndicators: height > maxHeight) {
+                    content()
+                        .background(GeometryReader { g in
+                            Color.clear.preference(key: ContentHeightKey.self, value: g.size.height)
+                        })
+                }
+                .frame(height: min(height, maxHeight))
+                .onPreferenceChange(ContentHeightKey.self) { height = $0 }
+                .onChange(of: scrollTo) { id in
+                    guard let id else { return }
+                    withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo(id) }
+                }
+            }
+        } else {
+            content()
+        }
+    }
+}
+
+struct ContentHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+struct SessionsList: View {
+    @ObservedObject var model: AppModel
+    let animatePulse: Bool
+
+    var body: some View {
+        let groups = model.groups
+        VStack(alignment: .leading, spacing: 0) {
+            let cards = model.cards
+            if !cards.isEmpty {
+                CardsView(model: model, cards: cards)
+                    .padding(.horizontal, 10)
+                    .padding(.top, 4)
+                    .padding(.bottom, 4)
+            }
+            ForEach(Array(groups.enumerated()), id: \.element.id) { i, g in
+                CapsLabel.section("\(g.title) · \(g.rows.count)", color: groupColor(g.group))
+                    .padding(.horizontal, Tokens.Sizes.popoverPadding)
+                    .padding(.top, i > 0 && groups[i - 1].group == 1 ? 12 : 10)
+                    .padding(.bottom, g.group == 1 ? 6 : 4)
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(Array(g.rows.enumerated()), id: \.element.id) { j, row in
+                    Group {
+                        if row.expanded {
+                            WaitingRowView(model: model, row: row, animatePulse: animatePulse)
+                                .padding(.top, j > 0 ? 2 : 0)
+                        } else {
+                            CompactRowView(model: model, row: row, animatePulse: animatePulse)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .id(row.id)
+                }
+            }
+            if model.truncated {
+                Text(Copy.showingMostUrgent)
+                    .font(WKFont.ui(Tokens.TypeScale.meta))
+                    .foregroundColor(Tokens.Colors.textDim)
+                    .padding(.horizontal, Tokens.Sizes.popoverPadding)
+                    .padding(.top, 8)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func groupColor(_ g: Int) -> Color {
+        switch g {
+        case 1: Tokens.Colors.stateNeedsYou
+        case 2: Tokens.Colors.stateDone
+        case 3: Tokens.Colors.stateIdle
+        default: Tokens.Colors.stateWorking
+        }
+    }
+}
+
+func ageColor(_ tone: AgeTone) -> Color {
+    switch tone {
+    case .accent: Tokens.Colors.accent
+    case .stale: Tokens.Colors.stateStale
+    case .dim: Tokens.Colors.textDim
+    }
+}
+
+/// A row in the needs-you group (`m2`): glyph, "folder · mission", the reason line, "Next:",
+/// the age and pings on the right, and the buttons that work for it now.
+struct WaitingRowView: View {
+    @ObservedObject var model: AppModel
+    let row: SessionRow
+    let animatePulse: Bool
+    @Environment(\.watchkeeperIsSnapshot) private var isSnapshot
+
+    var body: some View {
+        let s = row.session
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
+                StateGlyphView(state: s.state, animate: animatePulse)
+                    .padding(.top, 4)
+                    .frame(width: 14)
+                VStack(alignment: .leading, spacing: 2) {
+                    FolderMissionText(folder: row.folder, mission: row.mission, size: Tokens.TypeScale.rowTitle)
+                    detailLine
+                    if let next = row.next {
+                        Text(Copy.next(next))
+                            .font(WKFont.ui(Tokens.TypeScale.meta))
+                            .foregroundColor(Tokens.Colors.textDim)
+                            .lineLimit(2)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture { model.openDetail(sid: s.sid) }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(row.voiceOver)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { model.openDetail(sid: s.sid) }
+                VStack(alignment: .trailing, spacing: 2) {
+                    HStack(spacing: 4) {
+                        if let age = row.age {
+                            Text(age)
+                                .font(WKFont.ui(Tokens.TypeScale.bodySmall, .semibold))
+                                .foregroundColor(ageColor(row.ageTone))
+                        }
+                        if s.muted {
+                            StrokeIcon(IconPaths.bellSlash, box: 16, size: 11, lineWidth: 1.5, color: Tokens.Colors.textDim)
+                                .accessibilityLabel(Copy.mutedLabel)
+                        }
+                    }
+                    if let pings = row.pings {
+                        Text(pings)
+                            .font(WKFont.ui(Tokens.TypeScale.sectionLabel))
+                            .foregroundColor(Tokens.Colors.textDim)
+                    }
+                }
+                .accessibilityHidden(true)
+            }
+            if !row.actions.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(row.actions, id: \.self) { a in
+                        actionButton(a, s)
+                    }
+                }
+                .padding(.leading, 22)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.top, 9)
+        .padding(.bottom, 10)
+        .background(RowBackground(selected: model.selectedSessionID == s.sid))
+    }
+
+    @ViewBuilder
+    private var detailLine: some View {
+        switch row.detail {
+        case .asks(let q):
+            secondary(Copy.asks(q)).lineLimit(2)
+        case .wantsToRun(let cmd):
+            (Text(Copy.wantsToRun + " ") + Text(cmd).font(WKFont.mono(Tokens.TypeScale.meta)).foregroundColor(Tokens.Colors.text))
+                .font(WKFont.ui(Tokens.TypeScale.bodySmall))
+                .foregroundColor(Tokens.Colors.textSecondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        case .permissionUnknown:
+            secondary(Copy.wantsToRun + " " + Copy.permissionUnknown).lineLimit(1)
+        case .blocked(let what):
+            secondary(Copy.blocked(what)).lineLimit(2)
+        case nil:
+            EmptyView()
+        }
+    }
+
+    private func secondary(_ text: String) -> Text {
+        Text(text)
+            .font(WKFont.ui(Tokens.TypeScale.bodySmall))
+            .foregroundColor(Tokens.Colors.textSecondary)
+    }
+
+    @ViewBuilder
+    private func actionButton(_ a: RowAction, _ s: Session) -> some View {
+        switch a {
+        case .jump:
+            Button(Copy.jumpToTerminal) { model.perform(a, on: s) }
+                .buttonStyle(WKButtonStyle(primaryKind(a, s)))
+        case .copyAttach:
+            Button(Copy.copyAttachCommand) { model.perform(a, on: s) }
+                .buttonStyle(WKButtonStyle(primaryKind(a, s)))
+        case .details:
+            Button(Copy.details) { model.perform(a, on: s) }
+                .buttonStyle(WKButtonStyle(.secondary))
+        case .mute(let muted):
+            Button(muted ? Copy.unmutePings : Copy.mutePings) { model.perform(a, on: s) }
+                .buttonStyle(WKButtonStyle(.secondary))
+        case .more:
+            if isSnapshot {
+                // ImageRenderer can't draw an AppKit menu button; draw its face.
+                moreFace
             } else {
-                WKActionButton("Pause 1h", systemImage: "bell.slash", kind: .secondary, height: Tokens.Sizes.buttonHeightXs) {
-                    Task { await model.pauseOneHour() }
+                Menu {
+                    ForEach(row.more, id: \.self) { m in
+                        Button(moreTitle(m)) { model.perform(m, on: s) }
+                    }
+                } label: {
+                    moreFace
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .accessibilityLabel(Copy.moreActions(row.folder))
+            }
+        }
+    }
+
+    private var moreFace: some View {
+        Text("⋯")
+            .font(WKFont.ui(14, .semibold))
+            .foregroundColor(Tokens.Colors.text)
+            .frame(width: Tokens.Sizes.buttonHeightSm, height: Tokens.Sizes.buttonHeightSmall)
+            .background(RoundedRectangle(cornerRadius: Tokens.Radii.button).fill(Tokens.Colors.control))
+    }
+
+    /// Until Reply and Allow once land (M9), a needs-you row's first button is the amber one
+    /// (native plan Part A item 6). A blocked row has no primary.
+    private func primaryKind(_ a: RowAction, _ s: Session) -> WKButtonKind {
+        a == row.actions.first && s.state == .needsYou ? .accent : .secondary
+    }
+
+    private func moreTitle(_ m: MoreAction) -> String {
+        switch m {
+        case .copyAttach: Copy.copyAttachCommand
+        case .copyResume: Copy.copyResumeCommand
+        case .mute(let muted): muted ? Copy.unmutePings : Copy.mutePings
+        case .openFolder: Copy.openFolderInFinder
+        }
+    }
+}
+
+/// A done, idle or working row (`m2`): one line, the age on the right.
+struct CompactRowView: View {
+    @ObservedObject var model: AppModel
+    let row: SessionRow
+    let animatePulse: Bool
+
+    var body: some View {
+        let s = row.session
+        HStack(alignment: .center, spacing: 8) {
+            StateGlyphView(state: s.state, animate: animatePulse)
+                .frame(width: 14)
+            FolderMissionText(folder: row.folder, mission: row.mission, size: Tokens.TypeScale.body)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 4) {
+                if let age = row.age {
+                    Text(age)
+                        .font(WKFont.ui(Tokens.TypeScale.meta))
+                        .foregroundColor(ageColor(row.ageTone))
+                }
+                if s.muted {
+                    StrokeIcon(IconPaths.bellSlash, box: 16, size: 11, lineWidth: 1.5, color: Tokens.Colors.textDim)
                 }
             }
-            WKActionButton("Terminal", systemImage: "terminal", kind: .secondary, height: Tokens.Sizes.buttonHeightXs) {
-                model.openInTerminal()
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(RowBackground(selected: model.selectedSessionID == s.sid))
+        .contentShape(Rectangle())
+        .onTapGesture { model.openDetail(sid: s.sid) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(row.voiceOver)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { model.openDetail(sid: s.sid) }
+    }
+}
+
+// MARK: Footer (m2)
+
+struct SessionsFooter: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                if let ping = Presentation.nextPing(model.snapshot.signals) {
+                    StrokeIcon(IconPaths.bell, box: 16, size: 13, lineWidth: 1.5, color: Tokens.Colors.textMuted)
+                    nextPingText(ping)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                if !model.isPaused && model.agentReachable {
+                    Button(Copy.pauseOneHour) { Task { await model.pauseOneHour() } }
+                        .buttonStyle(WKButtonStyle(.outline, height: Tokens.Sizes.buttonHeightXs, fontSize: Tokens.TypeScale.meta, horizontalPadding: 10))
+                }
+            }
+            .font(WKFont.ui(Tokens.TypeScale.bodySmall))
+            .foregroundColor(Tokens.Colors.textMuted)
+            HStack {
+                Button(Copy.openInTerminal) { model.openInTerminal() }
+                    .buttonStyle(WKButtonStyle(.link, height: nil))
+                Spacer(minLength: 0)
+                Text(Copy.opensThisMenu(Tokens.Shortcuts.openMenu))
+                    .font(WKFont.ui(Tokens.TypeScale.bodySmall))
+                    .foregroundColor(Tokens.Colors.textDim)
             }
         }
         .padding(.horizontal, Tokens.Sizes.popoverPadding)
-        .padding(.vertical, 10)
-        .background(Tokens.Colors.sidebar)
-        .overlay(alignment: .top) {
-            Rectangle().fill(Tokens.Colors.divider).frame(height: 1)
+        .padding(.top, 10)
+        .padding(.bottom, 12)
+        .overlay(alignment: .top) { Divider1() }
+        .padding(.top, 8)
+    }
+
+    private func nextPingText(_ ping: ScheduledRow) -> Text {
+        Text("Next ping ")
+            + Text(Format.clock(epoch: ping.at, timeZone: model.timeZone)).foregroundColor(Tokens.Colors.text)
+            + Text(" · \(Format.clean(ping.folder))")
+    }
+}
+
+// MARK: Nothing running (m5)
+
+struct NothingRunningView: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                AnchorIcon(size: 16)
+                Text(Copy.appName)
+                    .font(WKFont.ui(Tokens.TypeScale.rowTitle, .semibold))
+                    .foregroundColor(Tokens.Colors.text)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+
+            let cards = model.cards
+            if !cards.isEmpty {
+                CardsView(model: model, cards: cards)
+                    .padding(.horizontal, 10)
+            }
+
+            VStack(spacing: 8) {
+                AnchorIcon(size: 40, color: Tokens.Colors.chartBar, lineWidth: 1)
+                Text(Copy.nothingRunningTitle)
+                    .font(WKFont.ui(Tokens.TypeScale.popoverTitle, .semibold))
+                    .foregroundColor(Tokens.Colors.text)
+                (Text(Copy.nothingRunningStart + " ")
+                    + Text(Copy.nothingRunningCommand).font(WKFont.mono(Tokens.TypeScale.bodySmall)).foregroundColor(Tokens.Colors.text)
+                    + Text(" " + Copy.nothingRunningRest))
+                    .font(WKFont.ui(Tokens.TypeScale.bodySmall))
+                    .foregroundColor(Tokens.Colors.textMuted)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 20)
+            .padding(.top, 26)
+            .padding(.bottom, 24)
+
+            HStack {
+                Text(Copy.closedToday(model.todayClosedCount))
+                    .foregroundColor(Tokens.Colors.textMuted)
+                Spacer(minLength: 0)
+                Button(Copy.tabLogbook) { model.switchTab(.logbook) }
+                    .buttonStyle(WKButtonStyle(.link, height: nil))
+            }
+            .font(WKFont.ui(Tokens.TypeScale.bodySmall))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .overlay(alignment: .top) { Divider1() }
         }
     }
 }

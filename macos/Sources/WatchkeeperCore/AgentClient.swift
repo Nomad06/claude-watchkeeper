@@ -1,8 +1,9 @@
 import Darwin
 import Foundation
 
-public enum AgentEvent: Sendable {
-    case sessions([Session])
+public enum AgentEvent: Sendable, Equatable {
+    /// `truncated` is true when the agent cut the line to fit (IMPLEMENTATION §3).
+    case sessions([Session], truncated: Bool)
     case signals(Signals)
     case problems([Problem])
     case connected(Bool)
@@ -35,6 +36,7 @@ public protocol AgentTransport: Sendable {
     func history(sid: String) async throws -> [HistorySegment]
     func transcriptTail(sid: String, turns: Int) async throws -> [TranscriptTurn]
     func doctor() async throws -> [DoctorCheck]
+    func configGet(key: String) async throws -> String
     func startSubscription(onEvent: @escaping @Sendable (AgentEvent) -> Void)
     func stopSubscription()
 }
@@ -176,6 +178,16 @@ public final class UnixAgentClient: AgentTransport, @unchecked Sendable {
         return try JSONDecoder().decode(Resp.self, from: data).checks
     }
 
+    public func configGet(key: String) async throws -> String {
+        let data = try await sendRequest(["op": "config_get", "key": key], timeout: 3.0)
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw AgentClientError.invalidResponse
+        }
+        if let s = obj["value"] as? String { return s }
+        if let n = obj["value"] as? NSNumber { return n.stringValue }
+        throw AgentClientError.invalidResponse
+    }
+
     private func sendRequest(_ fields: [String: Any], timeout: TimeInterval) async throws -> Data {
         var payload = fields
         payload["id"] = allocID()
@@ -291,32 +303,30 @@ public final class UnixAgentClient: AgentTransport, @unchecked Sendable {
     }
 
     private static func decodeAndEmitEvent(_ data: Data, onEvent: (AgentEvent) -> Void) {
+        if let event = decodeEvent(data) {
+            onEvent(event)
+        }
+    }
+
+    /// One subscription line as an event, or nil for a line the app doesn't use.
+    public static func decodeEvent(_ data: Data) -> AgentEvent? {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let kind = obj["event"] as? String else {
-            return
+              let kind = obj["event"] as? String,
+              let raw = obj[kind],
+              let sub = try? JSONSerialization.data(withJSONObject: raw) else {
+            return nil
         }
         let decoder = JSONDecoder()
         switch kind {
         case "sessions":
-            if let raw = obj["sessions"],
-               let subData = try? JSONSerialization.data(withJSONObject: raw),
-               let sessions = try? decoder.decode([Session].self, from: subData) {
-                onEvent(.sessions(sessions))
-            }
+            guard let sessions = try? decoder.decode([Session].self, from: sub) else { return nil }
+            return .sessions(sessions, truncated: (obj["truncated"] as? Bool) ?? false)
         case "signals":
-            if let raw = obj["signals"],
-               let subData = try? JSONSerialization.data(withJSONObject: raw),
-               let signals = try? decoder.decode(Signals.self, from: subData) {
-                onEvent(.signals(signals))
-            }
+            return (try? decoder.decode(Signals.self, from: sub)).map(AgentEvent.signals)
         case "problems":
-            if let raw = obj["problems"],
-               let subData = try? JSONSerialization.data(withJSONObject: raw),
-               let problems = try? decoder.decode([Problem].self, from: subData) {
-                onEvent(.problems(problems))
-            }
+            return (try? decoder.decode([Problem].self, from: sub)).map(AgentEvent.problems)
         default:
-            break
+            return nil
         }
     }
 
