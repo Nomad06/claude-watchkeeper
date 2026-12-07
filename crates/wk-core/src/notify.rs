@@ -696,7 +696,7 @@ pub fn desktop_with_sound(cx: &SendCtx, title: &str, body: &str, sound: Option<&
 /// the session's earlier one (`-r`), the way GNOME and KDE honour; the
 /// `x-canonical-private-synchronous` hint does the same on Ubuntu's older
 /// notify-osd. `--` ends the options, so a folder starting with `-` stays text.
-/// No action buttons: `notify-send -A` blocks until the banner closes.
+/// The banner with a Jump button is `linux_jump_args`.
 pub fn linux_args(banner: &Banner, print_id: bool, replace: Option<u32>) -> Vec<String> {
     let mut a: Vec<String> = vec!["-a".into(), "Watchkeeper".into()];
     if print_id {
@@ -706,6 +706,10 @@ pub fn linux_args(banner: &Banner, print_id: bool, replace: Option<u32>) -> Vec<
             a.push(id.to_string());
         }
     }
+    linux_tail(banner, a)
+}
+
+fn linux_tail(banner: &Banner, mut a: Vec<String>) -> Vec<String> {
     a.push("-h".into());
     a.push(format!(
         "string:x-canonical-private-synchronous:{}",
@@ -715,6 +719,64 @@ pub fn linux_args(banner: &Banner, print_id: bool, replace: Option<u32>) -> Vec<
     a.push(banner.title.clone());
     a.push(banner.linux_body.clone());
     a
+}
+
+/// What this host's `notify-send --help` lists. The Jump button needs
+/// `--action`; the id (`--print-id`) and replacing (`--replace-id`) are used
+/// with it when listed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LinuxCaps {
+    pub action: bool,
+    pub print_id: bool,
+    pub replace_id: bool,
+}
+
+impl LinuxCaps {
+    pub fn from_help(help: &str) -> LinuxCaps {
+        LinuxCaps {
+            action: help.contains("--action"),
+            print_id: help.contains("--print-id"),
+            replace_id: help.contains("--replace-id"),
+        }
+    }
+
+    /// Asks `notify-send --help` (5 s at most). Nothing is listed when it fails.
+    pub fn probe(run: Runner) -> LinuxCaps {
+        let help = run(
+            &Spec {
+                program: "notify-send",
+                args: &["--help"],
+                stdin: None,
+                cwd: None,
+                env: &[],
+                quiet: true,
+            },
+            Duration::from_secs(5),
+        )
+        .unwrap_or_default();
+        LinuxCaps::from_help(&String::from_utf8_lossy(&help))
+    }
+}
+
+/// The key `notify-send` prints when the banner's Jump button is clicked.
+pub const LINUX_JUMP: &str = "jump";
+
+/// The `notify-send` arguments for a Linux banner with a Jump button (spec
+/// §3 Actions): `linux_args` plus `-A jump=Jump`, with `-p` and `-r` as far as
+/// `caps` lists them. This `notify-send` keeps running until the banner
+/// closes, and prints `jump` when the button is clicked.
+pub fn linux_jump_args(banner: &Banner, caps: LinuxCaps, replace: Option<u32>) -> Vec<String> {
+    let mut a: Vec<String> = vec!["-a".into(), "Watchkeeper".into()];
+    if caps.print_id {
+        a.push("-p".into());
+    }
+    if let Some(id) = replace.filter(|_| caps.replace_id) {
+        a.push("-r".into());
+        a.push(id.to_string());
+    }
+    a.push("-A".into());
+    a.push(format!("{LINUX_JUMP}=Jump"));
+    linux_tail(banner, a)
 }
 
 /// Sends a Linux banner, replacing `replace` when given. `Some(id)` is the
@@ -1560,6 +1622,57 @@ mod tests {
         assert_eq!(all[8].title, "3 sessions need you");
         assert!(demo_banners("unknown", None, now).is_none());
         assert_eq!(demo_banners("several", None, now).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn linux_caps_come_from_the_help_text() {
+        let full =
+            "  -A, --action=[NAME=]Text...\n  -p, --print-id\n  -r, --replace-id=REPLACE_ID\n";
+        assert_eq!(
+            LinuxCaps::from_help(full),
+            LinuxCaps {
+                action: true,
+                print_id: true,
+                replace_id: true
+            }
+        );
+        assert_eq!(
+            LinuxCaps::from_help("  -u, --urgency=LEVEL\n"),
+            LinuxCaps::default()
+        );
+        let rec = Rec::by_program(|_| Err(RunError::NotFound));
+        let run = |s: &Spec, t| rec.run(s, t);
+        assert_eq!(LinuxCaps::probe(&run), LinuxCaps::default());
+        assert_eq!(rec.calls.borrow()[0].1, ["--help"]);
+    }
+
+    #[test]
+    fn linux_jump_args_exact() {
+        let b = several_banner(&[("api".into(), 600), ("docs".into(), 60)]).unwrap();
+        let all = LinuxCaps::from_help("--action --print-id --replace-id");
+        assert_eq!(
+            linux_jump_args(&b, all, Some(7)),
+            [
+                "-a",
+                "Watchkeeper",
+                "-p",
+                "-r",
+                "7",
+                "-A",
+                "jump=Jump",
+                "-h",
+                "string:x-canonical-private-synchronous:wk.several",
+                "--",
+                "2 sessions need you",
+                "api 10m · docs 1m"
+            ]
+        );
+        // Without `--replace-id` or `--print-id`, only what is listed.
+        let action_only = LinuxCaps::from_help("--action");
+        assert_eq!(
+            linux_jump_args(&b, action_only, Some(7))[..4],
+            ["-a", "Watchkeeper", "-A", "jump=Jump"]
+        );
     }
 
     #[test]

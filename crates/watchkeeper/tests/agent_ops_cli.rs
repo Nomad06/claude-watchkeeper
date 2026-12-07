@@ -953,6 +953,56 @@ fn jump_tmux_from_the_agent() {
     assert_eq!(snap["sessions"][0]["capabilities"]["jump"], "tmux");
 }
 
+/// RF-18: on Linux the banner of a session that can jump has a Jump button
+/// (`notify-send -A`, when `--help` lists `--action`); a click runs the same
+/// `jump` op as the Mac banner's. Linux only: a Mac shows the app's banners.
+#[test]
+fn linux_banner_jump_runs_the_jump_op() {
+    if cfg!(target_os = "macos") {
+        return;
+    }
+    let a = AgentProc::start_with(Some(NOW), true, |f| {
+        let s = json!({
+            "session_id": "s-1",
+            "cwd": "/home/u/work",
+            "state": "needs-you",
+            "reason": "question",
+            "updated_at": NOW - 600,
+            "turn_ended_at": NOW - 600,
+            "transcript_path": "/nonexistent",
+            "terminal": {"program": "tmux", "tmux_pane": "%3", "tty": "/dev/ttys012", "label": "tmux work:3"}
+        });
+        plant(f, "sessions/s-1.json", &s.to_string());
+        f.set_agents(&json!([{"sessionId": "s-1", "id": "ab12", "cwd": "/home/u/work", "status": "waiting"}]));
+        f.script(
+            "tmux",
+            "case \"$*\" in *display-message*) echo /dev/ttys012;; esac",
+        );
+        f.script(
+            "notify-send",
+            "case \"$1\" in --help) printf '  -A, --action\\n  -p, --print-id\\n  -r, --replace-id\\n'; exit 0;; esac\n\
+             case \"$*\" in *'-A jump=Jump'*) echo 7; echo jump;; esac",
+        );
+    });
+    assert!(
+        wait_until(Duration::from_secs(5), || a
+            .fakes()
+            .calls_of("tmux")
+            .iter()
+            .any(|c| c == "switch-client -t %3")),
+        "tmux: {:?}, notify-send: {:?}",
+        a.fakes().calls_of("tmux"),
+        a.fakes().calls_of("notify-send")
+    );
+    let ns = a.fakes().calls_of("notify-send");
+    assert_eq!(ns[0], "--help");
+    assert_eq!(
+        ns[1],
+        "-a Watchkeeper -p -A jump=Jump -h string:x-canonical-private-synchronous:wk.s-1 -- work needs you waiting 10m"
+    );
+    assert_eq!(a.fakes().sends(), 1, "the probe is no send");
+}
+
 #[test]
 fn jump_fallback_from_the_agent() {
     let a = AgentProc::start_with(Some(NOW), true, |f| {

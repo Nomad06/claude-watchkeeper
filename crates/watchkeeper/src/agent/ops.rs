@@ -930,6 +930,7 @@ fn notify_now_send(cx: &EffectCtx, c: &Claimed, now: i64) -> Out {
         &c.channels,
         &msg,
         Some(&banner),
+        super::effects::linux_jump(cx, &c.file),
     );
     if sent.is_empty() {
         let _ = ledger::release(root, &c.sid, c.stamp, key);
@@ -991,6 +992,7 @@ mod tests {
             keychain: false,
             claude: "claude",
             native: None,
+            banner_jump: None,
         };
         assert!(test_notify(&cx, Channel::Desktop, 1_000).is_ok());
         assert_eq!(

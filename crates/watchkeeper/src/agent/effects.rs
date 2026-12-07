@@ -5,19 +5,87 @@ use super::core::{ping_fields, read_session, sent_path, Effect};
 use super::server::Outbox;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use wk_core::config::Config;
+use wk_core::jump;
 use wk_core::ledger::{self, Key};
-use wk_core::notify::{self, Banner, BannerOpts, Message, SendCtx};
+use wk_core::notify::{self, Banner, BannerOpts, LinuxCaps, Message, SendCtx};
 use wk_core::proc::Runner;
 use wk_core::schedule::Watch;
 use wk_core::steps::{self, Channel};
 use wk_core::{events, logbook, paths, rules, sessions, transcript};
 
 type Sink = Box<dyn Fn(u64, String) + Send + Sync>;
+
+/// Starts `notify-send` with these arguments, stdout piped.
+type Spawn = Box<dyn Fn(&[String]) -> std::io::Result<Child> + Send + Sync>;
+
+/// What a Linux banner's Jump button does with the session id: the agent
+/// hands it to the loop, which runs the same `jump` op as the Mac banner.
+pub(crate) type BannerJump = Arc<dyn Fn(String) + Send + Sync>;
+
+/// How long the sender waits for a Jump banner's id. `notify-send` prints
+/// it as soon as the banner shows; if it holds it back until it exits, the
+/// banner counts as shown once this passes with `notify-send` still running.
+const LINUX_ID_WAIT: Duration = Duration::from_secs(1);
+
+/// The stack of a thread that reads one `notify-send`'s output.
+const WAITER_STACK: usize = 64 * 1024;
+
+/// A Linux notification on screen: its id, so the session's next banner
+/// replaces it, and the `notify-send` that waits for its Jump button.
+struct Shown {
+    sid: String,
+    nid: Option<u32>,
+    /// A needs-you or blocked banner, not a finished one.
+    waiting: bool,
+    waiter: Option<(u64, Child)>,
+}
+
+type Registry = Arc<Mutex<HashMap<String, Shown>>>;
+
+/// What a Jump banner's reader saw, in order.
+enum Seen {
+    /// The banner's id came (the reader keeps it in the registry).
+    Id,
+    /// `notify-send` exited: did it succeed? (Ended by the agent counts as yes.)
+    Exited(bool),
+}
+
+fn real_spawn(args: &[String]) -> std::io::Result<Child> {
+    Command::new("notify-send")
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+}
+
+/// Ends a waiter: its `notify-send` is killed and reaped. The banner stays
+/// on screen; its button no longer does anything.
+fn end(child: Option<Child>) {
+    if let Some(mut c) = child {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+}
+
+/// Takes the waiter of `id` when it is still generation `gen`.
+fn take_waiter(reg: &Registry, id: &str, gen: u64) -> Option<Child> {
+    let mut g = lock(reg);
+    let e = g.get_mut(id)?;
+    if e.waiter.as_ref().is_some_and(|(n, _)| *n == gen) {
+        e.waiter.take().map(|(_, c)| c)
+    } else {
+        None
+    }
+}
 
 /// Posts waiting for an `ack`, and the acks that came in time.
 #[derive(Default)]
@@ -35,7 +103,10 @@ pub(crate) struct NativeDeliverer {
     subs: Mutex<Vec<u64>>,
     acks: Mutex<Acks>,
     cv: Condvar,
-    linux_ids: Mutex<HashMap<String, u32>>,
+    linux: Registry,
+    linux_caps: OnceLock<LinuxCaps>,
+    spawn: Spawn,
+    gen: AtomicU64,
     several: Mutex<Vec<String>>,
 }
 
@@ -51,16 +122,23 @@ fn epoch_ms() -> u128 {
 
 impl NativeDeliverer {
     pub fn new(out: Arc<Outbox>) -> Self {
-        Self::with_sink(Box::new(move |conn, line| out.send(conn, line, false)))
+        let mut nd = Self::with_sink(Box::new(move |conn, line| out.send(conn, line, false)));
+        nd.spawn = Box::new(real_spawn);
+        nd
     }
 
+    /// A deliverer whose lines go to `sink`. It starts no `notify-send`
+    /// until given a spawner (tests use their own).
     fn with_sink(sink: Sink) -> Self {
         Self {
             sink,
             subs: Mutex::new(Vec::new()),
             acks: Mutex::new(Acks::default()),
             cv: Condvar::new(),
-            linux_ids: Mutex::new(HashMap::new()),
+            linux: Arc::new(Mutex::new(HashMap::new())),
+            linux_caps: OnceLock::new(),
+            spawn: Box::new(|_| Err(std::io::ErrorKind::Unsupported.into())),
+            gen: AtomicU64::new(0),
             several: Mutex::new(Vec::new()),
         }
     }
@@ -93,8 +171,18 @@ impl NativeDeliverer {
     }
 
     /// `withdraw_notification` (IMPLEMENTATION.md §3) to every subscriber:
-    /// `{event, <event>: {id}}`, like every event line.
+    /// `{event, <event>: {id}}`, like every event line. On Linux, where a
+    /// notification can't be taken back, the Jump waiter of a waiting
+    /// session's banner ends (RF-18); its id stays until the session is gone,
+    /// so the session's next banner (or its "finished" one) replaces it.
     pub fn withdraw(&self, id: &str) {
+        let waiter = {
+            let mut g = lock(&self.linux);
+            g.get_mut(id)
+                .filter(|e| e.waiting)
+                .and_then(|e| e.waiter.take())
+        };
+        end(waiter.map(|(_, c)| c));
         self.broadcast(
             &json!({"event": "withdraw_notification", "withdraw_notification": {"id": id}})
                 .to_string(),
@@ -159,20 +247,138 @@ impl NativeDeliverer {
         lock(&self.acks).pending.len()
     }
 
-    fn linux_id(&self, id: &str) -> Option<u32> {
-        lock(&self.linux_ids).get(id).copied()
+    /// Forgets the Linux banners of sessions that are gone (ended, or no
+    /// file any more) and ends their waiters: what is kept stays bounded by
+    /// the live sessions.
+    pub fn forget_gone(&self, live: &HashSet<String>) {
+        let gone: Vec<Shown> = {
+            let mut g = lock(&self.linux);
+            let ids: Vec<String> = g
+                .iter()
+                .filter(|(_, e)| !live.contains(&e.sid))
+                .map(|(id, _)| id.clone())
+                .collect();
+            ids.iter().filter_map(|id| g.remove(id)).collect()
+        };
+        for e in gone {
+            end(e.waiter.map(|(_, c)| c));
+        }
     }
 
-    fn set_linux_id(&self, id: &str, nid: Option<u32>) {
-        let mut g = lock(&self.linux_ids);
-        match nid {
-            Some(n) => {
-                g.insert(id.to_string(), n);
-            }
-            None => {
-                g.remove(id);
+    /// A Linux banner (spec §3). With `jump` (the session can jump right
+    /// now, rule 3) and a `notify-send` that lists `--action`, it has a Jump
+    /// button; otherwise it is the plain banner. Either replaces the
+    /// session's earlier one, and ends that one's waiter first.
+    pub(crate) fn linux_send(&self, sc: &SendCtx, b: &Banner, jump: Option<&BannerJump>) -> bool {
+        let replace = {
+            let mut g = lock(&self.linux);
+            g.get_mut(&b.id).map(|e| (e.nid, e.waiter.take()))
+        };
+        let replace = replace.and_then(|(nid, waiter)| {
+            end(waiter.map(|(_, c)| c));
+            nid
+        });
+        if let (Some(on_jump), Some(sid)) = (jump, b.sid.as_deref()) {
+            let caps = *self.linux_caps.get_or_init(|| LinuxCaps::probe(sc.run));
+            if caps.action && self.linux_jump_banner(b, sid, caps, replace, on_jump) {
+                return true;
             }
         }
+        let (ok, nid) = notify::linux_banner(sc, b, replace);
+        if ok {
+            self.remember(b, nid, None);
+        }
+        ok
+    }
+
+    /// Notes a Linux banner of a session, and its waiter.
+    fn remember(&self, b: &Banner, nid: Option<u32>, waiter: Option<(u64, Child)>) {
+        let Some(sid) = b.sid.clone() else {
+            end(waiter.map(|(_, c)| c));
+            return;
+        };
+        lock(&self.linux).insert(
+            b.id.clone(),
+            Shown {
+                sid,
+                nid,
+                waiting: b.state != "done",
+                waiter,
+            },
+        );
+    }
+
+    /// Shows `b` with a Jump button through a `notify-send` that keeps
+    /// running, and a thread that reads what it prints, line by line in any
+    /// order: a number is the banner's id, `jump` a click (handed to
+    /// `on_jump`). `false` when `notify-send` failed: the caller then sends
+    /// the plain banner.
+    fn linux_jump_banner(
+        &self,
+        b: &Banner,
+        sid: &str,
+        caps: LinuxCaps,
+        replace: Option<u32>,
+        on_jump: &BannerJump,
+    ) -> bool {
+        let Ok(mut child) = (self.spawn)(&notify::linux_jump_args(b, caps, replace)) else {
+            return false;
+        };
+        let Some(out) = child.stdout.take() else {
+            end(Some(child));
+            return false;
+        };
+        let gen = self.gen.fetch_add(1, Ordering::Relaxed);
+        // `-r` keeps the old id; a printed one replaces this when it comes.
+        let kept = replace.filter(|_| caps.replace_id);
+        self.remember(b, kept, Some((gen, child)));
+        let (tx, rx) = mpsc::channel::<Seen>();
+        let (reg, id, sid, on_jump) = (
+            Arc::clone(&self.linux),
+            b.id.clone(),
+            sid.to_string(),
+            Arc::clone(on_jump),
+        );
+        let started = std::thread::Builder::new()
+            .name("banner".into())
+            .stack_size(WAITER_STACK)
+            .spawn(move || {
+                for line in BufReader::new(out).lines().map_while(Result::ok) {
+                    let line = line.trim();
+                    if line == notify::LINUX_JUMP {
+                        on_jump(sid.clone());
+                    } else if let Ok(nid) = line.parse::<u32>() {
+                        if let Some(e) = lock(&reg).get_mut(&id) {
+                            e.nid = Some(nid);
+                        }
+                        let _ = tx.send(Seen::Id);
+                    }
+                }
+                // The banner closed, was clicked, or the agent ended it.
+                let ok = match take_waiter(&reg, &id, gen) {
+                    Some(mut c) => c.wait().is_ok_and(|s| s.success()),
+                    None => true,
+                };
+                let _ = tx.send(Seen::Exited(ok));
+            });
+        if started.is_err() {
+            end(take_waiter(&self.linux, &b.id, gen));
+            return false;
+        }
+        match rx.recv_timeout(LINUX_ID_WAIT) {
+            Ok(Seen::Id | Seen::Exited(true)) | Err(RecvTimeoutError::Timeout) => true,
+            Ok(Seen::Exited(false)) | Err(RecvTimeoutError::Disconnected) => {
+                end(take_waiter(&self.linux, &b.id, gen));
+                false
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn linux_shown(&self, id: &str) -> Option<(Option<u32>, Option<u32>)> {
+        lock(&self.linux)
+            .get(id)
+            .map(|e| (e.nid, e.waiter.as_ref().map(|(_, c)| c.id())))
     }
 
     fn set_several(&self, sids: Vec<String>) {
@@ -208,6 +414,27 @@ pub struct EffectCtx<'a> {
     /// The program for `claude -p` (the AI logbook summary).
     pub claude: &'a str,
     pub native: Option<&'a NativeDeliverer>,
+    /// Where a Linux banner's Jump button sends its session (the agent only).
+    pub banner_jump: Option<&'a BannerJump>,
+}
+
+/// Whether the session in `file` can jump right now: the `capabilities.jump`
+/// check (a focus method, not the fallback), as the Mac banner's Jump uses.
+pub(crate) fn can_jump(file: &Map<String, Value>, host: &jump::Host) -> bool {
+    file.get("terminal")
+        .and_then(Value::as_object)
+        .map(jump::Target::from_terminal)
+        .is_some_and(|t| jump::method(&t, host, false).is_some())
+}
+
+/// The Jump handler for a Linux banner of the session in `file`, when it can
+/// jump right now (rule 3).
+pub(crate) fn linux_jump<'a>(
+    cx: &EffectCtx<'a>,
+    file: &Map<String, Value>,
+) -> Option<&'a BannerJump> {
+    cx.banner_jump
+        .filter(|_| !cx.mac && can_jump(file, &jump::Host::here()))
 }
 
 pub fn perform(cx: &EffectCtx, e: &Effect, now: i64) {
@@ -222,6 +449,7 @@ pub fn perform(cx: &EffectCtx, e: &Effect, now: i64) {
                     &p.channels,
                     &p.msg,
                     Some(&p.banner),
+                    p.jump(cx),
                 );
                 settle(cx, &p, &ok, now);
             }
@@ -272,7 +500,15 @@ pub fn perform_pings(cx: &EffectCtx, pings: &[Effect], now: i64) {
                     Channel::Slack => notify::slack(&sc, &p.msg.slack),
                 })
                 .collect(),
-            _ => send_channels(&sc, cx.native, &cfg, &p.channels, &p.msg, Some(&p.banner)),
+            _ => send_channels(
+                &sc,
+                cx.native,
+                &cfg,
+                &p.channels,
+                &p.msg,
+                Some(&p.banner),
+                p.jump(cx),
+            ),
         };
         settle(cx, p, &ok, now);
     }
@@ -316,6 +552,14 @@ struct Ready {
     state: String,
     msg: Message,
     banner: Banner,
+    /// A Linux banner of this session may have a Jump button (rule 3).
+    can_jump: bool,
+}
+
+impl Ready {
+    fn jump<'a>(&self, cx: &EffectCtx<'a>) -> Option<&'a BannerJump> {
+        cx.banner_jump.filter(|_| self.can_jump)
+    }
 }
 
 /// Reads the ping's session. `None`, settled `skipped`, when it changed
@@ -347,6 +591,7 @@ fn ready(cx: &EffectCtx, e: &Effect, now: i64) -> Option<Ready> {
     Some(Ready {
         msg: notify::message(&file, now, minimal),
         banner: session_banner(cx.root, &cfg, sid, &file, now, *level, minimal),
+        can_jump: linux_jump(cx, &file).is_some(),
         sid: sid.clone(),
         stamp: *stamp,
         key: *key,
@@ -403,12 +648,13 @@ pub(crate) fn send_channels(
     channels: &[Channel],
     legacy: &Message,
     banner: Option<&Banner>,
+    jump: Option<&BannerJump>,
 ) -> Vec<Channel> {
     channels
         .iter()
         .filter_map(|&ch| {
             let ok = match ch {
-                Channel::Desktop => send_desktop(sc, native, cfg, legacy, banner),
+                Channel::Desktop => send_desktop(sc, native, cfg, legacy, banner, jump),
                 Channel::Slack => notify::slack(sc, &legacy.slack),
             };
             ok.then_some(ch)
@@ -422,6 +668,7 @@ pub(crate) fn send_desktop(
     cfg: &Config,
     legacy: &Message,
     banner: Option<&Banner>,
+    jump: Option<&BannerJump>,
 ) -> bool {
     let sound = cfg.get("notify_sound");
     let native_pref = cfg.get("native_notifications").unwrap_or("auto");
@@ -431,13 +678,7 @@ pub(crate) fn send_desktop(
     };
     if !sc.mac {
         return match banner {
-            Some(b) => {
-                let (ok, nid) = notify::linux_banner(sc, b, native.linux_id(&b.id));
-                if ok {
-                    native.set_linux_id(&b.id, nid);
-                }
-                ok
-            }
+            Some(b) => native.linux_send(sc, b, jump),
             None => notify::desktop(sc, &legacy.title, &legacy.body),
         };
     }
@@ -627,6 +868,7 @@ mod tests {
             keychain: false,
             claude: "claude",
             native: None,
+            banner_jump: None,
         };
         let r = f(&cx);
         (r, calls.into_inner())
@@ -746,6 +988,7 @@ mod tests {
             keychain: false,
             claude: "claude",
             native: Some(&nd),
+            banner_jump: None,
         };
         for level in [1, 2] {
             ledger::claim(&d, "s-1", S0, Key::Step(level), S0 + 600).unwrap();
@@ -889,6 +1132,7 @@ mod tests {
             keychain: false,
             claude: "claude",
             native: Some(&nd),
+            banner_jump: None,
         };
         let docs = Effect::Ping {
             sid: "s-2".into(),
@@ -1003,6 +1247,279 @@ mod tests {
         let only_a: HashSet<String> = ["a"].iter().map(|s| s.to_string()).collect();
         assert!(nd.several_ended(&only_a));
         assert!(!nd.several_ended(&only_a), "withdrawn once");
+    }
+
+    // RF-18: the Jump button on Linux.
+
+    const FULL_HELP: &str =
+        "  -A, --action=[NAME=]Text...\n  -p, --print-id\n  -r, --replace-id=REPLACE_ID\n";
+
+    /// A deliverer whose `notify-send` is `/bin/sh -c script`: the script
+    /// sees the arguments as `$@`; each call's arguments go to `log`.
+    fn linux_deliverer(d: &Path, script: &str) -> (NativeDeliverer, PathBuf) {
+        let log = d.join("notify-send.log");
+        let mut nd = NativeDeliverer::with_sink(Box::new(|_, _| {}));
+        let sh = format!("printf '%s\\n' \"$*\" >>'{}'\n{script}\n", log.display());
+        nd.spawn = Box::new(move |args| {
+            Command::new("/bin/sh")
+                .arg("-c")
+                .arg(&sh)
+                .arg("notify-send")
+                .args(args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+        });
+        (nd, log)
+    }
+
+    /// The runner for the probe and the plain banner: `--help` answers
+    /// `help`, everything else succeeds silently.
+    fn help_runner<'a>(
+        help: &'static str,
+        calls: &'a RefCell<Vec<String>>,
+    ) -> impl Fn(&Spec, Duration) -> Result<Vec<u8>, RunError> + 'a {
+        move |s: &Spec, _t: Duration| {
+            calls.borrow_mut().push(s.args.join(" "));
+            if s.args == ["--help"] {
+                Ok(help.as_bytes().to_vec())
+            } else {
+                Ok(Vec::new())
+            }
+        }
+    }
+
+    fn api_banner(d: &Path, state: &str) -> Banner {
+        let mut file: Map<String, Value> =
+            serde_json::from_str(&std::fs::read_to_string(d.join("sessions/s-1.json")).unwrap())
+                .unwrap();
+        file.insert("state".into(), state.into());
+        session_banner(d, &Config::load(d), "s-1", &file, S0 + 600, 1, false)
+    }
+
+    fn jump_to(tx: mpsc::Sender<String>) -> BannerJump {
+        let tx = Mutex::new(tx);
+        Arc::new(move |sid| {
+            let _ = lock(&tx).send(sid);
+        })
+    }
+
+    fn alive(pid: u32) -> bool {
+        // SAFETY: signal 0 only checks that the process exists.
+        unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
+    }
+
+    fn log_lines(log: &Path) -> Vec<String> {
+        std::fs::read_to_string(log)
+            .unwrap_or_default()
+            .lines()
+            .map(String::from)
+            .collect()
+    }
+
+    /// Jump only for a session that can jump (rule 3) and a `notify-send`
+    /// whose `--help` lists `--action`, asked once per agent start.
+    #[test]
+    fn linux_jump_needs_a_capable_session_and_the_action_flag() {
+        let d = tmp("linux-jump-offer");
+        let b = api_banner(&d, "needs-you");
+        let (tx, _rx) = mpsc::channel();
+        let on_jump = jump_to(tx);
+        let calls = RefCell::new(Vec::new());
+
+        // The session can't jump: the plain banner, no probe, nothing spawned.
+        let (nd, log) = linux_deliverer(&d, "exit 0");
+        let run = help_runner(FULL_HELP, &calls);
+        let sc = SendCtx {
+            run: &run,
+            root: &d,
+            mac: false,
+            keychain: false,
+        };
+        assert!(nd.linux_send(&sc, &b, None));
+        assert_eq!(calls.borrow().len(), 1);
+        assert!(!calls.borrow()[0].contains("-A"), "{:?}", calls.borrow());
+        assert!(log_lines(&log).is_empty());
+
+        // `notify-send` without `--action`: probed once, then plain.
+        calls.borrow_mut().clear();
+        let (nd, log) = linux_deliverer(&d, "exit 0");
+        let run = help_runner("  -u, --urgency=LEVEL\n", &calls);
+        let sc = SendCtx {
+            run: &run,
+            root: &d,
+            mac: false,
+            keychain: false,
+        };
+        assert!(nd.linux_send(&sc, &b, Some(&on_jump)));
+        assert!(nd.linux_send(&sc, &b, Some(&on_jump)));
+        let c = calls.borrow().clone();
+        assert_eq!(c.iter().filter(|a| *a == "--help").count(), 1, "{c:?}");
+        assert_eq!(c.len(), 3, "{c:?}");
+        assert!(log_lines(&log).is_empty());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// The reader takes each line on its own: the id and the click may come
+    /// in either order (`notify-send` may hold the id back until it exits).
+    #[test]
+    fn a_click_on_jump_reaches_the_loop_in_either_order() {
+        for (name, script, nid) in [
+            ("linux-jump-id-first", "printf '7\\njump\\n'", 7),
+            ("linux-jump-click-first", "printf 'jump\\n8\\n'", 8),
+        ] {
+            let d = tmp(name);
+            let b = api_banner(&d, "needs-you");
+            let (tx, rx) = mpsc::channel();
+            let on_jump = jump_to(tx);
+            let calls = RefCell::new(Vec::new());
+            let run = help_runner(FULL_HELP, &calls);
+            let sc = SendCtx {
+                run: &run,
+                root: &d,
+                mac: false,
+                keychain: false,
+            };
+            let (nd, log) = linux_deliverer(&d, script);
+            assert!(nd.linux_send(&sc, &b, Some(&on_jump)));
+            assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), "s-1");
+            assert_eq!(
+                log_lines(&log),
+                ["-a Watchkeeper -p -A jump=Jump -h string:x-canonical-private-synchronous:wk.s-1 -- api needs you secret mission · waiting 10m"]
+            );
+            let end = Instant::now() + Duration::from_secs(5);
+            while nd.linux_shown("wk.s-1") != Some((Some(nid), None)) {
+                assert!(Instant::now() < end, "{:?}", nd.linux_shown("wk.s-1"));
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert_eq!(calls.borrow().as_slice(), ["--help"], "no plain banner too");
+            std::fs::remove_dir_all(d).unwrap();
+        }
+    }
+
+    /// A replace or a withdraw ends the earlier banner's waiter; the id stays
+    /// until the session is gone. A finished banner keeps its Jump on withdraw.
+    #[test]
+    fn a_replace_or_withdraw_ends_the_waiter() {
+        let d = tmp("linux-jump-end");
+        let b = api_banner(&d, "needs-you");
+        let (tx, _rx) = mpsc::channel();
+        let on_jump = jump_to(tx);
+        let calls = RefCell::new(Vec::new());
+        let run = help_runner(FULL_HELP, &calls);
+        let sc = SendCtx {
+            run: &run,
+            root: &d,
+            mac: false,
+            keychain: false,
+        };
+        let (nd, log) = linux_deliverer(&d, "echo 7\nexec sleep 30");
+        assert!(nd.linux_send(&sc, &b, Some(&on_jump)));
+        let (nid, first) = nd.linux_shown("wk.s-1").unwrap();
+        let first = first.unwrap();
+        assert_eq!(nid, Some(7));
+        assert!(alive(first));
+
+        assert!(nd.linux_send(&sc, &b, Some(&on_jump)));
+        assert!(!alive(first), "the replace ended the first waiter");
+        assert!(log_lines(&log)[1].starts_with("-a Watchkeeper -p -r 7 -A jump=Jump "));
+        let second = nd.linux_shown("wk.s-1").unwrap().1.unwrap();
+        assert!(alive(second));
+
+        nd.withdraw("wk.s-1");
+        assert!(!alive(second), "the withdraw ended the waiter");
+        assert_eq!(
+            nd.linux_shown("wk.s-1"),
+            Some((Some(7), None)),
+            "the id stays"
+        );
+
+        let done = api_banner(&d, "done");
+        assert!(nd.linux_send(&sc, &done, Some(&on_jump)));
+        let third = nd.linux_shown("wk.s-1").unwrap().1.unwrap();
+        nd.withdraw("wk.s-1");
+        assert!(alive(third), "a finished banner keeps its Jump");
+        let live: HashSet<String> = ["s-1".to_string()].into();
+        nd.forget_gone(&live);
+        assert!(alive(third));
+        nd.forget_gone(&HashSet::new());
+        assert!(!alive(third), "the session is gone");
+        assert_eq!(nd.linux_shown("wk.s-1"), None);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// No id within the wait but `notify-send` still running: shown. A
+    /// `notify-send` that fails gives the plain banner instead.
+    #[test]
+    fn a_jump_banner_without_an_id_is_shown_and_a_failing_one_falls_back() {
+        let d = tmp("linux-jump-noid");
+        let b = api_banner(&d, "needs-you");
+        let (tx, _rx) = mpsc::channel();
+        let on_jump = jump_to(tx);
+        let calls = RefCell::new(Vec::new());
+        let run = help_runner(FULL_HELP, &calls);
+        let sc = SendCtx {
+            run: &run,
+            root: &d,
+            mac: false,
+            keychain: false,
+        };
+        let (nd, _) = linux_deliverer(&d, "exec sleep 30");
+        assert!(nd.linux_send(&sc, &b, Some(&on_jump)));
+        let (nid, pid) = nd.linux_shown("wk.s-1").unwrap();
+        assert_eq!(nid, None);
+        assert_eq!(calls.borrow().as_slice(), ["--help"]);
+        nd.forget_gone(&HashSet::new());
+        assert!(!alive(pid.unwrap()));
+
+        calls.borrow_mut().clear();
+        std::fs::remove_file(d.join("notify-send.log")).unwrap();
+        let (nd, log) = linux_deliverer(&d, "exit 1");
+        assert!(nd.linux_send(&sc, &b, Some(&on_jump)));
+        assert_eq!(log_lines(&log).len(), 1, "tried once with the button");
+        let c = calls.borrow().clone();
+        assert_eq!(c.len(), 2, "{c:?}");
+        assert!(
+            c[1].starts_with("-a Watchkeeper -p -h "),
+            "then plain: {c:?}"
+        );
+        assert_eq!(nd.linux_shown("wk.s-1"), Some((None, None)));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// `capabilities.jump`'s check: a focus method on this host, not the fallback.
+    #[test]
+    fn can_jump_is_the_capability_check() {
+        let file = |terminal: Value| -> Map<String, Value> {
+            json!({"session_id": "s-1", "terminal": terminal})
+                .as_object()
+                .cloned()
+                .unwrap()
+        };
+        let host = |found: Vec<&'static str>| jump::Host {
+            mac: false,
+            found,
+            wayland: false,
+            display: true,
+        };
+        let tmux = file(json!({"program": "tmux", "tmux_pane": "%3"}));
+        assert!(can_jump(&tmux, &host(vec!["tmux"])));
+        assert!(!can_jump(&tmux, &host(vec![])));
+        assert!(!can_jump(
+            &file(json!({"program": "ghostty"})),
+            &host(vec!["tmux"])
+        ));
+        assert!(!can_jump(
+            &json!({}).as_object().cloned().unwrap(),
+            &host(vec!["tmux"])
+        ));
+        // A click is the `jump` op, as the Mac banner sends it; no reply goes anywhere.
+        assert_eq!(
+            Value::Object(crate::agent::banner_jump_request("s-1")),
+            json!({"op": "jump", "sid": "s-1"})
+        );
+        assert_eq!(crate::agent::BANNER_CONN, 0);
     }
 
     /// Through Focus comes from the folder's own steps: a `now` rule is one

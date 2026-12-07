@@ -123,6 +123,7 @@ fn once() -> i32 {
         keychain: notify::use_keychain(mac, &|k| std::env::var(k).ok()),
         claude: &claude,
         native: None,
+        banner_jump: None,
     };
     for e in &tick.effects {
         effects::perform(&cx, e, now);
@@ -177,6 +178,20 @@ pub(crate) enum Msg {
     Closed(u64),
     /// A worker finished a deferred op: the reply line for `conn`.
     Reply { conn: u64, line: String },
+    /// A Linux banner's Jump button was clicked for this session.
+    BannerJump(String),
+}
+
+/// The connection of a banner's own request: none, so its reply is dropped
+/// (the listener numbers connections from 1).
+pub(crate) const BANNER_CONN: u64 = 0;
+
+/// A banner's Jump: the `jump` op, as the Mac banner's button sends it.
+pub(crate) fn banner_jump_request(sid: &str) -> Map<String, Value> {
+    let mut m = Map::new();
+    m.insert("op".into(), "jump".into());
+    m.insert("sid".into(), sid.into());
+    m
 }
 
 /// What a worker thread does: a step the tick took, or a deferred op.
@@ -297,6 +312,12 @@ fn worker(
         .spawn(move || {
             let run = proc::real_runner();
             let mac = cfg!(target_os = "macos");
+            let banner_jump: effects::BannerJump = {
+                let tx = tx.clone();
+                Arc::new(move |sid| {
+                    let _ = tx.send(Msg::BannerJump(sid));
+                })
+            };
             for work in wrx {
                 let claude = crate::status_cmd::claude_program();
                 let cx = effects::EffectCtx {
@@ -306,6 +327,7 @@ fn worker(
                     keychain: notify::use_keychain(mac, &|k| std::env::var(k).ok()),
                     claude: &claude,
                     native: native.as_deref(),
+                    banner_jump: Some(&banner_jump),
                 };
                 match work {
                     Work::Effect(e, now) => effects::perform(&cx, &e, now),
@@ -394,6 +416,7 @@ impl AgentState {
                 }
                 Msg::Closed(conn) => closed.push(conn),
                 Msg::Reply { conn, line } => self.out.send(conn, line, true),
+                Msg::BannerJump(sid) => calls.push((BANNER_CONN, banner_jump_request(&sid))),
             }
         }
 
@@ -554,6 +577,12 @@ impl AgentState {
         if self.native.several_ended(&now_waiting) {
             self.native.withdraw(notify::SEVERAL_ID);
         }
+        let live: HashSet<String> = watches
+            .iter()
+            .filter(|w| w.state != "ended")
+            .map(|w| w.sid.clone())
+            .collect();
+        self.native.forget_gone(&live);
         self.prev_waiting = now_waiting;
         self.seen = Some(now);
         self.watches = watches;
