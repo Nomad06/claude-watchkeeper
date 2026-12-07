@@ -7,7 +7,7 @@
 # reach them must be a fake in the test's folder.
 
 TERMINAL_TOOLS="tmux wezterm kitty open pbcopy wl-copy xclip xsel"
-GUARDED_TOOLS="osascript notify-send curl security claude launchctl systemctl $TERMINAL_TOOLS"
+GUARDED_TOOLS="osascript notify-send curl security claude launchctl systemctl $TERMINAL_TOOLS pkill defaults"
 # Set by the caller's own terminal; a hook reads them and may ask that terminal.
 TERMINAL_VARS="TMUX TMUX_PANE TERM_PROGRAM ITERM_SESSION_ID TERM_SESSION_ID WEZTERM_PANE WEZTERM_UNIX_SOCKET KITTY_WINDOW_ID KITTY_LISTEN_ON WAYLAND_DISPLAY DISPLAY"
 

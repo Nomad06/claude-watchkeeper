@@ -13,6 +13,7 @@ use serde_json::{json, Map, Value};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 use wk_core::agents::{self, Agent};
 use wk_core::config::Config;
 use wk_core::hook::safe_sid;
@@ -236,24 +237,24 @@ pub(crate) fn handle(st: &AgentState, req: &Map<String, Value>, now: i64) -> Han
         },
         // Rule 3: never fake a capability. Nothing is touched.
         "reply" | "answer" => Err(Fail("unsupported", None)),
-        "ack" => {
-            if let Some(nid) = req
-                .get("notification_id")
-                .and_then(Value::as_str)
-                .or_else(|| {
-                    req.get("id")
-                        .and_then(Value::as_str)
-                        .filter(|s| s.starts_with("wk."))
-                })
-            {
-                st.native.ack(nid);
-            }
-            ok()
-        }
+        // The notification id is `notification_id` (the transport's `id` is
+        // the request's own); a `wk.` string `id` is read too (§3). `late`
+        // means the agent had already fallen back: the app withdraws its banner.
+        "ack" => match req
+            .get("notification_id")
+            .and_then(Value::as_str)
+            .or_else(|| {
+                req.get("id")
+                    .and_then(Value::as_str)
+                    .filter(|s| s.starts_with("wk."))
+            }) {
+            Some(nid) if !st.native.ack(nid) => with(json!({"late": true})),
+            _ => ok(),
+        },
         "demo_notify" => match text(req, "type") {
             Ok(kind) => {
                 let cfg = Config::load(root);
-                match notify::demo_banners(kind, cfg.get("notify_sound")) {
+                match notify::demo_banners(kind, cfg.get("notify_sound"), now) {
                     Some(banners) => return Handled::Deferred(Job::DemoNotify(banners)),
                     None => Err(bad()),
                 }
@@ -350,6 +351,35 @@ fn attach_text(agents: Option<&Result<Vec<Agent>, Problem>>, sid: &str) -> Optio
     short.map(|s| format!("claude attach {s}"))
 }
 
+/// How long a good poll lists a session for the methods that need a listing
+/// (Decision 3: Terminal.app, and tmux or WezTerm with no recorded tty),
+/// counted from when the poll was asked for. A client that watches polls every
+/// 30 s.
+const LISTED_FOR: Duration = Duration::from_secs(60);
+
+/// True when the last poll was asked for at most `LISTED_FOR` before `now`.
+pub(crate) fn poll_fresh(asked: Option<Instant>, now: Instant) -> bool {
+    asked.is_some_and(|t| now.saturating_duration_since(t) <= LISTED_FOR)
+}
+
+/// What the last poll, asked for at `asked`, says about `sid` for `jump`
+/// (Decision 6): `gone` when a good poll doesn't list it, else whether it is
+/// `listed`. Only a poll from the last `LISTED_FOR` lists it: an older list
+/// still names a session that crashed without `SessionEnd`, whose tty may now
+/// be someone else's tab.
+fn listing(
+    agents: Option<&Result<Vec<Agent>, Problem>>,
+    asked: Option<Instant>,
+    now: Instant,
+    sid: &str,
+) -> Result<bool, Fail> {
+    match agents {
+        Some(Ok(list)) if !list.iter().any(|a| a.sid == sid) => Err(Fail("gone", None)),
+        Some(Ok(_)) => Ok(poll_fresh(asked, now)),
+        None | Some(Err(_)) => Ok(false),
+    }
+}
+
 fn jump_prepare(st: &AgentState, req: &Map<String, Value>) -> Result<JumpJob, Fail> {
     let sid = jump_sid(req)?;
     let root = st.root.as_path();
@@ -357,15 +387,7 @@ fn jump_prepare(st: &AgentState, req: &Map<String, Value>) -> Result<JumpJob, Fa
     if file.get("state").and_then(Value::as_str) == Some("ended") {
         return Err(Fail("gone", None));
     }
-    let listed = match st.agents.as_ref() {
-        Some(Ok(list)) => {
-            if !list.iter().any(|a| a.sid == sid) {
-                return Err(Fail("gone", None));
-            }
-            true
-        }
-        None | Some(Err(_)) => false,
-    };
+    let listed = listing(st.agents.as_ref(), st.polled_at, Instant::now(), sid)?;
     let target = file
         .get("terminal")
         .and_then(Value::as_object)
@@ -457,8 +479,6 @@ fn open_tab_prepare(st: &AgentState, req: &Map<String, Value>) -> Result<Handled
         return Err(not_found());
     }
     let target = most_recent_terminal(root).ok_or(Fail("unsupported", None))?;
-    let host = jump::Host::here();
-    let method = jump::new_tab_method(&target, &host).ok_or(Fail("unsupported", None))?;
     let cwd = log_entry
         .as_ref()
         .and_then(|v| v.get("cwd"))
@@ -470,6 +490,10 @@ fn open_tab_prepare(st: &AgentState, req: &Map<String, Value>) -> Result<Handled
                 .and_then(Value::as_str)
         })
         .unwrap_or("");
+    // Before the folder check: tmux refuses some folders outright (RF-7b),
+    // and `check` gives the same answer as a real call.
+    let host = jump::Host::here();
+    let method = jump::new_tab_method(&target, &host, cwd).ok_or(Fail("unsupported", None))?;
     if !Path::new(cwd).is_absolute() || !Path::new(cwd).is_dir() {
         return Err(not_found());
     }
@@ -729,13 +753,60 @@ fn transcript_tail(root: &Path, req: &Map<String, Value>) -> Out {
     let Some(path) = path else {
         return Err(not_found());
     };
-    let turns: Vec<Value> = transcript::turns(&path, n as usize)
-        .into_iter()
-        .map(|t| json!({"role": t.role, "text": t.text, "at": t.at}))
-        .collect();
+    // `detail: true` (the terminal app's session screen) adds tool-only turns,
+    // `tools` and `footer`; without it the answer is the plain one.
+    let detail = req.get("detail").and_then(Value::as_bool) == Some(true);
+    let turns: Vec<Value> = if detail {
+        transcript::turns_detailed(&path, n as usize)
+            .into_iter()
+            .map(detailed_turn)
+            .collect()
+    } else {
+        transcript::turns(&path, n as usize)
+            .into_iter()
+            .map(|t| json!({"role": t.role, "text": t.text, "at": t.at}))
+            .collect()
+    };
     let mut m = Map::new();
     m.insert("turns".into(), turns.into());
     Ok(m)
+}
+
+/// A `transcript_tail` turn with `detail`: optional keys only when set.
+fn detailed_turn(t: transcript::Turn) -> Value {
+    let mut m = Map::new();
+    m.insert("role".into(), t.role.into());
+    m.insert("text".into(), t.text.into());
+    m.insert("at".into(), t.at.into());
+    if let Some(f) = t.footer {
+        m.insert("footer".into(), f.into());
+    }
+    if !t.tools.is_empty() {
+        let tools: Vec<Value> = t
+            .tools
+            .into_iter()
+            .map(|c| {
+                let mut o = Map::new();
+                o.insert("name".into(), c.name.into());
+                o.insert("input".into(), c.input.into());
+                let opt = |o: &mut Map<String, Value>, k: &str, v: Option<Value>| {
+                    if let Some(v) = v {
+                        o.insert(k.into(), v);
+                    }
+                };
+                opt(&mut o, "path", c.path.map(Value::from));
+                opt(&mut o, "error", c.error.then_some(Value::Bool(true)));
+                opt(&mut o, "matches", c.matches.map(Value::from));
+                opt(&mut o, "files", c.files.map(Value::from));
+                opt(&mut o, "added", c.added.map(Value::from));
+                opt(&mut o, "removed", c.removed.map(Value::from));
+                opt(&mut o, "note", c.note.map(Value::from));
+                Value::Object(o)
+            })
+            .collect();
+        m.insert("tools".into(), tools.into());
+    }
+    Value::Object(m)
 }
 
 /// Files and bytes under `dir`; links are counted, not followed.
@@ -821,15 +892,13 @@ fn test_notify(cx: &EffectCtx, ch: Channel, now: i64) -> Out {
             let cfg = Config::load(cx.root);
             let sound = cfg.get("notify_sound");
             let banner = notify::test_banner(sound);
-            if cx.mac
-                && cfg.get("native_notifications").unwrap_or("auto") != "off"
-                && cx.native.is_some_and(|n| n.post_and_wait(&banner))
-            {
-                true
-            } else if !cx.mac && cx.native.is_some() {
-                notify::linux_banner(&sc, &banner)
+            if !cx.mac {
+                // Spec §3: the app name, summary and body of a Linux banner.
+                notify::linux_banner(&sc, &banner, None).0
             } else {
-                notify::desktop_with_sound(&sc, copy::TEST_TITLE, copy::TEST_BODY, sound)
+                (cfg.get("native_notifications").unwrap_or("auto") != "off"
+                    && cx.native.is_some_and(|n| n.post_and_wait(&banner)))
+                    || notify::desktop_with_sound(&sc, copy::TEST_TITLE, copy::TEST_BODY, sound)
             }
         }
         Channel::Slack => {
@@ -862,23 +931,21 @@ fn test_notify(cx: &EffectCtx, ch: Channel, now: i64) -> Out {
     }
 }
 
+/// `--demo`: on a Mac, every banner to the app at once and one wait for the
+/// acks, then AppleScript for each one the app didn't take; elsewhere `notify-send`.
 fn demo_notify_run(cx: &EffectCtx, banners: &[notify::Banner]) -> Out {
     let sc = send_ctx(cx);
-    let cfg = Config::load(cx.root);
-    let native_pref = cfg.get("native_notifications").unwrap_or("auto");
-    let mut posted = 0usize;
-    for b in banners {
-        let ok = if !cx.mac {
-            notify::linux_banner(&sc, b)
-        } else if native_pref != "off" && cx.native.is_some_and(|n| n.post_and_wait(b)) {
-            true
-        } else {
-            notify::desktop_banner_fallback(&sc, b)
-        };
-        if ok {
-            posted += 1;
-        }
-    }
+    let native_on = Config::load(cx.root).get("native_notifications") != Some("off");
+    let refs: Vec<&notify::Banner> = banners.iter().collect();
+    let acked = match cx.native {
+        Some(n) if cx.mac && native_on => n.post_all_and_wait(&refs),
+        _ => vec![false; refs.len()],
+    };
+    let posted = refs
+        .iter()
+        .zip(acked)
+        .filter(|(b, ok)| *ok || notify::desktop_banner_fallback(&sc, b))
+        .count();
     with(json!({"posted": posted}))
 }
 
@@ -947,7 +1014,7 @@ fn notify_now_send(cx: &EffectCtx, c: &Claimed, now: i64) -> Out {
     let cfg = Config::load(root);
     let minimal = cfg.get("notify_detail") == Some("minimal");
     let msg = notify::message(&c.file, now, minimal);
-    let banner = super::effects::session_banner(&cfg, &c.sid, &c.file, now, c.k, minimal);
+    let banner = super::effects::session_banner(root, &cfg, &c.sid, &c.file, now, c.k, minimal);
     let sp = SlackPing {
         sid: &c.sid,
         stamp: c.stamp,
@@ -967,6 +1034,7 @@ fn notify_now_send(cx: &EffectCtx, c: &Claimed, now: i64) -> Out {
         &c.channels,
         &msg,
         Some(&banner),
+        super::effects::linux_jump(cx, &c.file),
         Some(&sp),
     );
     if sent.is_empty() {
@@ -1005,5 +1073,81 @@ mod tests {
             json!({"id": "a", "ok": true, "value": "1"})
         );
         assert!(is_op("doctor") && !is_op("version") && !is_op("bogus"));
+    }
+
+    /// On Linux the test is a §3 banner: app name, summary and body.
+    #[test]
+    fn linux_test_notification_is_a_section_3_banner() {
+        use std::cell::RefCell;
+        use wk_core::proc::{RunError, Spec};
+        let d = std::env::temp_dir().join(format!("wk-ops-test-notify-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let calls = RefCell::new(Vec::new());
+        let run = |s: &Spec, _t: std::time::Duration| -> Result<Vec<u8>, RunError> {
+            let mut c = vec![s.program.to_string()];
+            c.extend(s.args.iter().map(|a| a.to_string()));
+            calls.borrow_mut().push(c);
+            Ok(Vec::new())
+        };
+        let cx = EffectCtx {
+            root: &d,
+            run: &run,
+            mac: false,
+            keychain: false,
+            claude: "claude",
+            native: None,
+            banner_jump: None,
+            socket: None,
+        };
+        assert!(test_notify(&cx, Channel::Desktop, 1_000).is_ok());
+        assert_eq!(
+            calls.into_inner(),
+            [[
+                "notify-send",
+                "-a",
+                "Watchkeeper",
+                "-p",
+                "-h",
+                "string:x-canonical-private-synchronous:wk.test",
+                "--",
+                copy::TEST_BANNER_TITLE,
+                "Notifications are working · Test notification: this is how a waiting session will look."
+            ]]
+        );
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// M-3: a poll older than `LISTED_FOR` can still answer `gone`, but it
+    /// never lists a session for the tty-only Terminal.app method.
+    #[test]
+    fn only_a_recent_poll_lists() {
+        use std::time::{Duration, Instant};
+        let now = Instant::now() + Duration::from_secs(600);
+        assert!(!poll_fresh(None, now));
+        assert!(poll_fresh(Some(now), now));
+        assert!(poll_fresh(Some(now - LISTED_FOR), now));
+        assert!(!poll_fresh(
+            Some(now - LISTED_FOR - Duration::from_secs(1)),
+            now
+        ));
+        assert_eq!(LISTED_FOR, Duration::from_secs(60));
+
+        // `listing` measures the age itself: a poll asked for 61 s ago lists
+        // nothing, whatever the caller passes.
+        let ok = Some(agents::parse(
+            br#"[{"sessionId": "t-1", "status": "idle"}]"#,
+        ));
+        let recent = Some(now - LISTED_FOR);
+        let old = Some(now - LISTED_FOR - Duration::from_secs(1));
+        let says = |agents, asked, sid| listing(agents, asked, now, sid).map_err(|f| f.0);
+        assert_eq!(says(ok.as_ref(), recent, "t-1"), Ok(true));
+        assert_eq!(says(ok.as_ref(), old, "t-1"), Ok(false));
+        assert_eq!(says(ok.as_ref(), None, "t-1"), Ok(false));
+        assert_eq!(says(ok.as_ref(), recent, "x-9"), Err("gone"));
+        assert_eq!(says(ok.as_ref(), old, "x-9"), Err("gone"));
+        let failed = Some(Err(wk_core::problems::claude_cannot_list()));
+        assert_eq!(says(failed.as_ref(), recent, "t-1"), Ok(false));
+        assert_eq!(says(None, recent, "t-1"), Ok(false));
     }
 }

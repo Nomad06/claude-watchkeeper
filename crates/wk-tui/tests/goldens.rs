@@ -1,20 +1,20 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::Color;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use wk_tui::model::{
     load_settings_from_files, AppData, ChannelItem, DataFolderItem, DataStatsItem, DoctorCheckItem,
     HistorySegmentItem, LogbookDayItem, LogbookEntryItem, LogbookSummaryItem, PermissionItem,
     PingStepItem, ScheduledItem, SentItem, SessionItem, SettingItem, SignalsItem, StateKind,
-    TranscriptTurnItem,
+    ToolCallItem, TranscriptTurnItem,
 };
 use wk_tui::source::{LiveSource, SourceCmd, SourceEvent};
-use wk_tui::state::{AppState, InputMode, Tab};
+use wk_tui::state::{Action, AppState, InputMode, Preview, Tab};
 use wk_tui::tokens::{self, ColorMode};
 use wk_tui::{buffer_to_string, render_to_buffer};
 
-const NOW: i64 = 1_764_858_728; // 2025-12-04 14:32:08 UTC
+const NOW: i64 = 1_796_394_728; // Fri 2026-12-04 14:32:08 UTC (the design day)
 
 #[allow(clippy::too_many_arguments)]
 fn session(
@@ -48,11 +48,12 @@ fn session(
             None
         },
         terminal_label: if folder == "docs" {
-            Some("iTerm2 tab 3".into())
+            Some("iTerm2 · tab 3".into())
         } else {
             None
         },
         terminal_program: Some("iTerm2".into()),
+        jump: Some("iterm2".into()),
         attach_cmd: Some(format!("claude attach {short}")),
         resume_cmd: format!("cd '/Users/you/code/{folder}' && claude -r {sid}"),
         permission: if reason == "permission" {
@@ -226,6 +227,7 @@ fn design_state() -> AppState {
     let mut st = AppState::new(NOW, Some(0));
     st.home_dir = Some("/Users/you".into());
     st.is_mac = true;
+    st.connected = true;
     st.data = AppData {
         sessions: vec![s1, s2, s3, s4, s5, s6, s7, s8],
         signals: SignalsItem {
@@ -401,141 +403,213 @@ fn design_state() -> AppState {
             to: None,
         },
     ];
-    st.detail_turns = vec![
-        TranscriptTurnItem {
-            role: "user".into(),
-            text: "update the API reference for the v2 billing endpoints".into(),
-            at: Some(NOW - 34 * 60),
-        },
-        TranscriptTurnItem {
-            role: "assistant".into(),
-            text: "I've regenerated the endpoint table from openapi.yaml. Two endpoints changed shape, /v2/invoices and /v2/refunds. Should I mark the old ones deprecated, or remove them from the reference?".into(),
-            at: Some(NOW - 12 * 60),
-        },
-    ];
-    st.logbook_path = "~/.claude/watchkeeper/logbook/2025-12-04.md".into();
-    st.logbook_entries = vec![
-        LogbookEntryItem {
-            sid: "6f1c2a9e".into(),
-            folder: "api".into(),
-            cwd: "/Users/you/code/api".into(),
-            mission: "fix flaky test".into(),
-            state: StateKind::Done,
-            reason: "ended".into(),
-            next: Some("open the PR".into()),
-            started_at: Some(NOW - 327 * 60),
-            ended_at: NOW - 232 * 60,
-            resume_cmd: "cd '/Users/you/code/api' && claude -r 6f1c2a9e".into(),
-            summary: Some(LogbookSummaryItem {
-                goal: "make the reconnect test stop failing on CI".into(),
-                done: "found a race in the retry timer, added a fake clock".into(),
-                next: "open the PR".into(),
-                blocked: "nothing".into(),
-            }),
-            summary_model: Some("Haiku".into()),
-        },
-        LogbookEntryItem {
-            sid: "1f9d03ac".into(),
-            folder: "infra".into(),
-            cwd: "/Users/you/code/infra".into(),
-            mission: "terraform plan for staging".into(),
-            state: StateKind::Done,
-            reason: "ended".into(),
-            next: Some("apply in prod window".into()),
-            started_at: Some(NOW - 312 * 60),
-            ended_at: NOW - 202 * 60,
-            resume_cmd: "cd '/Users/you/code/infra' && claude -r 1f9d03ac".into(),
-            summary: None,
-            summary_model: None,
-        },
-    ];
-    st.logbook_range = vec![
-        LogbookDayItem {
-            date: "2025-11-21".into(),
-            entries: 0,
-            done: 0,
+    st.detail_sid = st.data.sessions[0].sid.clone();
+    st.detail_turns = design_transcript();
+    // The Watch detail box's footer: the last reply, read for the selection.
+    st.preview = Some(Preview {
+        sid: st.data.sessions[0].sid.clone(),
+        at: st.data.sessions[0].last_reply_at,
+        footer: design_transcript().last().unwrap().footer.clone(),
+    });
+    st.logbook_path = "~/.claude/watchkeeper/logbook/2026-12-04.md".into();
+    st.logbook_entries = design_logbook();
+    // Entries per day, 21 Nov .. 4 Dec: the template's bar heights.
+    let counts = [0, 0, 4, 6, 3, 7, 5, 0, 1, 6, 8, 5, 7, 6];
+    st.logbook_range = counts
+        .iter()
+        .enumerate()
+        .map(|(i, &n)| LogbookDayItem {
+            date: wk_tui::model::shift_ymd("2026-12-04", i as i64 - 13),
+            entries: n,
+            done: n,
             open: 0,
-        },
-        LogbookDayItem {
-            date: "2025-11-22".into(),
-            entries: 0,
-            done: 0,
-            open: 0,
-        },
-        LogbookDayItem {
-            date: "2025-11-23".into(),
-            entries: 2,
-            done: 2,
-            open: 0,
-        },
-        LogbookDayItem {
-            date: "2025-11-24".into(),
-            entries: 3,
-            done: 2,
-            open: 1,
-        },
-        LogbookDayItem {
-            date: "2025-11-25".into(),
-            entries: 1,
-            done: 1,
-            open: 0,
-        },
-        LogbookDayItem {
-            date: "2025-11-26".into(),
-            entries: 4,
-            done: 3,
-            open: 1,
-        },
-        LogbookDayItem {
-            date: "2025-11-27".into(),
-            entries: 2,
-            done: 2,
-            open: 0,
-        },
-        LogbookDayItem {
-            date: "2025-11-28".into(),
-            entries: 0,
-            done: 0,
-            open: 0,
-        },
-        LogbookDayItem {
-            date: "2025-11-29".into(),
-            entries: 1,
-            done: 1,
-            open: 0,
-        },
-        LogbookDayItem {
-            date: "2025-11-30".into(),
-            entries: 3,
-            done: 3,
-            open: 0,
-        },
-        LogbookDayItem {
-            date: "2025-12-01".into(),
-            entries: 5,
-            done: 4,
-            open: 1,
-        },
-        LogbookDayItem {
-            date: "2025-12-02".into(),
-            entries: 2,
-            done: 2,
-            open: 0,
-        },
-        LogbookDayItem {
-            date: "2025-12-03".into(),
-            entries: 3,
-            done: 2,
-            open: 1,
-        },
-        LogbookDayItem {
-            date: "2025-12-04".into(),
-            entries: 6,
-            done: 4,
-            open: 2,
-        },
-    ];
+        })
+        .collect();
     st
+}
+
+/// Today at `hh:mm` (the fixture clock is UTC, offset 0).
+fn at(hh: i64, mm: i64) -> i64 {
+    NOW - (NOW % 86_400) + hh * 3600 + mm * 60
+}
+
+fn tool(name: &str, input: &str) -> ToolCallItem {
+    ToolCallItem {
+        name: name.into(),
+        input: input.into(),
+        ..ToolCallItem::default()
+    }
+}
+
+fn turn(role: &str, at: i64, text: &str) -> TranscriptTurnItem {
+    TranscriptTurnItem {
+        role: role.into(),
+        text: text.into(),
+        at: Some(at),
+        ..TranscriptTurnItem::default()
+    }
+}
+
+/// The `docs` transcript of `tui/02`: 10 turns, the last 6 on screen.
+fn design_transcript() -> Vec<TranscriptTurnItem> {
+    let d = "/Users/you/code/docs";
+    let mut read = turn("assistant", at(13, 58), "");
+    read.tools = vec![
+        tool("Read", &format!("{d}/openapi.yaml")),
+        tool("Read", &format!("{d}/docs/reference/billing.md")),
+    ];
+    let mut grep = turn("assistant", at(14, 4), "");
+    grep.tools = vec![ToolCallItem {
+        path: Some(format!("{d}/docs/")),
+        matches: Some(23),
+        ..tool("Grep", "/v2/")
+    }];
+    let mut edit = turn("assistant", at(14, 6), "");
+    edit.tools = vec![ToolCallItem {
+        added: Some(84),
+        removed: Some(31),
+        ..tool("Edit", &format!("{d}/docs/reference/billing.md"))
+    }];
+    let mut bash = turn("assistant", at(14, 12), "");
+    bash.tools = vec![ToolCallItem {
+        note: Some("built in 9.2s".into()),
+        ..tool("Bash", "npm run docs:build")
+    }];
+    // Written when the session list says the last reply was (14:20:08).
+    let mut reply = turn(
+        "assistant",
+        NOW - 12 * 60,
+        "I've regenerated the endpoint table from openapi.yaml. Two endpoints changed shape, /v2/invoices and /v2/refunds. Should I mark the old ones deprecated, or remove them from the reference?",
+    );
+    reply.footer = Some(
+        "⟦mission: update API reference⟧ ⟦state: needs-you⟧ ⟦next: approve the new endpoint table⟧"
+            .into(),
+    );
+    // Every reply so far carries the footer (tui/02: "✓ in every reply so far").
+    let replied = |text: &str, next: &str| TranscriptTurnItem {
+        footer: Some(format!(
+            "⟦mission: update API reference⟧ ⟦state: done⟧ ⟦next: {next}⟧"
+        )),
+        ..turn("assistant", at(13, 58), text)
+    };
+    vec![
+        turn("user", at(13, 58), "check the docs build first"),
+        replied("The docs build passes.", "update the reference"),
+        turn("user", at(13, 58), "good, keep the old URLs"),
+        replied("Noted.", "update the reference"),
+        turn(
+            "user",
+            at(13, 58),
+            "update the API reference for the v2 billing endpoints",
+        ),
+        read,
+        grep,
+        edit,
+        bash,
+        reply,
+    ]
+}
+
+#[allow(clippy::too_many_arguments)]
+fn entry(
+    sid: &str,
+    folder: &str,
+    mission: &str,
+    state: StateKind,
+    reason: &str,
+    from: (i64, i64),
+    to: (i64, i64),
+    next: &str,
+) -> LogbookEntryItem {
+    let cwd = format!("/Users/you/code/{folder}");
+    LogbookEntryItem {
+        sid: sid.into(),
+        folder: folder.into(),
+        resume_cmd: format!("cd '{cwd}' && claude -r {sid}"),
+        cwd,
+        mission: mission.into(),
+        state,
+        reason: reason.into(),
+        next: Some(next.into()),
+        started_at: Some(at(from.0, from.1)),
+        ended_at: at(to.0, to.1),
+        summary: None,
+        summary_model: None,
+    }
+}
+
+/// The 6 entries of `tui/05`.
+fn design_logbook() -> Vec<LogbookEntryItem> {
+    let mut api = entry(
+        "6f1c2a9e-3d4b-4c5e-8f60-7a1b2c3d4e5f",
+        "api",
+        "fix flaky test",
+        StateKind::Done,
+        "ended",
+        (9, 5),
+        (10, 40),
+        "open the PR",
+    );
+    api.summary = Some(LogbookSummaryItem {
+        goal: "make the reconnect test stop failing on CI".into(),
+        done: "found a race in the retry timer, added a fake clock".into(),
+        next: "open the PR".into(),
+        blocked: "nothing".into(),
+    });
+    api.summary_model = Some("Haiku".into());
+    vec![
+        api,
+        entry(
+            "1f9d03ac-85b7-4a2e-9d14-6c0e3b8f7a52",
+            "infra",
+            "terraform plan for staging",
+            StateKind::Done,
+            "ended",
+            (9, 20),
+            (11, 10),
+            "apply in the prod window",
+        ),
+        entry(
+            "d02b7e69-c4a1-4853-8e0f-5b2a9c6d1e37",
+            "web-dashboard",
+            "login redirect loop",
+            StateKind::NeedsYou,
+            "idle",
+            (10, 15),
+            (12, 2),
+            "confirm the fix",
+        ),
+        entry(
+            "5c61f8a3-7d2e-49b0-a3c5-0e8f4b19d6a2",
+            "docs-site",
+            "changelog for 0.3",
+            StateKind::Done,
+            "ended",
+            (11, 30),
+            (13, 27),
+            "publish the changelog",
+        ),
+        entry(
+            "e93a17d4-2b60-4c85-9f1d-7a3e5c8b0d64",
+            "mobile",
+            "push token refresh",
+            StateKind::Blocked,
+            "idle",
+            (12, 10),
+            (13, 30),
+            "needs the APNs key",
+        ),
+        entry(
+            "a4e8c5b1-30d9-4f67-b2a8-91e5d7c03f48",
+            "billing",
+            "stripe webhook retries",
+            StateKind::Done,
+            "ended",
+            (13, 15),
+            (14, 26),
+            "watch the retry queue",
+        ),
+    ]
 }
 
 fn check_golden(name: &str, state: &AppState, width: u16, height: u16) {
@@ -584,6 +658,7 @@ fn goldens_match_all_screens_and_widths() {
     detail.open_sid = Some(detail.data.sessions[0].sid.clone());
     detail.detail_sid = detail.data.sessions[0].sid.clone();
     check_golden("02-session-164x34", &detail, 164, 34);
+    check_golden("02-session-80x24", &detail, 80, 24);
 
     let mut logbook = design_state();
     logbook.tab = Tab::Logbook;
@@ -664,6 +739,20 @@ fn color_modes_respect_no_color_and_ansi256_tokens() {
         tokens::color::BORDER_FAINT.ansi256,
         tokens::color::BORDER.ansi256
     );
+    // Native plan Part A item 8: dialogs (tui/03 draws border_faint on
+    // surface), tabs and the selected row keep their contrast in ansi256.
+    let c = |t: tokens::ColorToken| t.ansi256;
+    use tokens::color::{BACKGROUND, BORDER, BORDER_FAINT, SELECTION, SURFACE, TAB_BAR};
+    for (a, b, what) in [
+        (BACKGROUND, SURFACE, "background/surface"),
+        (BACKGROUND, TAB_BAR, "background/tab_bar"),
+        (SURFACE, TAB_BAR, "surface/tab_bar"),
+        (SELECTION, BORDER_FAINT, "selection/border_faint"),
+        (SURFACE, BORDER_FAINT, "surface/border_faint"),
+        (BORDER, BORDER_FAINT, "border/border_faint"),
+    ] {
+        assert_ne!(c(a), c(b), "{what} share an ansi256 value");
+    }
 
     // TrueColor -> emits Rgb matching tokens.json.
     let tc_buf = render_to_buffer(&st, 164, 34, ColorMode::TrueColor);
@@ -694,23 +783,44 @@ fn ctrl_c_quits_from_any_mode() {
 /// `crates/watchkeeper/tests/tui_live_cli.rs`, under the fail-closed guard.
 #[test]
 fn live_source_falls_back_to_files() {
-    let dir = PathBuf::from(format!("/tmp/wk-tui-live-{}-{}", std::process::id(), NOW));
+    // A per-test temp dir, and a planted transcript the session file points at:
+    // the recorded path is a real file, so the loader never lists the
+    // developer's own `~/.claude/projects` to look for one.
+    let dir = std::env::temp_dir().join(format!(
+        "wk-tui-offline-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     let wk = dir.join("wk");
     std::fs::create_dir_all(wk.join("sessions")).unwrap();
     std::fs::write(wk.join("config"), "notify=desktop\n").unwrap();
+    let transcript = dir.join("s-live.jsonl");
+    std::fs::write(
+        &transcript,
+        concat!(
+            r#"{"type":"user","timestamp":"2026-12-04T14:12:00Z","message":{"content":"check the socket"}}"#,
+            "\n",
+            r#"{"type":"assistant","timestamp":"2026-12-04T14:22:08Z","message":{"content":[{"type":"text","text":"Planted reply from the temp transcript?\n⟦mission: live socket check⟧ ⟦state: needs-you⟧ ⟦next: answer it⟧"}]}}"#,
+            "\n"
+        ),
+    )
+    .unwrap();
     std::fs::write(
         wk.join("sessions/s-live.json"),
         serde_json::json!({
             "session_id": "s-live",
-            "cwd": "/Users/you/code/app",
+            "cwd": "/home/u/app",
             "state": "needs-you",
             "reason": "question",
             "mission": "live socket check",
             "updated_at": NOW - 600,
             "turn_ended_at": NOW - 600,
             "started_at": NOW - 1200,
-            "transcript_path": "/dev/null"
+            "transcript_path": transcript.display().to_string()
         })
         .to_string(),
     )
@@ -721,18 +831,20 @@ fn live_source_falls_back_to_files() {
     let (tx, rx) = mpsc::channel();
     let live = LiveSource::start(wk.clone(), tx.clone());
     let deadline = Instant::now() + Duration::from_secs(3);
-    let mut got_file_session = false;
+    let mut got_file_session = None;
     while Instant::now() < deadline {
         if let Ok(SourceEvent::Snapshot(data)) = rx.recv_timeout(Duration::from_millis(100)) {
-            if data.sessions.iter().any(|s| s.sid == "s-live") {
-                got_file_session = true;
+            if let Some(s) = data.sessions.into_iter().find(|s| s.sid == "s-live") {
+                got_file_session = Some(s);
                 break;
             }
         }
     }
-    assert!(
-        got_file_session,
-        "LiveSource must load from files without agent"
+    let s = got_file_session.expect("LiveSource must load from files without agent");
+    // The reply comes from the planted file, so the recorded path was used.
+    assert_eq!(
+        s.last_reply.as_deref(),
+        Some("Planted reply from the temp transcript?")
     );
     live.send(SourceCmd::ToggleMute {
         sid: "s-live".into(),
@@ -778,5 +890,910 @@ fn live_source_falls_back_to_files() {
     });
     drop(live);
 
+    // The Watch preview reads only the last reply: its time and footer.
+    let (at, footer) = wk_tui::source::load_preview(&wk, "s-live");
+    assert_eq!(at, s.last_reply_at);
+    assert_eq!(
+        footer.as_deref(),
+        Some("⟦mission: live socket check⟧ ⟦state: needs-you⟧ ⟦next: answer it⟧")
+    );
+
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn screen_text(state: &AppState, width: u16, height: u16) -> String {
+    buffer_to_string(&render_to_buffer(
+        state,
+        width,
+        height,
+        ColorMode::TrueColor,
+    ))
+}
+
+#[test]
+fn logbook_fixture_uses_the_design_day() {
+    let mut st = design_state();
+    st.tab = Tab::Logbook;
+    let text = screen_text(&st, 164, 34);
+    assert!(text.contains("◀ Thu 3 Dec"), "{text}");
+    assert!(text.contains("Fri 4 Dec · today"), "{text}");
+    assert!(text.contains("logbook/2026-12-04.md"), "{text}");
+}
+
+/// `docs/design/tokens.json` → `terminal.color.<name>.hex`, as a TrueColor cell colour.
+fn design_rgb(name: &str) -> Color {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/design/tokens.json");
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let hex = json["terminal"]["color"][name]["hex"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no terminal.color.{name}.hex in tokens.json"));
+    let v = u32::from_str_radix(hex.trim_start_matches('#'), 16).unwrap();
+    Color::Rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
+}
+
+/// The first cell of `needle` on screen, by cell column (one cell per char).
+fn find_cell(buf: &ratatui::buffer::Buffer, needle: &str) -> (u16, u16) {
+    for y in 0..buf.area.height {
+        let row: Vec<String> = (0..buf.area.width)
+            .map(|x| buf.cell((x, y)).unwrap().symbol().to_string())
+            .collect();
+        let line: String = row.concat();
+        if let Some(byte) = line.find(needle) {
+            let mut col = 0usize;
+            let mut acc = 0usize;
+            for (i, sym) in row.iter().enumerate() {
+                if acc >= byte {
+                    col = i;
+                    break;
+                }
+                acc += sym.len();
+            }
+            return (col as u16, y);
+        }
+    }
+    panic!("{needle:?} not on screen");
+}
+
+fn fg_at(buf: &ratatui::buffer::Buffer, needle: &str) -> Color {
+    let (x, y) = find_cell(buf, needle);
+    buf.cell((x, y)).unwrap().fg
+}
+
+fn bg_at(buf: &ratatui::buffer::Buffer, needle: &str) -> Color {
+    let (x, y) = find_cell(buf, needle);
+    buf.cell((x, y)).unwrap().bg
+}
+
+#[test]
+fn a_blocked_summary_is_dim_only_when_nothing_blocks() {
+    let mut st = design_state();
+    st.tab = Tab::Logbook;
+    let buf = render_to_buffer(&st, 164, 34, ColorMode::TrueColor);
+    assert_eq!(fg_at(&buf, "nothing"), design_rgb("text_dim"));
+
+    st.logbook_entries[0].summary.as_mut().unwrap().blocked = "waiting on CI access".into();
+    let buf = render_to_buffer(&st, 164, 34, ColorMode::TrueColor);
+    assert_eq!(fg_at(&buf, "waiting on CI access"), design_rgb("text"));
+}
+
+#[test]
+fn truecolor_cells_use_the_design_palette() {
+    let st = design_state();
+    let buf = render_to_buffer(&st, 164, 34, ColorMode::TrueColor);
+
+    // Bars and background.
+    assert_eq!(bg_at(&buf, " watchkeeper"), design_rgb("tab_bar"));
+    assert_eq!(fg_at(&buf, "watchkeeper"), design_rgb("accent"));
+    assert_eq!(bg_at(&buf, "1 Watch"), design_rgb("accent"));
+    assert_eq!(fg_at(&buf, "1 Watch"), design_rgb("background"));
+    assert_eq!(fg_at(&buf, "2 Logbook"), design_rgb("text_muted"));
+    assert_eq!(buf.cell((0, 20)).unwrap().bg, design_rgb("background"));
+    let last = buf.area.height - 1;
+    assert_eq!(buf.cell((0, last)).unwrap().bg, design_rgb("bar"));
+
+    // Table header band: inverse text.
+    assert_eq!(bg_at(&buf, "STATE"), design_rgb("text"));
+    assert_eq!(fg_at(&buf, "STATE"), design_rgb("background"));
+
+    // The selected row and its marker.
+    assert_eq!(fg_at(&buf, "▶"), design_rgb("accent"));
+    assert_eq!(bg_at(&buf, "▶"), design_rgb("selection"));
+    assert_eq!(bg_at(&buf, "update API reference"), design_rgb("selection"));
+    assert_eq!(bg_at(&buf, "upgrade Stripe SDK"), design_rgb("background"));
+
+    // State words, the stale age, the group rule.
+    assert_eq!(fg_at(&buf, "▲ NEEDS YOU"), design_rgb("needs_you"));
+    assert_eq!(fg_at(&buf, "■ BLOCKED"), design_rgb("blocked"));
+    assert_eq!(fg_at(&buf, "✓ DONE"), design_rgb("done"));
+    assert_eq!(fg_at(&buf, "○ IDLE"), design_rgb("idle"));
+    assert_eq!(fg_at(&buf, "● WORKING"), design_rgb("working"));
+    assert_eq!(fg_at(&buf, "~41m"), design_rgb("stale"));
+    assert_eq!(fg_at(&buf, "permission?"), design_rgb("needs_you"));
+    assert_eq!(fg_at(&buf, "╌"), design_rgb("border"));
+
+    // Session screen: the split state-history bar.
+    let mut detail = design_state();
+    detail.open_sid = Some(detail.data.sessions[0].sid.clone());
+    detail.detail_sid = detail.data.sessions[0].sid.clone();
+    let dbuf = render_to_buffer(&detail, 164, 34, ColorMode::TrueColor);
+    let (x, y) = find_cell(&dbuf, "█");
+    assert_eq!(dbuf.cell((x, y)).unwrap().fg, design_rgb("working"));
+    let mut xe = x;
+    while dbuf.cell((xe + 1, y)).unwrap().symbol() == "█" {
+        xe += 1;
+    }
+    assert_eq!(dbuf.cell((xe, y)).unwrap().fg, design_rgb("needs_you"));
+    assert_eq!(fg_at(&dbuf, "┌"), design_rgb("border"));
+}
+
+#[test]
+fn parses_detailed_transcript_turns() {
+    let v = serde_json::json!({"turns": [
+        {"role": "assistant", "text": "", "at": 5, "tools": [
+            {"name": "Edit", "input": "/w/a.md", "added": 84, "removed": 31},
+            {"name": "Grep", "input": "/v2/", "path": "/w/docs/", "matches": 23},
+            {"name": "Bash", "input": "npm test", "error": true}
+        ]},
+        {"role": "assistant", "text": "Done?", "at": 6, "footer": "⟦state: done⟧"}
+    ]});
+    let t = wk_tui::model::parse_transcript_tail(&v);
+    assert_eq!(t.len(), 2);
+    assert_eq!(t[0].tools.len(), 3);
+    assert_eq!(
+        t[0].tools[0],
+        ToolCallItem {
+            name: "Edit".into(),
+            input: "/w/a.md".into(),
+            added: Some(84),
+            removed: Some(31),
+            ..ToolCallItem::default()
+        }
+    );
+    assert_eq!(t[0].tools[1].path.as_deref(), Some("/w/docs/"));
+    assert_eq!(t[0].tools[1].matches, Some(23));
+    assert!(t[0].tools[2].error);
+    assert_eq!(t[1].footer.as_deref(), Some("⟦state: done⟧"));
+    assert!(t[1].tools.is_empty());
+}
+
+/// Column of `needle` on screen row `y` (one cell per char).
+fn col_on_row(text: &str, y: usize, needle: &str) -> Option<usize> {
+    let line = text.lines().nth(y)?;
+    let byte = line.find(needle)?;
+    Some(line[..byte].chars().count())
+}
+
+#[test]
+fn watch_screen_follows_the_template() {
+    let text = screen_text(&design_state(), 164, 34);
+    // The template grid: 2ch 13ch 6ch 14ch 1fr 1fr 22ch 5ch, 2ch apart.
+    for (label, col) in [
+        ("STATE", 7),
+        ("AGE", 22),
+        ("FOLDER", 30),
+        ("MISSION", 46),
+        ("NEXT", 89),
+        ("PINGS", 132),
+        ("ID", 156),
+    ] {
+        assert_eq!(col_on_row(&text, 2, label), Some(col), "{label}\n{text}");
+    }
+    for needle in [
+        "~ 4 stale hasn't changed for 15m+",
+        "group: state ▾   filter: all",
+        "✓10m · 30m at 14:50",
+        "✓10m ✓30m · 1h 30m at",
+        "~/code/docs · 7c2e91f0 · started 13:58 · iTerm2 · tab 3",
+        "state   ▲ needs you · asked a question 12m ago",
+        "pings   ✓ 10m sent 14:30 → Mac, Slack · 30m at 14:50 · 1h 30m at 15:50 · replying cancels them",
+        "── last reply ──",
+        "⟦mission: update API reference⟧ ⟦state: needs-you⟧ ⟦next: approve the new endpoint table⟧",
+        " o  open session",
+    ] {
+        assert!(text.contains(needle), "{needle:?} missing:\n{text}");
+    }
+    // The detail box follows the table after one blank row.
+    let table_end = text
+        .lines()
+        .position(|l| l.contains("offline sync queue"))
+        .unwrap();
+    assert_eq!(text.lines().nth(table_end + 1), Some(""));
+    assert!(text
+        .lines()
+        .nth(table_end + 2)
+        .unwrap()
+        .contains("┌ docs · update API reference"));
+}
+
+#[test]
+fn compact_screen_follows_the_template() {
+    let text = screen_text(&design_state(), 80, 24);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(
+        lines[0],
+        "watchkeeper  ▲2 ■1 ✓2 ○1 ●2 ~4             Mac+Slack  14:32"
+    );
+    // The mission column stays at the template's column 24, even when an
+    // age (`~1h 5m`) widens the age column.
+    assert_eq!(col_on_row(&text, 2, "update API reference"), Some(24));
+    assert!(lines[1].starts_with("────"));
+    // One line per session; the next step under the ones that wait.
+    for needle in [
+        "▶▲ 12m    docs          update API reference",
+        "          → approve the new endpoint table",
+        " ▲ 3m     billing       permission? upgrade Stripe SDK",
+        " ■ ~41m   infra         nightly backup job",
+        " ✓ ~1h 5m site          pricing page copy",
+        " ○ ~48m   data-pipeline null date parsing",
+        " ● 6m     api           flaky reconnect test",
+        "pings ✓10m · 30m at 14:50 · 1h 30m at 15:50",
+    ] {
+        assert!(lines.contains(&needle), "{needle:?} missing:\n{text}");
+    }
+    let last = lines
+        .iter()
+        .position(|l| l.contains("offline sync queue"))
+        .unwrap();
+    assert_eq!(lines[last + 1], "");
+    assert!(lines[last + 2].starts_with("─ docs ───"), "{text}");
+    assert!(lines[last + 3].starts_with("Should I mark the old ones deprecated"));
+    // tui/08's chips, less `r reply` (M9).
+    assert_eq!(
+        lines[23],
+        " ↵  jump   o  open   n  next   :  cmds   q  quit"
+    );
+}
+
+fn session_state() -> AppState {
+    let mut st = design_state();
+    st.open_sid = Some(st.data.sessions[0].sid.clone());
+    st.detail_sid = st.data.sessions[0].sid.clone();
+    st
+}
+
+/// The line on screen that holds `needle`, and the column it starts at.
+fn line_with<'a>(text: &'a str, needle: &str) -> (usize, &'a str, usize) {
+    let (y, line) = text
+        .lines()
+        .enumerate()
+        .find(|(_, l)| l.contains(needle))
+        .unwrap_or_else(|| panic!("{needle:?} missing:\n{text}"));
+    (y, line, col_on_row(text, y, needle).unwrap())
+}
+
+#[test]
+fn session_screen_follows_the_template() {
+    let text = screen_text(&session_state(), 164, 34);
+    let lines: Vec<&str> = text.lines().collect();
+
+    // Breadcrumb, then one blank row, then the boxes.
+    assert!(
+        lines[1].starts_with("  ‹ Watch  /  docs · update API reference"),
+        "{text}"
+    );
+    assert!(
+        lines[1].ends_with("▲ NEEDS YOU · asked a question 12m ago"),
+        "{text}"
+    );
+    assert_eq!(lines[1].chars().count(), 162);
+    assert_eq!(lines[2], "");
+    assert_eq!(col_on_row(&text, 3, "┌ transcript ─"), Some(2));
+    assert_eq!(col_on_row(&text, 3, "┌ session ─"), Some(105));
+    assert!(lines[3].contains("─ last 6 turns of 10 ┐"), "{text}");
+
+    // The transcript: the current exchange, tool rows and the footer line.
+    assert_eq!(
+        col_on_row(&text, 4, "··· 4 earlier turns · k to scroll up"),
+        Some(4)
+    );
+    // A blank row between the hint and the first turn.
+    let row5: Vec<char> = lines[5].chars().collect();
+    assert_eq!((row5[2], row5[102]), ('│', '│'), "{text}");
+    assert!(row5[3..102].iter().all(|c| *c == ' '), "{text}");
+    for (needle, col) in [
+        ("13:58  you     update the API reference for the v2 billing endpoints", 4),
+        ("13:58  claude  ● Read  openapi.yaml", 4),
+        ("● Read  docs/reference/billing.md", 19),
+        ("14:04          ● Grep  \"/v2/\" in docs/", 4),
+        ("23 matches", 54),
+        ("14:06          ● Edit  docs/reference/billing.md  +84 −31", 4),
+        ("14:12          ● Bash  npm run docs:build", 4),
+        ("✓ built in 9.2s", 54),
+        ("14:20  claude  I've regenerated the endpoint table from openapi.yaml. Two endpoints changed", 4),
+        ("shape, /v2/invoices and /v2/refunds. Should I mark the old ones deprecated, or", 19),
+        ("⟦mission: update API reference⟧ ⟦state: needs-you⟧ ⟦next: approve the new endpoint", 19),
+        ("table⟧", 19),
+    ] {
+        assert_eq!(line_with(&text, needle).2, col, "{needle:?}\n{text}");
+    }
+    assert_eq!(line_with(&text, "13:58  you").0, 6);
+
+    // The sidebar boxes, one blank row apart, sized to what they hold.
+    for (needle, col) in [
+        ("folder    ~/code/docs", 107),
+        ("session   7c2e91f0-4b1d-4e8a-9c3f-2d61b0a7e5c4", 107),
+        ("terminal  iTerm2 · tab 3", 107),
+        ("started   13:58 · 34m ago", 107),
+        ("footer    ✓ in every reply so far", 107),
+        ("13:58  ● working     22m", 107),
+        ("14:20  ▲ needs you   12m ← now", 107),
+        ("✓  10m    14:30  sent to Mac, Slack", 107),
+        ("·  1h 30m 15:50  reminder", 107),
+        ("replying cancels the rest", 107),
+        ("attach   claude attach 7c2e", 107),
+        ("resume   cd ~/code/docs && claude -r 7c2e91f0…", 107),
+        ("logbook  entry when it ends or sits idle 1h", 107),
+    ] {
+        assert_eq!(line_with(&text, needle).2, col, "{needle:?}\n{text}");
+    }
+    let (y, _, _) = line_with(&text, "footer    ✓");
+    assert!(lines[y + 1].contains("└"));
+    let gap: String = lines[y + 2].chars().skip(105).collect();
+    assert!(gap.trim().is_empty(), "{text}");
+    assert!(lines[y + 3].contains("┌ state history ─"));
+
+    // Rule 10: the folder form, never a full path.
+    assert!(!text.contains("/Users/"), "full path on screen:\n{text}");
+}
+
+#[test]
+fn session_transcript_scrolls_up_by_turn() {
+    let mut st = session_state();
+    st.detail_scroll = 2;
+    let text = screen_text(&st, 164, 34);
+    assert!(text.contains("─ turns 3–10 of 10 ┐"), "{text}");
+    assert!(
+        text.contains("··· 2 earlier turns · k to scroll up"),
+        "{text}"
+    );
+    assert!(
+        text.contains("13:58  you     good, keep the old URLs"),
+        "{text}"
+    );
+
+    st.detail_scroll = 4;
+    let text = screen_text(&st, 164, 34);
+    assert!(!text.contains("earlier turn"), "{text}");
+    assert!(
+        text.contains("13:58  you     check the docs build first"),
+        "{text}"
+    );
+}
+
+#[test]
+fn session_screen_fits_80_columns() {
+    let text = screen_text(&session_state(), 80, 24);
+    assert!(text.contains("‹ Watch  /  docs"), "{text}");
+    assert!(text.contains("┌ transcript"), "{text}");
+    assert!(text.contains("┌ session"), "{text}");
+    assert!(!text.contains("/Users/"), "full path on screen:\n{text}");
+    // Too short for all four boxes: pick it up later wins over state history.
+    // Its commands, wrapped into the 10 columns left beside the copy keys,
+    // don't fit, so the labels show with their copy keys.
+    assert!(text.contains("┌ pick it up later"), "{text}");
+    assert!(text.contains("│ attach            a copy │"), "{text}");
+    assert!(text.contains("│ resume            y copy │"), "{text}");
+    assert!(!text.contains("state history"), "{text}");
+    // Values that don't fit end in …, never cut silently.
+    let (_, started, _) = line_with(&text, "started   ");
+    assert!(
+        started
+            .trim_end()
+            .trim_end_matches('│')
+            .trim_end()
+            .ends_with('…'),
+        "{text}"
+    );
+
+    // Wide but short: the gaps go first, so all four boxes still fit...
+    let text = screen_text(&session_state(), 164, 28);
+    assert!(text.contains("┌ state history"), "{text}");
+    assert!(
+        text.contains("logbook  entry when it ends or sits idle 1h"),
+        "{text}"
+    );
+    // ...and shorter still, state history goes before pick it up later.
+    let text = screen_text(&session_state(), 164, 24);
+    assert!(text.contains("┌ pick it up later"), "{text}");
+    assert!(
+        text.contains("logbook  entry when it ends or sits idle 1h"),
+        "{text}"
+    );
+    assert!(!text.contains("state history"), "{text}");
+}
+
+#[test]
+fn folders_outside_home_show_no_full_path() {
+    let mut st = design_state();
+    st.home_dir = Some("/nowhere".into());
+    let watch = screen_text(&st, 164, 34);
+    assert!(watch.contains("…/docs · 7c2e91f0"), "{watch}");
+    st.open_sid = Some(st.data.sessions[0].sid.clone());
+    st.detail_sid = st.data.sessions[0].sid.clone();
+    let session = screen_text(&st, 164, 34);
+    assert!(session.contains("folder    …/docs"), "{session}");
+    assert!(
+        session.contains("resume   cd …/docs && claude -r"),
+        "{session}"
+    );
+    for text in [watch, session] {
+        assert!(!text.contains("/Users/"), "full path on screen:\n{text}");
+    }
+}
+
+/// The attach and resume commands show whole (wrapped onto more rows), or
+/// not at all: never a command cut short.
+fn assert_whole_commands_or_none(text: &str) {
+    let rows: Vec<Vec<char>> = text.lines().map(|l| l.chars().collect()).collect();
+    // Columns `a..b` of a row, as text (box edges and padding trimmed).
+    let cut = |r: &[char], a: usize, b: usize| -> String {
+        let s: String = r.iter().skip(a).take(b.saturating_sub(a)).collect();
+        s.trim_end().trim_end_matches('│').trim().to_string()
+    };
+    for (label, whole, key) in [
+        ("attach   ", "claude attach 7c2e", "a copy"),
+        (
+            "resume   ",
+            "cd ~/code/docs && claude -r 7c2e91f0…",
+            "y copy",
+        ),
+    ] {
+        // Inside the sidebar box: its edge and one column of padding.
+        let want: Vec<char> = format!("│ {label}").chars().collect();
+        let found = rows.iter().enumerate().find_map(|(y, r)| {
+            (0..r.len())
+                .find(|&x| r[x..].starts_with(&want))
+                .map(|x| (y, x + 2))
+        });
+        let Some((y, col)) = found else { continue };
+        let start = col + want.len() - 2;
+        // The copy key ends the first row, at the box's right edge.
+        let first = cut(&rows[y], start, usize::MAX);
+        let first = first
+            .strip_suffix(key)
+            .unwrap_or_else(|| panic!("{label}: no `{key}` at the end of {first:?}\n{text}"))
+            .trim()
+            .to_string();
+        // The value's rows: the label row, then rows with a blank label
+        // column and something in the value column.
+        let mut parts = vec![first];
+        for r in &rows[y + 1..] {
+            let blank_label = cut(r, col, start).is_empty();
+            let value = cut(r, start, usize::MAX);
+            if !blank_label || value.is_empty() {
+                break;
+            }
+            parts.push(value);
+        }
+        let joined = parts.join(" ");
+        let joined = joined.trim();
+        assert!(
+            joined.is_empty() || joined == whole,
+            "{label}: {joined:?} is neither whole nor empty\n{text}"
+        );
+    }
+}
+
+#[test]
+fn pickup_commands_show_whole_or_not_at_all() {
+    let st = session_state();
+    let text = screen_text(&st, 80, 24);
+    assert!(text.contains("┌ pick it up later"), "{text}");
+    assert_whole_commands_or_none(&text);
+    // Wrapped under its label, beside the copy key.
+    let text = screen_text(&st, 100, 34);
+    assert!(text.contains("7c2e91f0…"), "{text}");
+    assert_whole_commands_or_none(&text);
+    for (w, h) in [(80, 16), (80, 12), (100, 20), (164, 34), (164, 20)] {
+        assert_whole_commands_or_none(&screen_text(&st, w, h));
+    }
+}
+
+#[test]
+fn tool_rows_show_no_full_path() {
+    let mut st = session_state();
+    let mut t = turn("assistant", at(14, 25), "");
+    t.tools = vec![
+        tool("Read", "/Users/you/code/docs/guide/intro.md"),
+        tool("Read", "/Users/you/notes/todo.md"),
+        tool("Read", "/etc/hosts"),
+        ToolCallItem {
+            path: Some("/opt/shared/specs".into()),
+            ..tool("Grep", "v2")
+        },
+    ];
+    st.detail_turns.push(t);
+    let text = screen_text(&st, 164, 34);
+    assert!(text.contains("● Read  guide/intro.md"), "{text}");
+    assert!(text.contains("● Read  ~/notes/todo.md"), "{text}");
+    assert!(text.contains("● Read  …/hosts"), "{text}");
+    assert!(text.contains("● Grep  \"v2\" in …/specs"), "{text}");
+    for full in ["/etc/", "/opt/", "/Users/"] {
+        assert!(!text.contains(full), "full path on screen:\n{text}");
+    }
+}
+
+#[test]
+fn tool_rows_show_relative_paths_as_written() {
+    let mut st = session_state();
+    let mut t = turn("assistant", at(14, 25), "");
+    t.tools = vec![
+        ToolCallItem {
+            path: Some("src/lib".into()),
+            ..tool("Grep", "v2")
+        },
+        ToolCallItem {
+            path: Some(".".into()),
+            ..tool("Glob", "*.md")
+        },
+    ];
+    st.detail_turns.push(t);
+    let text = screen_text(&st, 164, 34);
+    assert!(text.contains("● Grep  \"v2\" in src/lib"), "{text}");
+    assert!(text.contains("● Glob  *.md in ."), "{text}");
+    assert!(!text.contains("…/lib"), "{text}");
+}
+
+#[test]
+fn logbook_screen_follows_the_template() {
+    let mut st = design_state();
+    st.tab = Tab::Logbook;
+    let text = screen_text(&st, 164, 34);
+    let lines: Vec<&str> = text.lines().collect();
+
+    // Day bar: 3ch apart; before M7 the search hint stays hidden.
+    assert!(
+        lines[1].starts_with("  ◀ Thu 3 Dec   Fri 4 Dec · today   ▶"),
+        "{text}"
+    );
+    assert!(
+        lines[1].ends_with("   ~/.claude/watchkeeper/logbook/2026-12-04.md"),
+        "{text}"
+    );
+    assert_eq!(lines[1].chars().count(), 162);
+    assert!(!text.contains("search the last"), "{text}");
+    assert_eq!(lines[2], "");
+
+    // One sparkline row over the day numbers, 4ch a day from column 17.
+    let glyphs: Vec<char> = lines[3].chars().collect();
+    let expect = "··▄▆▃▇▅·▁▆█▅▇▆";
+    for (i, g) in expect.chars().enumerate() {
+        assert_eq!(glyphs[19 + 4 * i], g, "day {i}\n{text}");
+    }
+    assert_eq!(col_on_row(&text, 4, "last 14 days"), Some(2));
+    assert_eq!(col_on_row(&text, 4, "21  22  23"), Some(18));
+    assert_eq!(col_on_row(&text, 4, "sessions per day"), Some(76));
+    assert_eq!(lines[5], "");
+
+    // Entries: 2ch 15ch 15ch 1fr 13ch 17ch, 2ch apart, sized to the 6 entries.
+    assert_eq!(col_on_row(&text, 6, "┌ 6 entries ─"), Some(2));
+    for (label, col) in [
+        ("▶", 4),
+        ("09:05 → 10:40", 8),
+        ("api", 25),
+        ("fix flaky test", 42),
+        ("✓ done", 128),
+        ("ended", 143),
+    ] {
+        assert_eq!(col_on_row(&text, 7, label), Some(col), "{label}\n{text}");
+    }
+    assert_eq!(col_on_row(&text, 9, "idle, still open"), Some(143));
+    assert_eq!(col_on_row(&text, 12, "stripe webhook retries"), Some(42));
+    assert!(lines[13].trim_start().starts_with('└'), "{text}");
+    assert_eq!(lines[14], "");
+
+    // The selected entry: facts on the left, the summary on the right.
+    assert_eq!(
+        col_on_row(&text, 15, "┌ ## 09:05 → 10:40 · api — fix flaky test ─"),
+        Some(2)
+    );
+    for (y, label, col) in [
+        (16, "state   ✓ done", 4),
+        (16, "summary · written by Haiku", 85),
+        (17, "next    open the PR", 4),
+        (
+            17,
+            "Goal     make the reconnect test stop failing on CI",
+            85,
+        ),
+        (18, "folder  ~/code/api", 4),
+        (19, "resume  cd ~/code/api && claude -r 6f1c2a9e", 4),
+        (20, "Blocked  nothing", 85),
+    ] {
+        assert_eq!(col_on_row(&text, y, label), Some(col), "{label}\n{text}");
+    }
+    // A blank row, then the entry's chips.
+    assert_eq!(lines[21].trim_matches(|c| c == ' ' || c == '│'), "");
+    assert_eq!(
+        col_on_row(
+            &text,
+            22,
+            " ↵  resume in a new tab   y  copy resume command   o  open 2026-12-04.md"
+        ),
+        Some(4)
+    );
+    assert!(lines[23].trim_start().starts_with('└'), "{text}");
+
+    assert_eq!(
+        col_on_row(
+            &text,
+            32,
+            "An entry is written when a session ends or sits idle for 1h. Entries are kept for 30 days."
+        ),
+        Some(2)
+    );
+    assert!(!text.contains("/Users/"), "full path on screen:\n{text}");
+}
+
+#[test]
+fn truecolor_session_and_logbook_cells_use_the_design_palette() {
+    let buf = render_to_buffer(&session_state(), 164, 34, ColorMode::TrueColor);
+    assert_eq!(fg_at(&buf, "you     update"), design_rgb("accent"));
+    assert_eq!(fg_at(&buf, "claude  ●"), design_rgb("working"));
+    assert_eq!(fg_at(&buf, "● Read"), design_rgb("working"));
+    assert_eq!(fg_at(&buf, "+84"), design_rgb("done"));
+    assert_eq!(fg_at(&buf, "−31"), design_rgb("blocked"));
+    assert_eq!(fg_at(&buf, "23 matches"), design_rgb("text_dim"));
+    assert_eq!(
+        fg_at(&buf, "⟦mission: update API reference⟧ ⟦state: needs"),
+        design_rgb("text_dim")
+    );
+    assert_eq!(fg_at(&buf, "··· 4 earlier"), design_rgb("text_faint"));
+    assert_eq!(fg_at(&buf, "✓ in every reply"), design_rgb("done"));
+    assert_eq!(fg_at(&buf, "reminder"), design_rgb("text_muted"));
+
+    let mut st = design_state();
+    st.tab = Tab::Logbook;
+    let buf = render_to_buffer(&st, 164, 34, ColorMode::TrueColor);
+    assert_eq!(fg_at(&buf, "idle, still open"), design_rgb("stale"));
+    assert_eq!(fg_at(&buf, "ended"), design_rgb("text_dim"));
+    assert_eq!(bg_at(&buf, "09:05 → 10:40    api"), design_rgb("selection"));
+    assert_eq!(fg_at(&buf, "## 09:05"), design_rgb("accent"));
+    assert_eq!(fg_at(&buf, "Goal "), design_rgb("text_muted"));
+    assert_eq!(fg_at(&buf, "Fri 4 Dec · today"), design_rgb("accent"));
+    assert_eq!(fg_at(&buf, "   ▶"), design_rgb("text_faint"));
+}
+
+#[test]
+fn logbook_entry_without_a_summary_shows_mission_and_next() {
+    // logbook_summary=basic (the default): Goal = mission, Next = next.
+    let mut st = design_state();
+    st.tab = Tab::Logbook;
+    st.logbook_selected = 1;
+    let text = screen_text(&st, 164, 34);
+    let (y, _, col) = line_with(&text, "Goal     terraform plan for staging");
+    assert_eq!(col, 85, "{text}");
+    assert_eq!(col_on_row(&text, y - 1, "summary"), Some(85), "{text}");
+    assert_eq!(
+        col_on_row(&text, y + 1, "Next     apply in the prod window"),
+        Some(85)
+    );
+    assert!(!text.contains("written by"), "{text}");
+    assert!(!text.contains("Blocked"), "{text}");
+}
+
+#[test]
+fn session_screen_never_shows_another_sessions_transcript() {
+    let mut st = session_state();
+    st.detail_sid = st.data.sessions[1].sid.clone();
+    st.detail_turns = vec![turn("assistant", at(14, 0), "Foreign reply text")];
+    let text = screen_text(&st, 164, 34);
+    assert!(!text.contains("Foreign reply text"), "{text}");
+    // Until its own transcript arrives: the last reply the session list carries.
+    assert!(
+        text.contains("Should I mark the old ones deprecated"),
+        "{text}"
+    );
+    assert!(!text.contains("footer    "), "{text}");
+}
+
+#[test]
+fn a_transcript_read_up_to_the_cap_claims_no_total() {
+    // The app reads at most DETAIL_TURNS turns; older ones may exist.
+    let mut st = session_state();
+    let mut turns = Vec::new();
+    for i in 0..wk_tui::model::DETAIL_TURNS / 2 {
+        turns.push(turn("user", at(13, 30), &format!("prompt {i}")));
+        turns.push(TranscriptTurnItem {
+            footer: Some("⟦mission: m⟧ ⟦state: done⟧ ⟦next: n⟧".into()),
+            ..turn("assistant", at(13, 31), &format!("reply {i}"))
+        });
+    }
+    st.detail_turns = turns;
+    st.data.sessions[0].last_reply_at = Some(at(13, 31));
+    let text = screen_text(&st, 164, 34);
+    assert!(text.contains("─ last 2 turns ┐"), "{text}");
+    assert!(!text.contains(" of 20"), "{text}");
+    assert!(
+        text.contains("footer    ✓ in the last 10 replies"),
+        "{text}"
+    );
+    assert!(!text.contains("so far"), "{text}");
+
+    st.detail_scroll = 18;
+    let text = screen_text(&st, 164, 34);
+    assert!(text.contains("··· older turns not shown"), "{text}");
+    assert!(text.contains("of the last 20"), "{text}");
+}
+
+#[test]
+fn a_footer_from_an_older_reply_is_not_shown() {
+    let footer = "⟦mission: update API reference⟧ ⟦state: needs-you⟧";
+    // A newer reply arrived after the transcript was read.
+    let mut st = design_state();
+    st.data.sessions[0].last_reply_at = Some(NOW - 60);
+    let watch = screen_text(&st, 164, 34);
+    assert!(!watch.contains(footer), "{watch}");
+
+    st.open_sid = Some(st.data.sessions[0].sid.clone());
+    let session = screen_text(&st, 164, 34);
+    assert!(!session.contains("footer    "), "{session}");
+}
+
+#[test]
+fn key_bars_carry_the_designs_words() {
+    // Each template's key bar, less what waits for M9 (`r reply`, `↵ send reply`).
+    let last = |st: &AppState| {
+        screen_text(st, 164, 34)
+            .lines()
+            .nth(33)
+            .unwrap()
+            .to_string()
+    };
+    let watch = design_state();
+    assert_eq!(
+        last(&watch),
+        "  ↑↓  move   ↵  jump   o  open   n  next waiting   /  filter   g  group   \
+         p  pause pings   :  commands   ?  help   q  quit"
+    );
+    assert_eq!(
+        last(&session_state()),
+        "  esc  back   ↑↓  scroll   ^j  jump to terminal   a  copy attach   y  copy resume   \
+         m  mute pings   l  logbook"
+    );
+    let mut logbook = design_state();
+    logbook.tab = Tab::Logbook;
+    assert_eq!(
+        last(&logbook),
+        "  ←→  day   ↑↓  entry   ↵  resume   y  copy resume   o  open file   /  search   \
+         :  commands   q  quit"
+    );
+    let mut signals = design_state();
+    signals.tab = Tab::Signals;
+    assert_eq!(
+        last(&signals),
+        "  tab  next box   space  toggle   p  pause 1h   t  test   d  ping when done   \
+         s  Slack setup   4  all settings   q  quit"
+    );
+    let mut settings = design_state();
+    settings.tab = Tab::Settings;
+    assert_eq!(
+        last(&settings),
+        "  ↑↓  setting   ↵  edit / save   esc  cancel   d  default   o  open file   \
+         r  recheck   q  quit"
+    );
+    let mut palette = design_state();
+    palette.mode = InputMode::Palette;
+    assert_eq!(
+        last(&palette),
+        "  type  filter by folder, mission or action   ↑↓  choose   ↵  run   esc  close"
+    );
+}
+
+/// Rule 3: a key that can't work for this session right now isn't shown.
+#[test]
+fn keys_that_cannot_work_are_not_shown() {
+    let mut st = design_state();
+    for s in &mut st.data.sessions {
+        s.jump = None;
+    }
+    st.data.sessions[0].attach_cmd = None;
+    let watch = screen_text(&st, 164, 34);
+    let bar = watch.lines().nth(33).unwrap();
+    assert!(
+        !bar.contains("jump") && !bar.contains("next waiting"),
+        "{bar}"
+    );
+    assert!(
+        watch.contains(" o  open session   y  copy resume command   m  mute pings"),
+        "{watch}"
+    );
+    assert!(
+        !watch.contains("jump to terminal") && !watch.contains("copy attach"),
+        "{watch}"
+    );
+    let compact = screen_text(&st, 80, 24);
+    assert_eq!(
+        compact.lines().nth(23).unwrap(),
+        " o  open   :  cmds   q  quit"
+    );
+    // Below 80 columns there is no session screen to open, so `o` stays
+    // hidden; `↵` shows only when the selected session can jump.
+    let narrow = screen_text(&st, 60, 18);
+    assert_eq!(narrow.lines().nth(17).unwrap().trim_end(), "  q  quit");
+    let narrow = screen_text(&design_state(), 60, 18);
+    assert_eq!(
+        narrow.lines().nth(17).unwrap().trim_end(),
+        "  ↵  jump   q  quit"
+    );
+    // The narrow screen always draws the Watch list, so `↵ jump` shows only
+    // when `↵` would jump: not on another tab, not with a session open.
+    for tab in [Tab::Logbook, Tab::Signals, Tab::Settings] {
+        let mut other = design_state();
+        other.tab = tab;
+        let bar = screen_text(&other, 60, 18);
+        assert_eq!(
+            bar.lines().nth(17).unwrap().trim_end(),
+            "  q  quit",
+            "{tab:?}"
+        );
+    }
+    let mut open = design_state();
+    open.open_sid = Some(open.data.sessions[0].sid.clone());
+    let bar = screen_text(&open, 60, 18);
+    assert_eq!(bar.lines().nth(17).unwrap().trim_end(), "  q  quit");
+
+    st.open_sid = Some(st.data.sessions[0].sid.clone());
+    st.detail_sid = st.data.sessions[0].sid.clone();
+    let session = screen_text(&st, 164, 34);
+    assert!(
+        !session.contains("^j") && !session.contains("a copy"),
+        "{session}"
+    );
+    assert!(session.contains("y copy"), "{session}");
+
+    let mut logbook = design_state();
+    logbook.tab = Tab::Logbook;
+    logbook.connected = false;
+    let text = screen_text(&logbook, 164, 34);
+    assert!(!text.contains("resume in a new tab"), "{text}");
+    assert!(!text.lines().nth(33).unwrap().contains("↵"), "{text}");
+    assert!(
+        text.contains(" y  copy resume command   o  open 2026-12-04.md"),
+        "{text}"
+    );
+}
+
+/// The copy keys copy the whole command (full path, whole session id),
+/// never the shortened form the screen shows.
+#[test]
+fn copy_keys_copy_the_full_command() {
+    let mut st = session_state();
+    let s = st.data.sessions[0].clone();
+    let text = screen_text(&st, 164, 34);
+    assert!(
+        text.contains("cd ~/code/docs && claude -r 7c2e91f0…"),
+        "{text}"
+    );
+    let copied = |acts: Vec<Action>| match acts.as_slice() {
+        [Action::Copy { text, .. }] => text.clone(),
+        other => panic!("not a copy: {other:?}"),
+    };
+    let resume = copied(st.handle_key(KeyEvent::from(KeyCode::Char('y'))));
+    assert_eq!(resume, s.resume_cmd);
+    assert!(resume.contains("/Users/you/code/docs"), "{resume}");
+    assert!(resume.contains(&s.sid), "{resume}");
+    assert!(!resume.contains('…') && !resume.contains('~'), "{resume}");
+    let attach = copied(st.handle_key(KeyEvent::from(KeyCode::Char('a'))));
+    assert_eq!(attach, "claude attach 7c2e");
+
+    // A command too long for an 80-column screen is still copied whole.
+    let long = format!("claude attach {}-0000-4000-8000-000000000000", s.sid);
+    st.data.sessions[0].attach_cmd = Some(long.clone());
+    let small = screen_text(&st, 80, 24);
+    assert!(!small.contains(&long), "{small}");
+    let attach = copied(st.handle_key(KeyEvent::from(KeyCode::Char('a'))));
+    assert_eq!(attach, long);
+}
+
+#[test]
+fn logbook_resume_shows_the_short_session_id() {
+    let mut st = design_state();
+    st.tab = Tab::Logbook;
+    let text = screen_text(&st, 164, 34);
+    assert!(
+        text.contains("resume  cd ~/code/api && claude -r 6f1c2a9e…  "),
+        "{text}"
+    );
 }

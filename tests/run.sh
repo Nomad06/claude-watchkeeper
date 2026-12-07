@@ -135,7 +135,7 @@ echo desktop >>"$FAKE_OUT/sends"
 EOF
 cp "$T/fake/osascript" "$T/fake/notify-send"
 # The test guard's other fakes (tests/guard.sh): they record their arguments and exit 0.
-for name in security claude launchctl systemctl; do
+for name in security claude launchctl systemctl pkill defaults; do
   printf '#!/bin/bash\nprintf "%%s\\n" "$*" >>"$FAKE_OUT/%s.calls"\n' "$name" >"$T/fake/$name"
 done
 chmod +x "$T/fake/"*
@@ -178,6 +178,11 @@ guard_fails "Slack API unset" "guard: WATCHKEEPER_SLACK_API_BASE is unset" "$(un
 mv "$T/fake/tmux" "$T/tmux.aside"
 guard_fails "no tmux fake" "guard: tmux resolves to" "$(guard_try)"
 mv "$T/tmux.aside" "$T/fake/tmux"
+for name in pkill defaults; do   # the installer's SwiftBar cleanup reaches the real SwiftBar
+  mv "$T/fake/$name" "$T/$name.aside"
+  guard_fails "no $name fake" "guard: $name resolves to" "$(guard_try)"
+  mv "$T/$name.aside" "$T/fake/$name"
+done
 guard_fails "TMUX set" "guard: TMUX is set" "$(TMUX=/x,1,0 guard_try)"
 PATH="$T/fake:$PATH" guard_fakes "$T/fake"
 
@@ -792,6 +797,34 @@ KEYS
 else
   echo "skip: config parity (needs WATCHKEEPER_BIN)"
 fi
+
+# ---------------------------------------------------------------- SwiftBar compatibility stub (M4)
+# Older installers wrote a SwiftBar launcher that runs menubar/watchkeeper.30s.sh from the plugin
+# source. It must keep printing a menu, with no jq and no other tool, and its old click actions
+# must do nothing.
+mkdir -p "$T/no-tools"
+out=$(env -i PATH="$T/no-tools" HOME="$T/no-home" /bin/bash menubar/watchkeeper.30s.sh 2>&1)
+check "SwiftBar stub runs with no tools on PATH" "$?" "0"
+check "SwiftBar stub prints a title, a separator and one line" "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" "3"
+check "SwiftBar stub title" "$(printf '%s\n' "$out" | sed -n 1p)" "⚓"
+# No agent installed (no LaunchAgent): the app needs it (RF-20).
+contains "SwiftBar stub, no agent: says to install the agent" "$out" "Watchkeeper.app needs the watchkeeper agent: run the installer again without --no-agent"
+# The words follow the Mac (RF-20): sw_vers only, no other tool.
+mkdir -p "$T/stub-tools" "$T/stub-home/Library/LaunchAgents"
+printf '#!/bin/sh\necho "${STUB_MACOS:-14.5}"\n' >"$T/stub-tools/sw_vers"
+chmod 755 "$T/stub-tools/sw_vers"
+: >"$T/stub-home/Library/LaunchAgents/io.github.nomad06.watchkeeper.plist"
+out=$(env -i PATH="$T/stub-tools" HOME="$T/stub-home" STUB_MACOS=12.7.4 /bin/bash menubar/watchkeeper.30s.sh 2>&1)
+check "SwiftBar stub, macOS 12: three lines" "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" "3"
+contains "SwiftBar stub, macOS 12: says the app needs macOS 13" "$out" "Watchkeeper.app needs macOS 13 or later. Notifications keep working."
+out=$(env -i PATH="$T/stub-tools" HOME="$T/no-home" STUB_MACOS=12.7.4 /bin/bash menubar/watchkeeper.30s.sh 2>&1)
+contains "SwiftBar stub, macOS 12 and no agent: macOS comes first" "$out" "needs macOS 13 or later"
+out=$(env -i PATH="$T/stub-tools" HOME="$T/stub-home" /bin/bash menubar/watchkeeper.30s.sh 2>&1)
+contains "SwiftBar stub, macOS 14 with the agent: run the installer again" "$out" "Watchkeeper is now Watchkeeper.app: run the installer again to get it"
+out=$(env -i PATH="$T/no-tools" HOME="$T/no-home" /bin/bash menubar/watchkeeper.30s.sh copy "x" 2>&1)
+check "SwiftBar stub click action exits 0" "$?" "0"
+check "SwiftBar stub click action prints nothing" "$out" ""
+check "SwiftBar stub wrote nothing" "$([ -e "$T/no-home" ] && echo wrote || echo none)" "none"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" = 0 ]

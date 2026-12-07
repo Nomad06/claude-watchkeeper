@@ -1,8 +1,6 @@
 //! Compact (`80..120`, matching `08-small-terminals.png`) and narrow (`< 80`) renderers.
 
-use super::{
-    bg_style, channels_summary, fill_rect, pad_left, pad_right, render_key_bar, sty, truncate_chars,
-};
+use super::{bg_style, channels_summary, fill_rect, pad_right, sty, truncate_chars};
 use crate::model::{format_day_title, format_hhmm, StateKind};
 use crate::state::{AppState, Tab};
 use crate::tokens::{self, ColorMode};
@@ -11,7 +9,7 @@ use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Paragraph, Widget, Wrap},
+    widgets::{Paragraph, Widget},
 };
 use wk_core::fmt::age;
 
@@ -37,14 +35,20 @@ pub fn render_compact(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
         Tab::Watch => {
             if state.open_sid.is_some() {
                 super::session::render_full(state, chunks[2], buf, mode);
+                // tui/02's keys in words that fit 80 columns; `↑↓` still
+                // scrolls, as the transcript's hint says.
                 super::render_key_bar_with_toast(
-                    &[
-                        ("esc", "back", false),
-                        ("^j", "jump", true),
-                        ("a", "attach", false),
-                        ("l", "logbook", false),
-                        ("q", "quit", false),
-                    ],
+                    &super::visible_keys(
+                        state,
+                        &[
+                            ("esc", "back", false),
+                            ("^j", "jump", false),
+                            ("a", "copy attach", false),
+                            ("y", "copy resume", false),
+                            ("m", "mute", false),
+                            ("l", "logbook", false),
+                        ],
+                    ),
                     state.toast.as_ref(),
                     chunks[3],
                     buf,
@@ -52,15 +56,18 @@ pub fn render_compact(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
                 );
             } else {
                 render_compact_watch(state, chunks[2], buf, mode);
-                super::render_key_bar_with_toast(
-                    &[
-                        ("↵", "jump", true),
-                        ("o", "open", false),
-                        ("n", "next", false),
-                        (":", "cmds", false),
-                        ("?", "help", false),
-                        ("q", "quit", false),
-                    ],
+                // `tui/08`'s chip row; `r reply` waits for M9.
+                render_chip_row(
+                    &super::visible_keys(
+                        state,
+                        &[
+                            ("↵", "jump", true),
+                            ("o", "open", false),
+                            ("n", "next", false),
+                            (":", "cmds", false),
+                            ("q", "quit", false),
+                        ],
+                    ),
                     state.toast.as_ref(),
                     chunks[3],
                     buf,
@@ -70,15 +77,19 @@ pub fn render_compact(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
         }
         Tab::Logbook => {
             render_compact_logbook(state, chunks[2], buf, mode);
+            // tui/05's keys that fit 80 columns.
             super::render_key_bar_with_toast(
-                &[
-                    ("←→", "day", false),
-                    ("↑↓", "entry", false),
-                    ("↵", "resume", true),
-                    ("y", "copy", false),
-                    ("1", "watch", false),
-                    ("q", "quit", false),
-                ],
+                &super::visible_keys(
+                    state,
+                    &[
+                        ("←→", "day", false),
+                        ("↑↓", "entry", false),
+                        ("↵", "resume", false),
+                        ("y", "copy resume", false),
+                        ("o", "open file", false),
+                        ("q", "quit", false),
+                    ],
+                ),
                 state.toast.as_ref(),
                 chunks[3],
                 buf,
@@ -88,13 +99,16 @@ pub fn render_compact(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
         Tab::Signals => {
             super::signals::render_full(state, chunks[2], buf, mode);
             super::render_key_bar_with_toast(
-                &[
-                    ("tab", "box", false),
-                    ("p", "pause", false),
-                    ("t", "test", false),
-                    ("1", "watch", false),
-                    ("q", "quit", false),
-                ],
+                &super::visible_keys(
+                    state,
+                    &[
+                        ("tab", "box", false),
+                        ("p", "pause", false),
+                        ("t", "test", false),
+                        ("1", "watch", false),
+                        ("q", "quit", false),
+                    ],
+                ),
                 state.toast.as_ref(),
                 chunks[3],
                 buf,
@@ -120,239 +134,291 @@ pub fn render_compact(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
     }
 }
 
+/// `watchkeeper  ▲2 ■1 ✓2 ○1 ●2 ~4             Mac+Slack  14:32`, as `tui/08`
+/// draws it: plain background, the signals 13 columns after the counts.
 fn render_compact_header(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
-    fill_rect(buf, area, bg_style(tokens::color::TAB_BAR, mode));
     let c = state.data.counts();
     let ch = channels_summary(&state.data.signals.channels).replace(" + ", "+");
-    let right = format!("{ch}  {} ", format_hhmm(state.now, state.tz_offset_secs));
-
-    let mut left = vec![
+    let count =
+        |glyph: &str, n: usize, color| Span::styled(format!("{glyph}{n}"), sty(color, None, mode));
+    let line = Line::from(vec![
         Span::styled(
-            " watchkeeper  ",
-            sty(tokens::color::ACCENT, Some(tokens::color::TAB_BAR), mode)
-                .add_modifier(Modifier::BOLD),
+            "watchkeeper",
+            sty(tokens::color::ACCENT, None, mode).add_modifier(Modifier::BOLD),
         ),
+        Span::raw("  "),
+        count(
+            tokens::state::NEEDS_YOU_GLYPH,
+            c.needs_you,
+            tokens::color::NEEDS_YOU,
+        ),
+        Span::raw(" "),
+        count(
+            tokens::state::BLOCKED_GLYPH,
+            c.blocked,
+            tokens::color::BLOCKED,
+        ),
+        Span::raw(" "),
+        count(tokens::state::DONE_GLYPH, c.done, tokens::color::DONE),
+        Span::raw(" "),
+        count(tokens::state::IDLE_GLYPH, c.idle, tokens::color::IDLE),
+        Span::raw(" "),
+        count(
+            tokens::state::WORKING_GLYPH,
+            c.working,
+            tokens::color::WORKING,
+        ),
+        Span::raw(" "),
+        count(tokens::state::STALE_GLYPH, c.stale, tokens::color::STALE),
+        Span::raw(" ".repeat(13)),
         Span::styled(
-            format!("{}{} ", tokens::state::NEEDS_YOU_GLYPH, c.needs_you),
-            sty(tokens::color::NEEDS_YOU, Some(tokens::color::TAB_BAR), mode),
+            format!("{ch}  {}", format_hhmm(state.now, state.tz_offset_secs)),
+            sty(tokens::color::TEXT_DIM, None, mode),
         ),
-        Span::styled(
-            format!("{}{} ", tokens::state::BLOCKED_GLYPH, c.blocked),
-            sty(tokens::color::BLOCKED, Some(tokens::color::TAB_BAR), mode),
-        ),
-        Span::styled(
-            format!("{}{} ", tokens::state::DONE_GLYPH, c.done),
-            sty(tokens::color::DONE, Some(tokens::color::TAB_BAR), mode),
-        ),
-        Span::styled(
-            format!("{}{} ", tokens::state::IDLE_GLYPH, c.idle),
-            sty(tokens::color::IDLE, Some(tokens::color::TAB_BAR), mode),
-        ),
-        Span::styled(
-            format!("{}{} ", tokens::state::WORKING_GLYPH, c.working),
-            sty(tokens::color::WORKING, Some(tokens::color::TAB_BAR), mode),
-        ),
-        Span::styled(
-            format!("{}{} ", tokens::state::STALE_GLYPH, c.stale),
-            sty(tokens::color::STALE, Some(tokens::color::TAB_BAR), mode),
-        ),
-    ];
-
-    let used: usize = left.iter().map(|s| s.content.chars().count()).sum();
-    let gap = usize::from(area.width).saturating_sub(used + right.chars().count());
-    left.push(Span::styled(
-        " ".repeat(gap),
-        bg_style(tokens::color::TAB_BAR, mode),
-    ));
-    left.push(Span::styled(
-        right,
-        sty(tokens::color::TEXT_DIM, Some(tokens::color::TAB_BAR), mode),
-    ));
-    Paragraph::new(Line::from(left)).render(area, buf);
+    ]);
+    Paragraph::new(line).render(area, buf);
 }
 
-fn render_compact_watch(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
-    let parts = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Min(4), Constraint::Length(5)])
-        .split(area);
+/// `o  open   q  quit`: inverse chips on the plain background (`tui/08`).
+/// `tui/08`'s chips: plain background, the primary key in the accent; a
+/// toast, when there is one, at the right.
+fn render_chip_row(
+    items: &[(&str, &str, bool)],
+    toast: Option<&(String, bool)>,
+    area: Rect,
+    buf: &mut Buffer,
+    mode: ColorMode,
+) {
+    let mut spans = Vec::new();
+    for (k, label, accent) in items {
+        spans.push(Span::styled(
+            format!(" {k} "),
+            super::inverse_chip_style(tokens::color::TEXT, mode, *accent),
+        ));
+        spans.push(Span::styled(
+            format!(" {label}  "),
+            sty(tokens::color::TEXT, None, mode),
+        ));
+    }
+    super::push_toast(&mut spans, toast, area.width, None, mode);
+    Paragraph::new(Line::from(spans)).render(area, buf);
+}
 
+fn selection_fill(buf: &mut Buffer, r: Rect, mode: ColorMode) {
+    let row_bg = match mode {
+        ColorMode::NoColor => Style::default().add_modifier(Modifier::REVERSED),
+        _ => Style::default().bg(tokens::color::SELECTION.to_ratatui(mode)),
+    };
+    fill_rect(buf, r, row_bg);
+}
+
+/// One line per session, the next step under the ones that wait (`tui/08`):
+/// `▶▲ 12m   docs           update API reference`.
+fn render_compact_watch(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
     let rows = state.visible_watch_rows();
+    let inner = area;
     if rows.is_empty() {
         Paragraph::new(Line::from(Span::styled(
-            " No Claude Code sessions running",
+            "No Claude Code sessions running",
             sty(tokens::color::TEXT_MUTED, None, mode),
         )))
-        .render(parts[0], buf);
+        .render(inner, buf);
         return;
     }
 
-    let w = usize::from(parts[0].width);
-    let mut y = parts[0].y;
-    let max_y = parts[0].y + parts[0].height;
-    let folder_w = 14usize;
-    let age_w = 7usize;
+    let w = usize::from(inner.width);
+    let ages: Vec<String> = rows
+        .iter()
+        .map(|s| {
+            let a = s.age_text(state.now);
+            if s.stale {
+                format!("{}{a}", tokens::state::STALE_GLYPH)
+            } else {
+                a
+            }
+        })
+        .collect();
+    // 6 columns as drawn; wider when an age needs it, so one space stays.
+    let age_w = ages
+        .iter()
+        .map(|a| a.chars().count() + 1)
+        .max()
+        .unwrap_or(0)
+        .max(6);
+    let indent = 3 + age_w;
+    // The mission column stays at the template's column 24: a wider age
+    // column takes its room from the folder column (15 as drawn).
+    let folder_w = 24usize.saturating_sub(indent).max(8);
 
+    // Lines: (session index, is the next-step line).
+    let mut lines: Vec<(usize, bool)> = Vec::new();
     for (idx, s) in rows.iter().enumerate() {
-        if y >= max_y {
-            break;
+        lines.push((idx, false));
+        if matches!(s.state, StateKind::NeedsYou | StateKind::Blocked) && s.next.is_some() {
+            lines.push((idx, true));
         }
+    }
+    let sel = state.selected_session();
+    let preview_h = if sel.is_some() { 4u16 } else { 0 };
+    let list_h = usize::from(inner.height.saturating_sub(preview_h)).max(1);
+    let sel_line = lines
+        .iter()
+        .position(|(i, _)| *i == state.selected_watch)
+        .unwrap_or(0);
+    let offset = (sel_line + 2).saturating_sub(list_h);
+
+    let mut y = inner.y;
+    for &(idx, is_next) in lines.iter().skip(offset).take(list_h) {
+        let s = &rows[idx];
         let selected = idx == state.selected_watch;
-        let row_rect = Rect {
-            x: parts[0].x,
+        let r = Rect {
             y,
-            width: parts[0].width,
             height: 1,
+            ..inner
         };
-        let bg = if selected {
-            Some(tokens::color::SELECTION)
-        } else {
-            None
-        };
+        let bg = selected.then_some(tokens::color::SELECTION);
         if selected {
-            let row_bg = match mode {
-                ColorMode::NoColor => Style::default().add_modifier(Modifier::REVERSED),
-                _ => Style::default().bg(tokens::color::SELECTION.to_ratatui(mode)),
-            };
-            fill_rect(buf, row_rect, row_bg);
+            selection_fill(buf, r, mode);
         }
-
-        let marker = if selected {
-            format!("{} ", tokens::glyph::SELECTED)
-        } else {
-            "  ".to_string()
-        };
-        let raw_age = s.age_text(state.now);
-        let age_txt = if s.stale {
-            format!("{}{raw_age}", tokens::state::STALE_GLYPH)
-        } else {
-            raw_age
-        };
-        let mission_w = w.saturating_sub(age_w + folder_w + 8);
-        let mut mission_spans = Vec::new();
-        if s.reason == "permission" {
-            let pref = "permission? ";
-            mission_spans.push(Span::styled(pref, sty(tokens::color::NEEDS_YOU, bg, mode)));
-            mission_spans.push(Span::styled(
-                truncate_chars(&s.mission, mission_w.saturating_sub(pref.len())),
-                sty(tokens::color::TEXT, bg, mode),
-            ));
-        } else {
-            mission_spans.push(Span::styled(
-                truncate_chars(&s.mission, mission_w),
-                sty(tokens::color::TEXT, bg, mode),
-            ));
-        }
-
-        let mut spans = vec![
-            Span::styled(marker, sty(tokens::color::ACCENT, bg, mode)),
-            Span::styled(
-                format!("{} ", s.state.glyph()),
-                sty(s.state.color(), bg, mode),
-            ),
-            Span::styled(
-                pad_left(&age_txt, age_w),
-                sty(
-                    if s.stale {
-                        tokens::color::STALE
-                    } else {
-                        tokens::color::TEXT_DIM
-                    },
-                    bg,
-                    mode,
+        let mut spans = if is_next {
+            vec![
+                Span::styled(" ".repeat(indent), sty(tokens::color::TEXT, bg, mode)),
+                Span::styled(
+                    truncate_chars(
+                        &format!(
+                            "{} {}",
+                            tokens::glyph::ARROW,
+                            s.next.as_deref().unwrap_or("")
+                        ),
+                        w.saturating_sub(indent),
+                    ),
+                    sty(tokens::color::TEXT_MUTED, bg, mode),
                 ),
-            ),
-            Span::raw(" "),
-            Span::styled(
-                pad_right(&s.folder, folder_w),
-                sty(tokens::color::TEXT, bg, mode).add_modifier(Modifier::BOLD),
-            ),
-            Span::raw(" "),
-        ];
-        spans.extend(mission_spans);
+            ]
+        } else {
+            let marker = if selected {
+                tokens::glyph::SELECTED
+            } else {
+                " "
+            };
+            let age_col = if s.stale {
+                tokens::color::STALE
+            } else if s.state == StateKind::Working {
+                tokens::color::TEXT_DIM
+            } else {
+                tokens::color::TEXT
+            };
+            let mut folder_style = sty(tokens::color::TEXT, bg, mode);
+            if selected {
+                folder_style = folder_style.add_modifier(Modifier::BOLD);
+            }
+            let mut v = vec![
+                Span::styled(marker, sty(tokens::color::ACCENT, bg, mode)),
+                Span::styled(s.state.glyph(), sty(s.state.color(), bg, mode)),
+                Span::styled(" ", sty(tokens::color::TEXT, bg, mode)),
+                Span::styled(pad_right(&ages[idx], age_w), sty(age_col, bg, mode)),
+                Span::styled(
+                    pad_right(&truncate_chars(&s.folder, folder_w - 1), folder_w),
+                    folder_style,
+                ),
+            ];
+            let mut room = w.saturating_sub(indent + folder_w);
+            if s.reason == "permission" {
+                let pref = truncate_chars("permission? ", room);
+                room = room.saturating_sub(pref.chars().count());
+                v.push(Span::styled(pref, sty(tokens::color::NEEDS_YOU, bg, mode)));
+            }
+            v.push(Span::styled(
+                truncate_chars(&s.mission, room),
+                sty(tokens::color::TEXT, bg, mode),
+            ));
+            v
+        };
         if selected && mode == ColorMode::NoColor {
             spans = spans
                 .into_iter()
                 .map(|sp| Span::styled(sp.content, sp.style.add_modifier(Modifier::REVERSED)))
                 .collect();
         }
-        Paragraph::new(Line::from(spans)).render(row_rect, buf);
+        Paragraph::new(Line::from(spans)).render(r, buf);
         y += 1;
+    }
 
-        if matches!(s.state, StateKind::NeedsYou | StateKind::Blocked) && y < max_y {
-            if let Some(next) = &s.next {
-                let next_rect = Rect {
-                    x: parts[0].x,
-                    y,
-                    width: parts[0].width,
-                    height: 1,
-                };
-                if selected {
-                    let row_bg = match mode {
-                        ColorMode::NoColor => Style::default().add_modifier(Modifier::REVERSED),
-                        _ => Style::default().bg(tokens::color::SELECTION.to_ratatui(mode)),
-                    };
-                    fill_rect(buf, next_rect, row_bg);
-                }
-                Paragraph::new(Line::from(vec![
-                    Span::raw("            "),
-                    Span::styled(
-                        format!(
-                            "{} {}",
-                            tokens::glyph::ARROW,
-                            truncate_chars(next, w.saturating_sub(15))
-                        ),
-                        sty(tokens::color::TEXT_MUTED, bg, mode),
-                    ),
-                ]))
-                .render(next_rect, buf);
-                y += 1;
+    let Some(sel) = sel else {
+        return;
+    };
+    // A blank row, then `─ docs ───`, the question, and the pings.
+    let top = y + 1;
+    if top + 3 > inner.y + inner.height {
+        return;
+    }
+    let head = format!("{} ", tokens::glyph::RULE);
+    let dash = tokens::glyph::RULE
+        .repeat(w.saturating_sub(head.chars().count() + sel.folder.chars().count() + 1));
+    let excerpt = sel
+        .question
+        .as_deref()
+        .or(sel.last_reply.as_deref().and_then(|r| r.lines().last()))
+        .unwrap_or("—");
+    let mut pings = vec![Span::styled(
+        "pings",
+        sty(tokens::color::TEXT_DIM, None, mode),
+    )];
+    if sel.muted {
+        pings.push(Span::styled(
+            " muted",
+            sty(tokens::color::TEXT_DIM, None, mode),
+        ));
+    } else if sel.ping_steps.is_empty() {
+        pings.push(Span::styled(
+            " —",
+            sty(tokens::color::TEXT_FAINT, None, mode),
+        ));
+    } else {
+        let sent: Vec<String> = sel
+            .ping_steps
+            .iter()
+            .filter(|st| st.sent_at.is_some())
+            .map(|st| format!("{}{}", tokens::glyph::SENT, age((st.minutes * 60) as i64)))
+            .collect();
+        let mut rest = String::new();
+        for st in sel.ping_steps.iter().filter(|st| st.sent_at.is_none()) {
+            if !sent.is_empty() || !rest.is_empty() {
+                rest.push_str(" ·");
             }
+            rest.push_str(&format!(
+                " {} at {}",
+                age((st.minutes * 60) as i64),
+                format_hhmm(st.due, state.tz_offset_secs)
+            ));
         }
+        if !sent.is_empty() {
+            pings.push(Span::raw(" "));
+            pings.push(Span::styled(
+                sent.join(" "),
+                sty(tokens::color::DONE, None, mode),
+            ));
+        }
+        pings.push(Span::styled(rest, sty(tokens::color::TEXT_DIM, None, mode)));
     }
-
-    if let Some(sel) = state.selected_session() {
-        let preview_w = usize::from(parts[1].width);
-        let head = format!("─ {} ", sel.folder);
-        let dash = tokens::glyph::RULE.repeat(preview_w.saturating_sub(head.chars().count()));
-        let excerpt = sel
-            .question
-            .as_deref()
-            .or(sel.last_reply.as_deref())
-            .or(sel.next.as_deref())
-            .unwrap_or("—");
-        let ping_line = if let Some(first) = sel.ping_steps.first() {
-            let dur = age((first.minutes * 60) as i64);
-            format!(
-                "pings {}{} {dur} · {} scheduled",
-                tokens::glyph::SENT,
-                sel.ping_steps
-                    .iter()
-                    .filter(|p| p.sent_at.is_some())
-                    .count(),
-                sel.ping_steps.len()
-            )
-        } else {
-            "pings —".to_string()
-        };
-        let lines = vec![
-            Line::from(vec![
-                Span::styled(head, sty(tokens::color::ACCENT, None, mode)),
-                Span::styled(dash, sty(tokens::color::BORDER, None, mode)),
-            ]),
-            Line::from(Span::styled(
-                format!(" {}", truncate_chars(excerpt, preview_w.saturating_sub(2))),
-                sty(tokens::color::TEXT, None, mode),
-            )),
-            Line::from(Span::styled(
-                format!(" {ping_line}"),
-                sty(tokens::color::TEXT_DIM, None, mode),
-            )),
-        ];
-        Paragraph::new(lines)
-            .wrap(Wrap { trim: false })
-            .render(parts[1], buf);
-    }
+    let lines = vec![
+        Line::from(vec![
+            Span::styled(head, sty(tokens::color::BORDER, None, mode)),
+            Span::styled(sel.folder.clone(), sty(tokens::color::ACCENT, None, mode)),
+            Span::styled(format!(" {dash}"), sty(tokens::color::BORDER, None, mode)),
+        ]),
+        Line::from(Span::styled(
+            truncate_chars(excerpt, w),
+            sty(tokens::color::TEXT, None, mode),
+        )),
+        Line::from(pings),
+    ];
+    let r = Rect {
+        y: top,
+        height: 3,
+        ..inner
+    };
+    Paragraph::new(lines).render(r, buf);
 }
 
 fn render_compact_logbook(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
@@ -457,10 +523,14 @@ pub fn render_narrow(state: &AppState, area: Rect, buf: &mut Buffer, mode: Color
     }
     Paragraph::new(lines).render(chunks[1], buf);
 
-    render_key_bar(
-        &[("o", "open", true), ("q", "quit", false)],
-        chunks[2],
-        buf,
-        mode,
-    );
+    // Only the Watch list fits here, so no `o open` (rule 3), and `↵ jump`
+    // only when `↵` would jump: Watch tab, no session open, a session that
+    // can jump.
+    let jumps = state.tab == Tab::Watch && state.open_sid.is_none() && state.can_jump_selected();
+    let keys: &[(&str, &str, bool)] = if jumps {
+        &[("↵", "jump", true), ("q", "quit", false)]
+    } else {
+        &[("q", "quit", false)]
+    };
+    super::render_key_bar_with_toast(keys, state.toast.as_ref(), chunks[2], buf, mode);
 }

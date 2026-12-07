@@ -6,7 +6,8 @@
 # Options (when piping, put them after `bash -s --`):
 #   --yes          don't ask anything
 #   --no-menubar   only the Claude Code plugin, no Watchkeeper.app menu-bar app
-#   --no-agent     don't run the watchkeeper agent as a login service; pings use the bash timers
+#   --no-agent     don't run the watchkeeper agent as a login service; pings use the bash timers,
+#                  and no Watchkeeper.app menu bar app is installed (it needs the agent)
 #   --uninstall    remove watchkeeper (keeps saved session data unless --purge)
 #   --purge        with --uninstall: also delete saved session data and the logbook
 #   --notifications  only change how you get notified (Mac, Slack, off)
@@ -34,6 +35,10 @@ WK_HOME="${WATCHKEEPER_DIR:-$HOME/.claude/watchkeeper}"
 APP_NAME="Watchkeeper.app"
 APP_ZIP="Watchkeeper.app.zip"
 APP_PATH="$HOME/Applications/$APP_NAME"
+SYS_APPS="${WATCHKEEPER_SYSTEM_APPS:-/Applications}"   # override only for tests
+TRASH_DIR="${WATCHKEEPER_TRASH_DIR:-$HOME/.Trash}"     # override only for tests
+APP_BUNDLE_ID="io.watchkeeper.app"
+APP_MIN_MACOS=13
 SWIFTBAR_ID="${WATCHKEEPER_SWIFTBAR_ID:-com.ameba.SwiftBar}"   # legacy cleanup / tests only
 STUB="watchkeeper.30s.sh"
 STUB_MARK="installed-by: claude-watchkeeper"
@@ -66,8 +71,18 @@ Claude Watchkeeper installer
   Notifications: curl -fsSL $INSTALL_URL | bash -s -- --notifications
 
 Options: --yes  --no-menubar  --no-agent  --notifications  --uninstall  --purge (with --uninstall: also delete saved data)
-  --no-agent: don't run the watchkeeper agent as a login service; pings use the bash timers.
+  --no-agent: don't run the watchkeeper agent as a login service; pings use the bash timers,
+              and no Watchkeeper.app menu bar app is installed (it needs the agent).
 EOF
+}
+
+ask_no() {  # ask_no "question": Enter means no
+  local a=""
+  if (: </dev/tty) 2>/dev/null; then
+    printf '  %s [y/N] ' "$1"
+    read -r a </dev/tty || a=""
+  fi
+  case "$a" in [yY]*) return 0 ;; *) return 1 ;; esac
 }
 
 ask() {  # ask "question": Enter means yes
@@ -359,10 +374,21 @@ get_jq() {  # download jq into $WK_HOME/bin, or stop
 
 find_app() {
   local d
-  for d in "/Applications/$APP_NAME" "$APP_PATH"; do
+  for d in "$SYS_APPS/$APP_NAME" "$APP_PATH"; do
     if [ -d "$d" ]; then echo "$d"; return 0; fi
   done
   return 1
+}
+
+is_our_app() {  # is_our_app DIR: DIR is a Watchkeeper.app this installer put there
+  grep -qs "<string>$APP_BUNDLE_ID</string>" "$1/Contents/Info.plist"
+}
+
+macos_major() {  # the macOS major version, or 0 if unknown
+  local v
+  v=$(sw_vers -productVersion 2>/dev/null || true)
+  v="${v%%.*}"
+  case "$v" in ''|*[!0-9]*) echo 0 ;; *) echo "$v" ;; esac
 }
 
 swiftbar_plugin_dir() {  # legacy SwiftBar folder, or "" if none
@@ -373,23 +399,38 @@ swiftbar_plugin_dir() {  # legacy SwiftBar folder, or "" if none
 }
 
 cleanup_swiftbar_stub() {
-  local pd sb=""
+  local pd sb="" found=0
   pd=$(swiftbar_plugin_dir)
   if [ -n "$pd" ] && grep -qs "$STUB_MARK" "$pd/$STUB" 2>/dev/null; then
     rm -f "$pd/$STUB"
     open -g "swiftbar://refreshallplugins" >/dev/null 2>&1 || true
     ok "Legacy SwiftBar menu-bar plugin removed"
+    found=1
   fi
-  for pd in /Applications/SwiftBar.app "$HOME/Applications/SwiftBar.app"; do
+  # Offer to remove SwiftBar only to those who used it for Watchkeeper.
+  [ "$found" = 1 ] || return 0
+  for pd in "$SYS_APPS/SwiftBar.app" "$HOME/Applications/SwiftBar.app"; do
     if [ -d "$pd" ]; then sb="$pd"; break; fi
   done
-  # Conservative Rule: never delete SwiftBar.app non-interactively under --yes.
+  # SwiftBar may serve other plugins: only offer, never under --yes, and Enter keeps it.
   if [ -n "$sb" ] && [ "$YES" = 0 ] && (: </dev/tty) 2>/dev/null; then
-    if ask "SwiftBar is no longer used by Watchkeeper. Move $sb to Trash (rm -rf)?"; then
-      pkill -x SwiftBar >/dev/null 2>&1 || true
-      rm -rf "$sb"
-      ok "SwiftBar.app removed"
+    printf '  Watchkeeper no longer needs SwiftBar. Removing it quits SwiftBar, and any other SwiftBar plugins stop too.\n'
+    if ask_no "Quit SwiftBar and move SwiftBar.app to the Trash?"; then
+      move_to_trash "$sb"
     fi
+  fi
+}
+
+move_to_trash() {  # move_to_trash PATH: into the Trash under a free name (never deletes)
+  local name dest
+  name=$(basename "$1")
+  dest="$TRASH_DIR/$name"
+  if [ -e "$dest" ]; then dest="$TRASH_DIR/${name%.app} $(date +%H.%M.%S).app"; fi
+  pkill -x SwiftBar >/dev/null 2>&1 || true
+  if mkdir -p "$TRASH_DIR" && mv "$1" "$dest"; then
+    ok "$name moved to the Trash"
+  else
+    warn "Could not move $1 to the Trash; it is still there."
   fi
 }
 
@@ -467,7 +508,7 @@ do_notifications() {
 # ------------------------------------------------------------------ uninstall
 do_uninstall() {
   step "Removing Claude Watchkeeper"
-  local c pd sname
+  local c pd d bin sname
   # Pending reminders: stop them now, and make any that survive stay quiet.
   pkill -f "dispatch.sh watchkeeper-timer" >/dev/null 2>&1 || true
   if [ -d "$WK_HOME" ]; then : >"$WK_HOME/disabled"; fi
@@ -494,10 +535,26 @@ do_uninstall() {
     if [ -z "${WATCHKEEPER_NO_LAUNCH:-}" ]; then
       pkill -x Watchkeeper >/dev/null 2>&1 || true
     fi
-    if [ -d "$APP_PATH" ]; then
-      rm -rf "$APP_PATH"
-      ok "$APP_NAME removed"
-    fi
+    # The app in ~/Applications, and the copy in /Applications that "Start at login" asks for.
+    for d in "$APP_PATH" "$SYS_APPS/$APP_NAME"; do
+      [ -d "$d" ] || continue
+      if ! is_our_app "$d"; then
+        warn "$d is not Watchkeeper's app; left alone."
+        continue
+      fi
+      # Take it out of Login Items first; the app does that itself and quits. An app from
+      # before that option would start for real and keep the uninstaller waiting, so only
+      # an app that knows it is asked.
+      bin="$d/Contents/MacOS/Watchkeeper"
+      if grep -qs -- "--unregister-login-item" "$bin"; then
+        "$bin" --unregister-login-item </dev/null >/dev/null 2>&1 || true
+      fi
+      if rm -rf "$d" 2>/dev/null && [ ! -e "$d" ]; then
+        ok "$APP_NAME removed from ${d%/*}"
+      else
+        warn "Could not remove $d. Drag it to the Trash."
+      fi
+    done
     pd=$(swiftbar_plugin_dir)
     if [ -n "$pd" ] && grep -qs "$STUB_MARK" "$pd/$STUB" 2>/dev/null; then
       rm -f "$pd/$STUB"
@@ -581,30 +638,51 @@ do_install() {
 
   if [ "$MENUBAR" = 1 ]; then
     step "Installing Watchkeeper.app"
-    if ! "$CLAUDE_BIN" agents --json </dev/null >/dev/null 2>&1; then
-      warn "This Claude Code version can't list its sessions yet, so Watchkeeper will ask you to update."
-      warn "Run  claude update  when you can."
-    fi
-    cleanup_swiftbar_stub
-    install_app
-    if [ "$APP_OK" = 0 ] && find_app >/dev/null 2>&1; then
-      APP_OK=1
-    fi
-    if [ "$APP_OK" = 1 ]; then
-      if [ -z "${WATCHKEEPER_NO_LAUNCH:-}" ]; then
-        open "$APP_PATH" >/dev/null 2>&1 || open -a Watchkeeper >/dev/null 2>&1 || true
+    if [ "$AGENT_OK" != 1 ]; then
+      # The app reads sessions from the agent; without it the menu would only say so.
+      if [ "$NO_AGENT" = 1 ]; then
+        warn "Watchkeeper.app needs the watchkeeper agent, so --no-agent installs no menu bar app."
+        warn "Notifications still work. Run this installer again without --no-agent for the menu bar."
+      else
+        warn "Watchkeeper.app needs the watchkeeper agent, which isn't running, so it was not installed."
+        warn "Notifications still work. Run this installer again once the agent runs, for the menu bar."
       fi
-      ok "Watchkeeper.app is ready: look for the anchor icon at the top right of your screen"
-    else
       MENUBAR=0
+    elif [ "$(macos_major)" -lt "$APP_MIN_MACOS" ]; then
+      warn "Watchkeeper.app needs macOS $APP_MIN_MACOS or later, so it was not installed. Notifications still work."
+      MENUBAR=0
+    elif [ "$(path_bytes "$WK_HOME")" -gt 92 ]; then
+      # The app reaches the agent only through agent.sock, which can't be made there.
+      warn "The data folder path is too long for the agent's socket, so Watchkeeper.app was not installed."
+      warn "Notifications still work."
+      MENUBAR=0
+    else
+      if ! "$CLAUDE_BIN" agents --json </dev/null >/dev/null 2>&1; then
+        warn "This Claude Code version can't list its sessions yet, so Watchkeeper will ask you to update."
+        warn "Run  claude update  when you can."
+      fi
+      install_app
+      if [ "$APP_OK" = 0 ] && find_app >/dev/null 2>&1; then
+        APP_OK=1
+      fi
+      if [ "$APP_OK" = 1 ]; then
+        # Only now: the app takes over from the old SwiftBar menu.
+        cleanup_swiftbar_stub
+        if [ -z "${WATCHKEEPER_NO_LAUNCH:-}" ]; then
+          open "$APP_PATH" >/dev/null 2>&1 || open -a Watchkeeper >/dev/null 2>&1 || true
+        fi
+        ok "Watchkeeper.app is ready: look for the anchor icon at the top right of your screen"
+      else
+        MENUBAR=0
+      fi
     fi
   fi
 
   # Without jq: binary + running agent cover everything on Linux, and on macOS once Watchkeeper.app
-  # (or --no-menubar) replaces the SwiftBar plugin, as long as agent.sock fits in 104 bytes.
+  # is installed (the doctor's rule, spec §7), as long as agent.sock fits in 104 bytes.
   if [ -z "$JQ" ]; then
     if [ "$AGENT_OK" = 1 ] && [ "$(path_bytes "$WK_HOME")" -le 92 ] \
-       && { [ "$os" != Darwin ] || [ "$APP_OK" = 1 ] || [ "$MENUBAR" = 0 ]; }; then
+       && { [ "$os" != Darwin ] || [ "$APP_OK" = 1 ]; }; then
       ok "jq is not needed: the watchkeeper command and agent do its work"
     else
       if [ "$AGENT_OK" = 1 ] && [ "$(path_bytes "$WK_HOME")" -gt 92 ]; then

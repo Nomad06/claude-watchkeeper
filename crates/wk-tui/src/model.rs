@@ -138,6 +138,9 @@ pub struct SessionItem {
     pub logbook_due_at: Option<i64>,
     pub terminal_label: Option<String>,
     pub terminal_program: Option<String>,
+    /// `capabilities.jump`: the adapter that can focus this session's
+    /// terminal right now, or `None` (rule 3: no jump control then).
+    pub jump: Option<String>,
     pub attach_cmd: Option<String>,
     pub resume_cmd: String,
     pub permission: Option<PermissionItem>,
@@ -275,11 +278,29 @@ pub struct HistorySegmentItem {
     pub to: Option<i64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TranscriptTurnItem {
     pub role: String,
     pub text: String,
     pub at: Option<i64>,
+    /// The reply's footer line, as written (`transcript_tail` with `detail`).
+    pub footer: Option<String>,
+    /// The tools the reply called (`transcript_tail` with `detail`).
+    pub tools: Vec<ToolCallItem>,
+}
+
+/// One tool call of a turn and what its result says (IMPLEMENTATION §3).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ToolCallItem {
+    pub name: String,
+    pub input: String,
+    pub path: Option<String>,
+    pub error: bool,
+    pub matches: Option<u64>,
+    pub files: Option<u64>,
+    pub added: Option<u64>,
+    pub removed: Option<u64>,
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -458,6 +479,50 @@ pub fn compact_home_path(cwd: &str, home: Option<&str>) -> String {
     cwd.to_string()
 }
 
+/// A session folder as the screens show it (rule 10): `~/code/docs` under the
+/// home folder, otherwise `…/docs`. Never the full path.
+pub fn display_dir(cwd: &str, home: Option<&str>) -> String {
+    let short = compact_home_path(cwd, home);
+    if short.starts_with('~') {
+        return short;
+    }
+    match sessions::folder_name(cwd) {
+        Some(f) => format!("…/{f}"),
+        None => short,
+    }
+}
+
+/// The resume command as the screens show it: `cd ~/code/docs && claude -r 7c2e91f0…`.
+/// Copying (M7) uses the real command, with the full path.
+pub fn display_resume(cwd: &str, sid: &str, home: Option<&str>) -> String {
+    let plain = |s: &str| {
+        s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-/~…".contains(c))
+    };
+    let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+    let dir = display_dir(cwd, home);
+    let dir = if plain(&dir) {
+        dir
+    } else if let Some(rest) = dir.strip_prefix("~/") {
+        format!("~/{}", quote(rest))
+    } else {
+        quote(&dir)
+    };
+    // The first 8 characters of the id, as the templates show it.
+    let short: String = sid.chars().take(8).collect();
+    let short = if short.len() < sid.len() {
+        format!("{short}…")
+    } else {
+        short
+    };
+    let sid = if logbook::safe_id(sid) {
+        short
+    } else {
+        quote(&short)
+    };
+    format!("cd {dir} && claude -r {sid}")
+}
+
 pub fn channel_word(ch: &str) -> &str {
     match ch {
         "desktop" => "Mac",
@@ -499,6 +564,7 @@ pub fn parse_session(v: &Value) -> Option<SessionItem> {
     let term = v.get("terminal");
     let terminal_label = term.and_then(|t| clean_opt(t.get("label")));
     let terminal_program = term.and_then(|t| clean_opt(t.get("program")));
+    let jump = clean_opt(v.pointer("/capabilities/jump"));
     let attach_cmd = short.as_ref().map(|s| format!("claude attach {s}"));
     let resume_cmd = logbook::resume_cmd(&cwd, &sid);
     let permission = v.get("permission").and_then(|p| {
@@ -563,6 +629,7 @@ pub fn parse_session(v: &Value) -> Option<SessionItem> {
         logbook_due_at,
         terminal_label,
         terminal_program,
+        jump,
         attach_cmd,
         resume_cmd,
         permission,
@@ -817,11 +884,46 @@ pub fn parse_transcript_tail(v: &Value) -> Vec<TranscriptTurnItem> {
                         role: t.get("role").and_then(Value::as_str)?.to_string(),
                         text: clean(t.get("text").and_then(Value::as_str)?),
                         at: t.get("at").and_then(Value::as_i64),
+                        footer: clean_opt(t.get("footer")),
+                        tools: t
+                            .get("tools")
+                            .and_then(Value::as_array)
+                            .map(|a| a.iter().filter_map(parse_tool_call).collect())
+                            .unwrap_or_default(),
                     })
                 })
                 .collect()
         })
         .unwrap_or_default()
+}
+
+fn parse_tool_call(c: &Value) -> Option<ToolCallItem> {
+    let num = |k: &str| c.get(k).and_then(Value::as_u64);
+    Some(ToolCallItem {
+        name: clean_opt(c.get("name"))?,
+        input: clean_opt(c.get("input")).unwrap_or_default(),
+        path: clean_opt(c.get("path")),
+        error: c.get("error").and_then(Value::as_bool) == Some(true),
+        matches: num("matches"),
+        files: num("files"),
+        added: num("added"),
+        removed: num("removed"),
+        note: clean_opt(c.get("note")),
+    })
+}
+
+fn tool_call_item(c: transcript::ToolCall) -> ToolCallItem {
+    ToolCallItem {
+        name: clean(&c.name),
+        input: clean(&c.input),
+        path: c.path.as_deref().map(clean),
+        error: c.error,
+        matches: c.matches,
+        files: c.files,
+        added: c.added,
+        removed: c.removed,
+        note: c.note.as_deref().map(clean),
+    }
 }
 
 pub fn parse_logbook_entries(v: &Value) -> Vec<LogbookEntryItem> {
@@ -952,6 +1054,8 @@ pub fn load_from_files_with(
                 .terminal
                 .as_ref()
                 .and_then(|t| t.program.as_deref().map(clean)),
+            // Jumping goes through the agent, which isn't running here.
+            jump: None,
             attach_cmd: s.short.as_ref().map(|sh| format!("claude attach {sh}")),
             resume_cmd: logbook::resume_cmd(&s.cwd, &s.sid),
             permission: if s.reason == "permission" {
@@ -1077,6 +1181,12 @@ pub fn load_from_files(root: &Path, now: i64) -> AppData {
     data
 }
 
+/// How many transcript turns the session screen loads.
+pub const DETAIL_TURNS: usize = 20;
+
+/// The Watch detail box shows only the last reply's footer: one turn.
+pub const PREVIEW_TURNS: usize = 1;
+
 pub fn load_session_detail_from_files(
     root: &Path,
     sid: &str,
@@ -1103,6 +1213,11 @@ pub fn load_session_detail_from_files(
         })
         .collect();
 
+    (history, load_turns_from_files(root, sid, DETAIL_TURNS))
+}
+
+/// The last `n` turns of `sid`'s transcript, with tool calls and footers.
+pub fn load_turns_from_files(root: &Path, sid: &str, n: usize) -> Vec<TranscriptTurnItem> {
     let recorded = std::fs::read_to_string(root.join("sessions").join(format!("{sid}.json")))
         .ok()
         .and_then(|txt| serde_json::from_str::<Value>(&txt).ok())
@@ -1117,19 +1232,20 @@ pub fn load_session_detail_from_files(
             .map(std::path::PathBuf::from)
             .filter(|p| p.is_file()),
     };
-    let turns = tpath
+    tpath
         .map(|p| {
-            transcript::turns(&p, 20)
+            transcript::turns_detailed(&p, n)
                 .into_iter()
                 .map(|t| TranscriptTurnItem {
                     role: t.role.to_string(),
                     text: clean(&t.text),
                     at: t.at,
+                    footer: t.footer.as_deref().map(clean),
+                    tools: t.tools.into_iter().map(tool_call_item).collect(),
                 })
                 .collect()
         })
-        .unwrap_or_default();
-    (history, turns)
+        .unwrap_or_default()
 }
 
 pub fn load_logbook_from_files(
@@ -1173,6 +1289,45 @@ pub fn load_logbook_from_files(
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn jump_comes_from_the_agents_capabilities() {
+        // The shape `Session::to_json` writes (spec §4).
+        let row = |jump: Value| {
+            serde_json::json!({
+                "sid": "7c2e91f0", "short": "7c2e", "cwd": "/home/you/code/docs",
+                "state": "needs_you",
+                "capabilities": {"jump": jump, "reply": false, "answer": false}
+            })
+        };
+        let word = wk_core::jump::Method::Iterm2.word();
+        let s = parse_session(&row(word.into())).unwrap();
+        assert_eq!(s.jump.as_deref(), Some(word));
+        assert_eq!(parse_session(&row(Value::Null)).unwrap().jump, None);
+        let mut bare = row(Value::Null);
+        bare.as_object_mut().unwrap().remove("capabilities");
+        assert_eq!(parse_session(&bare).unwrap().jump, None);
+    }
+
+    #[test]
+    fn folders_and_resume_lines_show_no_full_path() {
+        let home = Some("/home/you");
+        assert_eq!(display_dir("/home/you/code/docs", home), "~/code/docs");
+        assert_eq!(display_dir("/srv/build/docs", home), "…/docs");
+        assert_eq!(
+            display_resume("/home/you/code/docs", "7c2e91f0", home),
+            "cd ~/code/docs && claude -r 7c2e91f0"
+        );
+        assert_eq!(
+            display_resume("/home/you/my docs", "7c2e91f0", home),
+            "cd ~/'my docs' && claude -r 7c2e91f0"
+        );
+        // As the templates show it: the first 8 characters of the id.
+        assert_eq!(
+            display_resume("/home/you/code/api", "6f1c2a9e-3d4b-4c5e", home),
+            "cd ~/code/api && claude -r 6f1c2a9e…"
+        );
+    }
 
     #[test]
     fn loads_design_fixture_directly_without_agent() {

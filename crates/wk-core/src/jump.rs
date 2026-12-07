@@ -15,19 +15,27 @@ pub const TOOL_TIMEOUT: Duration = Duration::from_secs(3);
 pub const OSASCRIPT_TIMEOUT: Duration = Duration::from_secs(10);
 pub const COPY_TIMEOUT: Duration = Duration::from_secs(2);
 
-pub const ITERM_SCRIPT: [&str; 25] = [
+/// The loop variables are index references that AppleScript resolves again
+/// on every use, so a window that moves between two Apple events would make
+/// them name another window. Each window is taken by id first, and every
+/// select names `window id wid`; the session is selected by its unique id, so
+/// a move gives an error (`failed`), never another session.
+pub const ITERM_SCRIPT: [&str; 28] = [
     "on run argv",
     "set want to item 1 of argv",
     "if application id \"com.googlecode.iterm2\" is not running then return \"gone\"",
     "try",
     "tell application id \"com.googlecode.iterm2\"",
     "repeat with w in windows",
-    "repeat with t in tabs of w",
+    "set wid to id of w",
+    "set ti to 0",
+    "repeat with t in tabs of window id wid",
+    "set ti to ti + 1",
     "repeat with s in sessions of t",
     "if (unique id of s) is want then",
-    "select w",
-    "tell t to select",
-    "tell s to select",
+    "tell (first session of tab ti of window id wid whose unique id is want) to select",
+    "tell tab ti of window id wid to select",
+    "select window id wid",
     "activate",
     "return \"ok\"",
     "end if",
@@ -43,7 +51,9 @@ pub const ITERM_SCRIPT: [&str; 25] = [
     "end run",
 ];
 
-pub const TERMINAL_SCRIPT: [&str; 28] = [
+/// The same hardening as `ITERM_SCRIPT`: the window by id, the tab by its tty.
+/// A window without tabs, such as Settings, is skipped.
+pub const TERMINAL_SCRIPT: [&str; 29] = [
     "on run argv",
     "set want to item 1 of argv",
     "if application id \"com.apple.Terminal\" is not running then return \"gone\"",
@@ -52,14 +62,15 @@ pub const TERMINAL_SCRIPT: [&str; 28] = [
     "repeat with w in windows",
     "set ts to {}",
     "try",
-    "set ts to tabs of w",
+    "set wid to id of w",
+    "set ts to tabs of window id wid",
     "on error number n",
     "if n is -1743 then error number n",
     "end try",
     "repeat with t in ts",
     "if (tty of t) is want then",
-    "set selected of t to true",
-    "set index of w to 1",
+    "set selected of (first tab of window id wid whose tty is want) to true",
+    "set index of window id wid to 1",
     "activate",
     "return \"ok\"",
     "end if",
@@ -293,10 +304,13 @@ impl Host {
     }
 }
 
-/// Pure jump capability (IMPLEMENTATION.md §6 precedence).
+/// Pure jump capability (IMPLEMENTATION.md §6 precedence). tmux and WezTerm
+/// check the pane's tty against a recorded `tty`; with none recorded they
+/// need `listed`, like Terminal.app (Review Focus 1).
 pub fn method(t: &Target, h: &Host, listed: bool) -> Option<Method> {
+    let checked = t.tty.is_some() || listed;
     if t.tmux_pane.is_some() {
-        return h.has("tmux").then_some(Method::Tmux);
+        return (h.has("tmux") && checked).then_some(Method::Tmux);
     }
     if t.program.as_deref() == Some("iTerm.app")
         && t.iterm_id.is_some()
@@ -313,7 +327,11 @@ pub fn method(t: &Target, h: &Host, listed: bool) -> Option<Method> {
     {
         return Some(Method::Terminal);
     }
-    if t.program.as_deref() == Some("WezTerm") && t.wezterm_pane.is_some() && h.has("wezterm") {
+    if t.program.as_deref() == Some("WezTerm")
+        && t.wezterm_pane.is_some()
+        && h.has("wezterm")
+        && checked
+    {
         return Some(Method::Wezterm);
     }
     if t.kitty_window.is_some() && t.kitty_listen_on.is_some() && h.has("kitty") {
@@ -596,8 +614,19 @@ pub fn jump(
     }
 }
 
-pub fn new_tab_method(t: &Target, h: &Host) -> Option<Method> {
+/// Whether tmux can take `cwd` literally as `new-window -c`. It expands `-c`
+/// as a format, where `##` is a literal `#`, except that a `#` run right
+/// before `[` stays as it is; and its parser splits commands at an argument
+/// that ends in `;`, even after `--`.
+fn tmux_takes(cwd: &str) -> bool {
+    !cwd.contains("#[") && !cwd.ends_with(';')
+}
+
+/// The new-tab method for the most recent terminal `t` and the folder `cwd`.
+/// It never touches an existing pane, so it needs no tty and no listing.
+pub fn new_tab_method(t: &Target, h: &Host, cwd: &str) -> Option<Method> {
     match method(t, h, true) {
+        Some(Method::Tmux) if !tmux_takes(cwd) => None,
         Some(m @ (Method::Tmux | Method::Wezterm | Method::Kitty)) => Some(m),
         _ => None,
     }
@@ -611,12 +640,16 @@ pub fn open_tab(
     claude: &str,
     sid: &str,
 ) -> Result<Method, JumpError> {
-    match new_tab_method(t, h).ok_or(JumpError::Unsupported)? {
+    match new_tab_method(t, h, cwd).ok_or(JumpError::Unsupported)? {
         Method::Tmux => {
+            // tmux expands `-c` as a format (`#T`, `#{…}`, `#(…)` runs a
+            // command); `##` is its literal `#`. `new_tab_method` has refused
+            // the folders where that isn't so (`tmux_takes`).
+            let dir = cwd.replace('#', "##");
             tmux_call(
                 run,
                 t.tmux_socket.as_deref(),
-                &["new-window", "-c", cwd, "--", claude, "-r", sid],
+                &["new-window", "-c", &dir, "--", claude, "-r", sid],
             )
             .map_err(|_| JumpError::Failed)?;
             Ok(Method::Tmux)
@@ -750,7 +783,7 @@ mod tests {
         );
         assert_eq!(
             method(
-                &target(json!({"program": "tmux", "tmux_pane": "%7"})),
+                &target(json!({"program": "tmux", "tmux_pane": "%7", "tty": "/dev/ttys012"})),
                 &all,
                 false
             ),
@@ -768,7 +801,7 @@ mod tests {
         );
         assert_eq!(
             method(
-                &target(json!({"program": "WezTerm", "wezterm_pane": "3"})),
+                &target(json!({"program": "WezTerm", "wezterm_pane": "3", "tty": "/dev/ttys007"})),
                 &all,
                 false
             ),
@@ -781,6 +814,51 @@ mod tests {
                 false
             ),
             Some(Method::Kitty)
+        );
+    }
+
+    /// RF-15b (Review Focus 1): tmux and WezTerm check the pane's tty against
+    /// the recorded one. With no tty recorded there is nothing to check, so
+    /// they need the sid listed by a good poll, as Terminal.app does.
+    #[test]
+    fn no_tty_needs_a_listing() {
+        let all = all_host();
+        let tmux = target(json!({"program": "tmux", "tmux_pane": "%7"}));
+        assert_eq!(method(&tmux, &all, false), None);
+        assert_eq!(method(&tmux, &all, true), Some(Method::Tmux));
+        let wez = target(json!({"program": "WezTerm", "wezterm_pane": "3"}));
+        assert_eq!(method(&wez, &all, false), None);
+        assert_eq!(method(&wez, &all, true), Some(Method::Wezterm));
+        // Inside tmux, the emulator's ids are never used instead.
+        let inside = target(json!({
+            "program": "tmux",
+            "tmux_pane": "%7",
+            "kitty_window": "1",
+            "kitty_listen_on": "unix:/tmp/k"
+        }));
+        assert_eq!(method(&inside, &all, false), None);
+        // The fallback runs instead: tmux has no front app, the attach
+        // command is copied.
+        let rec = Rec::new(|_, _| Ok(vec![]));
+        let run = |s: &Spec, d| rec.run(s, d);
+        assert_eq!(
+            jump(&run, &all, &tmux, false, Some("claude attach 1f9d")),
+            Ok(Jumped::Fallback {
+                app: None,
+                front: false,
+                command: Some("claude attach 1f9d".into()),
+                copied: true,
+            })
+        );
+        assert!(!rec.calls.borrow().iter().any(|c| c.0 == "tmux"));
+        // The new tab doesn't touch an existing pane, so it needs neither.
+        assert_eq!(
+            new_tab_method(&tmux, &all, "/home/u/api"),
+            Some(Method::Tmux)
+        );
+        assert_eq!(
+            new_tab_method(&wez, &all, "/home/u/api"),
+            Some(Method::Wezterm)
         );
     }
 
@@ -1012,6 +1090,12 @@ mod tests {
         )
         .unwrap();
         std::fs::write(
+            root.join("sessions/ttyd.json"),
+            json!({"state": "needs-you", "terminal": {"program": "tmux", "tmux_pane": "%8", "tty": "/dev/ttys012"}})
+                .to_string(),
+        )
+        .unwrap();
+        std::fs::write(
             root.join("sessions/term.json"),
             json!({"state": "needs-you", "terminal": {"program": "Apple_Terminal", "tty": "/dev/ttys004"}})
                 .to_string(),
@@ -1029,6 +1113,7 @@ mod tests {
                 {"sessionId": "ended", "status": "idle"},
                 {"sessionId": "nofile", "status": "idle"},
                 {"sessionId": "live", "status": "idle"},
+                {"sessionId": "ttyd", "status": "idle"},
                 {"sessionId": "term", "status": "idle"}
             ])
             .to_string()
@@ -1042,29 +1127,25 @@ mod tests {
         assert_eq!(jump_of("ended"), None);
         assert_eq!(jump_of("nofile"), None);
         assert_eq!(jump_of("live"), Some(Method::Tmux));
+        assert_eq!(jump_of("ttyd"), Some(Method::Tmux));
         assert_eq!(jump_of("term"), Some(Method::Terminal));
 
-        // Without a good poll listing, Terminal.app gets None even with a live file.
+        // Without a good poll listing, Terminal.app and a tmux pane with no
+        // recorded tty get None even with a live file (RF-15b). A tmux pane
+        // with a tty keeps its tty check.
         let mut unlisted = build(&inp, Err(crate::problems::claude_cannot_list()));
         fill(&mut unlisted, &all);
-        assert_eq!(
+        let unlisted_of = |sid: &str| {
             unlisted
                 .sessions
                 .iter()
-                .find(|s| s.sid == "term")
+                .find(|s| s.sid == sid)
                 .unwrap()
-                .jump,
-            None
-        );
-        assert_eq!(
-            unlisted
-                .sessions
-                .iter()
-                .find(|s| s.sid == "live")
-                .unwrap()
-                .jump,
-            Some(Method::Tmux)
-        );
+                .jump
+        };
+        assert_eq!(unlisted_of("term"), None);
+        assert_eq!(unlisted_of("live"), None);
+        assert_eq!(unlisted_of("ttyd"), Some(Method::Tmux));
     }
 
     use crate::testutil::Rec;
@@ -1251,6 +1332,101 @@ mod tests {
             "5E1B0C6A-7D2F-4A39-9B84-3C6F1D0E2A57",
             Method::Iterm2,
         );
+    }
+
+    /// I-2 and fix round 1: `repeat with w in windows` binds `w`, `t` and `s`
+    /// to index references (`item k of windows`) that AppleScript resolves
+    /// again on every use, so a window that moves between two Apple events
+    /// could make them name another window's tab and session. Each window is
+    /// taken by id first, its tabs are read through `window id wid`, and the
+    /// session is selected by its unique id, so a move gives an error
+    /// (`failed`), never another session.
+    #[test]
+    fn iterm_script_text() {
+        let want = "\
+on run argv
+set want to item 1 of argv
+if application id \"com.googlecode.iterm2\" is not running then return \"gone\"
+try
+tell application id \"com.googlecode.iterm2\"
+repeat with w in windows
+set wid to id of w
+set ti to 0
+repeat with t in tabs of window id wid
+set ti to ti + 1
+repeat with s in sessions of t
+if (unique id of s) is want then
+tell (first session of tab ti of window id wid whose unique id is want) to select
+tell tab ti of window id wid to select
+select window id wid
+activate
+return \"ok\"
+end if
+end repeat
+end repeat
+end repeat
+end tell
+on error number n
+if n is -1743 then return \"denied\"
+return \"failed\"
+end try
+return \"gone\"
+end run";
+        assert_eq!(ITERM_SCRIPT.join("\n"), want);
+        let at = |line: &str| ITERM_SCRIPT.iter().position(|l| *l == line).unwrap();
+        // The id is the first thing taken from each window.
+        assert_eq!(at("set wid to id of w"), at("repeat with w in windows") + 1);
+        // Every select names the window by id; the session also by its id.
+        for l in ITERM_SCRIPT.iter().filter(|l| l.contains("select")) {
+            assert!(l.contains("window id wid"), "{l}");
+        }
+        assert!(ITERM_SCRIPT
+            .iter()
+            .any(|l| l.starts_with("tell (first session of")
+                && l.contains("whose unique id is want")));
+    }
+
+    /// Fix round 1: Terminal.app is hardened the same way. The tab list comes
+    /// from `window id wid`, and the tab is selected by its tty.
+    #[test]
+    fn terminal_script_text() {
+        let want = "\
+on run argv
+set want to item 1 of argv
+if application id \"com.apple.Terminal\" is not running then return \"gone\"
+try
+tell application id \"com.apple.Terminal\"
+repeat with w in windows
+set ts to {}
+try
+set wid to id of w
+set ts to tabs of window id wid
+on error number n
+if n is -1743 then error number n
+end try
+repeat with t in ts
+if (tty of t) is want then
+set selected of (first tab of window id wid whose tty is want) to true
+set index of window id wid to 1
+activate
+return \"ok\"
+end if
+end repeat
+end repeat
+end tell
+on error number n
+if n is -1743 then return \"denied\"
+return \"failed\"
+end try
+return \"gone\"
+end run";
+        assert_eq!(TERMINAL_SCRIPT.join("\n"), want);
+        for l in TERMINAL_SCRIPT
+            .iter()
+            .filter(|l| l.contains("selected") || l.contains("index"))
+        {
+            assert!(l.contains("window id wid"), "{l}");
+        }
     }
 
     #[test]
@@ -1636,6 +1812,88 @@ mod tests {
                 Err(JumpError::Unsupported)
             );
             assert!(rec.calls.borrow().is_empty());
+        }
+    }
+
+    /// I-3, RF-7b: tmux expands `new-window -c` as a format, so `#T` would
+    /// become the pane title and `#(…)` would run a command. `##` is tmux's
+    /// literal `#`, except right before `[`, where tmux keeps the `#` run as
+    /// it is; and tmux splits commands at an argument that ends in `;`. tmux
+    /// gets no folder it can't take literally: `unsupported`, nothing runs.
+    /// WezTerm and kitty take every folder as it is.
+    #[test]
+    fn open_tab_tmux_folder_is_literal() {
+        let all = all_host();
+        let claude = "/opt/fake/claude";
+        let sid = "l-2";
+        let tmux = target(json!({"tmux_pane": "%7"}));
+        for (cwd, tmux_c) in [
+            ("/home/u/C#Tools", Some("/home/u/C##Tools")),
+            ("/home/u/#(x)", Some("/home/u/##(x)")),
+            (
+                "/home/u/C#x/#(id)/#{pane_id}",
+                Some("/home/u/C##x/##(id)/##{pane_id}"),
+            ),
+            ("/home/u/x;y", Some("/home/u/x;y")),
+            ("/home/u/api", Some("/home/u/api")),
+            ("/home/u/a#[b]", None),
+            ("/home/u/a##[b", None),
+            ("/home/u/x;", None),
+        ] {
+            let rec = Rec::new(|_, _| Ok(vec![]));
+            let run = |s: &Spec, d| rec.run(s, d);
+            let got = open_tab(&run, &all, &tmux, cwd, claude, sid);
+            match tmux_c {
+                Some(c) => {
+                    assert_eq!(got, Ok(Method::Tmux), "{cwd}");
+                    assert_eq!(new_tab_method(&tmux, &all, cwd), Some(Method::Tmux));
+                    assert_eq!(
+                        rec.calls.borrow()[0].1,
+                        ["new-window", "-c", c, "--", claude, "-r", sid],
+                        "{cwd}"
+                    );
+                }
+                None => {
+                    assert_eq!(got, Err(JumpError::Unsupported), "{cwd}");
+                    assert_eq!(new_tab_method(&tmux, &all, cwd), None, "{cwd}");
+                    assert!(rec.calls.borrow().is_empty(), "{cwd}");
+                }
+            }
+
+            let rec = Rec::new(|_, _| Ok(vec![]));
+            let run = |s: &Spec, d| rec.run(s, d);
+            let t = target(json!({"program": "WezTerm", "wezterm_pane": "3"}));
+            assert_eq!(
+                open_tab(&run, &all, &t, cwd, claude, sid),
+                Ok(Method::Wezterm)
+            );
+            assert_eq!(
+                rec.calls.borrow()[0].1,
+                ["cli", "spawn", "--cwd", cwd, "--", claude, "-r", sid]
+            );
+
+            let rec = Rec::new(|_, _| Ok(vec![]));
+            let run = |s: &Spec, d| rec.run(s, d);
+            let t = target(json!({"kitty_window": "1", "kitty_listen_on": "unix:/tmp/k"}));
+            assert_eq!(
+                open_tab(&run, &all, &t, cwd, claude, sid),
+                Ok(Method::Kitty)
+            );
+            assert_eq!(
+                rec.calls.borrow()[0].1,
+                [
+                    "@",
+                    "--to",
+                    "unix:/tmp/k",
+                    "launch",
+                    "--type=tab",
+                    "--cwd",
+                    cwd,
+                    claude,
+                    "-r",
+                    sid
+                ]
+            );
         }
     }
 }

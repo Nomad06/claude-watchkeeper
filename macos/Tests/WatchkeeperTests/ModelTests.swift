@@ -16,7 +16,7 @@ final class ModelTests: XCTestCase {
             sid: "7c2e",
             name: "docs",
             folder: "docs",
-            cwd: "/Users/you/code/docs",
+            cwd: "/srv/code/docs",
             state: .needsYou,
             reason: "question",
             mission: "update API reference",

@@ -22,6 +22,7 @@ pub mod rules;
 pub mod schedule;
 pub mod sessions;
 pub mod settings;
+pub mod signals;
 pub mod slack_app;
 pub mod steps;
 pub mod style;

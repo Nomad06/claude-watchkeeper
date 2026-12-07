@@ -36,6 +36,12 @@ pub enum SourceEvent {
         history: Vec<HistorySegmentItem>,
         turns: Vec<TranscriptTurnItem>,
     },
+    /// The last reply of `sid` as its transcript has it: when and its footer.
+    Preview {
+        sid: String,
+        at: Option<i64>,
+        footer: Option<String>,
+    },
     Logbook {
         date: String,
         entries: Vec<LogbookEntryItem>,
@@ -63,6 +69,7 @@ pub enum SourceEvent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SourceCmd {
     LoadDetail(String),
+    LoadPreview(String),
     LoadLogbook(String),
     LoadSettings,
     RunDoctor,
@@ -126,18 +133,36 @@ pub fn load_detail(
     )
     .filter(|r| r.get("ok").and_then(Value::as_bool) == Some(true))
     .map(|r| parse_history(&r));
-    let turns = client::request(
-        root,
-        &json!({"op": "transcript_tail", "id": 11, "sid": sid, "turns": 20}),
-        AGENT_BUDGET,
-    )
-    .filter(|r| r.get("ok").and_then(Value::as_bool) == Some(true))
-    .map(|r| parse_transcript_tail(&r));
+    let turns = agent_turns(root, sid, model::DETAIL_TURNS);
 
     match (hist, turns) {
         (Some(h), Some(t)) => (h, t),
         _ => model::load_session_detail_from_files(root, sid, now, tz_offset),
     }
+}
+
+/// `transcript_tail` with `detail` from the agent; `None` when it can't answer.
+fn agent_turns(root: &Path, sid: &str, n: usize) -> Option<Vec<TranscriptTurnItem>> {
+    client::request(
+        root,
+        &json!({"op": "transcript_tail", "id": 11, "sid": sid, "turns": n, "detail": true}),
+        AGENT_BUDGET,
+    )
+    .filter(|r| r.get("ok").and_then(Value::as_bool) == Some(true))
+    .map(|r| parse_transcript_tail(&r))
+}
+
+/// The Watch detail box's footer: the last turn only, no state history.
+/// `(when the reply was written, its footer)`, or nothing when the last turn
+/// isn't a reply with text.
+pub fn load_preview(root: &Path, sid: &str) -> (Option<i64>, Option<String>) {
+    let turns = agent_turns(root, sid, model::PREVIEW_TURNS)
+        .unwrap_or_else(|| model::load_turns_from_files(root, sid, model::PREVIEW_TURNS));
+    turns
+        .into_iter()
+        .last()
+        .filter(|t| t.role == "assistant" && !t.text.trim().is_empty())
+        .map_or((None, None), |t| (t.at, t.footer))
 }
 
 pub fn load_logbook(
@@ -242,6 +267,10 @@ fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
                 history,
                 turns,
             });
+        }
+        SourceCmd::LoadPreview(sid) => {
+            let (at, footer) = load_preview(root, &sid);
+            let _ = tx.send(SourceEvent::Preview { sid, at, footer });
         }
         SourceCmd::LoadLogbook(date) => {
             let (entries, range, path, days_kept, after_min) = load_logbook(root, &date, now, None);
@@ -501,12 +530,20 @@ fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
                 Duration::from_secs(2),
             )
             .is_ok();
-            if ok {
-                feedback(tx, format!("Opened {path}"), false);
-            } else {
-                feedback(tx, path, false);
-            }
+            let home = std::env::var("HOME").ok();
+            let (message, is_error) = open_file_feedback(&path, ok, home.as_deref());
+            feedback(tx, message, is_error);
         }
+    }
+}
+
+/// The toast after opening a file, with the path the short way (rule 10).
+fn open_file_feedback(path: &str, ok: bool, home: Option<&str>) -> (String, bool) {
+    let shown = crate::model::display_dir(path, home);
+    if ok {
+        (format!("Opened {shown}"), false)
+    } else {
+        (format!("Couldn't open {shown}"), true)
     }
 }
 
@@ -517,7 +554,9 @@ fn try_subscribe(root: &Path) -> Option<(BufReader<UnixStream>, UnixStream)> {
         .set_read_timeout(Some(Duration::from_millis(250)))
         .ok()?;
     let mut writer = stream.try_clone().ok()?;
-    writeln!(writer, r#"{{"op":"subscribe","id":1}}"#).ok()?;
+    // RF-25: the terminal app shows no banners, so the agent posts none to
+    // it and never waits for its ack.
+    writeln!(writer, r#"{{"op":"subscribe","id":1,"banners":false}}"#).ok()?;
     writer.flush().ok()?;
     Some((BufReader::new(stream), writer))
 }
@@ -622,5 +661,52 @@ fn run_loop(
                 let _ = tx.send(SourceEvent::Snapshot(data));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::net::UnixListener;
+
+    /// Rule 10: the toast after `o open file` names the file the short way.
+    #[test]
+    fn open_file_feedback_never_shows_the_full_path() {
+        let home = Some("/home/you");
+        let path = "/home/you/.config/wk/logbook/2026-12-04.md";
+        assert_eq!(
+            open_file_feedback(path, true, home),
+            (
+                "Opened ~/.config/wk/logbook/2026-12-04.md".to_string(),
+                false
+            )
+        );
+        assert_eq!(
+            open_file_feedback("/srv/wk/config", false, home),
+            ("Couldn't open …/config".to_string(), true)
+        );
+    }
+
+    /// RF-25: the terminal app shows no banners, so it subscribes with
+    /// `banners: false` and the agent never waits for its ack.
+    #[test]
+    fn the_subscribe_line_asks_for_no_banners() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos());
+        // A short /tmp root, so `agent.sock` fits `sun_path`.
+        let root = PathBuf::from(format!("/tmp/wk-tui-sub-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let listener = UnixListener::bind(client::sock_path(&root)).unwrap();
+        let sub = try_subscribe(&root);
+        let (conn, _) = listener.accept().unwrap();
+        let mut line = String::new();
+        BufReader::new(conn).read_line(&mut line).unwrap();
+        drop(sub);
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(
+            serde_json::from_str::<Value>(&line).unwrap(),
+            json!({"op": "subscribe", "id": 1, "banners": false})
+        );
     }
 }

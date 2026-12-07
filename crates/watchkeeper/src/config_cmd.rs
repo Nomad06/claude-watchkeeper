@@ -120,9 +120,11 @@ fn clip(v: &str) -> String {
     }
 }
 
-/// The settings grid of `tui/07`: `2ch 18ch 15ch 1fr`, 1ch gaps.
+/// The settings grid of `tui/07`: `2ch 18ch 15ch 1fr`, 1ch gaps. A longer
+/// key (`native_notifications` is 20) pushes only its own row along.
 fn grid(rows: &[Row], p: Paint) -> Vec<String> {
     let dim = |t: &str| render::color(p, style::TEXT_DIM, t);
+    let key_w = 18;
     let mut lines = Vec::new();
     let mut group = "";
     for r in rows {
@@ -140,7 +142,7 @@ fn grid(rows: &[Row], p: Paint) -> Vec<String> {
         };
         lines.push(format!(
             "{mark} {} {} {}",
-            fmt::pad(r.st.key, 18),
+            fmt::pad(r.st.key, key_w),
             fmt::pad(&clip(&r.value), 15),
             dim(&r.description)
         ));

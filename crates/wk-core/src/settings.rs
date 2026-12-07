@@ -74,7 +74,7 @@ pub static ALL: [Setting; 19] = [
         "native_notifications",
         "auto",
         "signals",
-        Rule::OneOf(&["auto", "on", "off"]),
+        Rule::OneOf(&["auto", "off"]),
     ),
     s(
         "slack_mode",
@@ -786,13 +786,16 @@ mod tests {
         assert_eq!(validate("notify_sound", "Ping_v2"), Ok("Ping_v2".into()));
         assert!(validate("notify_sound", "a/b").is_err());
         assert!(validate("notify_sound", "has space").is_err());
-        for mode in ["auto", "on", "off"] {
+        for mode in ["auto", "off"] {
             assert_eq!(validate("native_notifications", mode), Ok(mode.to_string()));
         }
-        assert_eq!(
-            validate("native_notifications", "sometimes"),
-            Err("Use auto or on or off".into())
-        );
+        // IMPLEMENTATION.md §2 Open 2 names `auto|off` only.
+        for bad in ["on", "sometimes"] {
+            assert_eq!(
+                validate("native_notifications", bad),
+                Err("Use auto or off".into())
+            );
+        }
     }
 
     #[test]

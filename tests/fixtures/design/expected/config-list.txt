@@ -14,7 +14,7 @@ signals
 •  quiet_hours        22-8            no pings from 22:00 to 08:00
    quiet_all_day                      no quiet days (e.g. sat,sun)
    notify_sound       Glass           Mac banner sound (or none)
-   native_notifications auto            Mac app banners (auto, on, or off)
+   native_notifications auto            Mac app banners (auto or off)
    slack_mode         webhook         webhook link, or app for threads and Mute
 
 logbook

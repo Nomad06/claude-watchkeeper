@@ -60,6 +60,11 @@ pub fn ymd(tm: &Tm) -> String {
     format!("{:04}-{:02}-{:02}", tm.year, tm.month, tm.day)
 }
 
+/// `HH:MM`
+pub fn hm(tm: &Tm) -> String {
+    format!("{:02}:{:02}", tm.hour, tm.minute)
+}
+
 /// `YYYYMMDD`
 pub fn ymd_compact(tm: &Tm) -> String {
     format!("{:04}{:02}{:02}", tm.year, tm.month, tm.day)
@@ -108,6 +113,8 @@ mod tests {
         assert_eq!(ymd_compact(&utc(0)), "19700101");
         assert_eq!(ymd(&utc(1764847920)), "2025-12-04");
         assert_eq!(ymd_compact(&utc(1764847920)), "20251204");
+        assert_eq!(hm(&utc(1764847920)), "11:32");
+        assert_eq!(hm(&utc(0)), "00:00");
     }
 
     #[test]

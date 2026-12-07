@@ -383,8 +383,9 @@ impl Drop for AgentProc {
 pub const DEAD_SLACK_API: &str = "http://127.0.0.1:9/api";
 
 /// Every tool a sender, the agent, the installer or a jump may start by bare
-/// name: the 7 from M2, then the terminal tools.
-pub const GUARDED: [&str; 15] = [
+/// name: the 7 from M2, then the terminal tools, then the installer's `pkill`
+/// and `defaults` (they reach the real SwiftBar and its settings).
+pub const GUARDED: [&str; 17] = [
     "osascript",
     "notify-send",
     "curl",
@@ -400,13 +401,15 @@ pub const GUARDED: [&str; 15] = [
     "wl-copy",
     "xclip",
     "xsel",
+    "pkill",
+    "defaults",
 ];
 
 /// One recording fake per name in `bin`. Each appends its arguments to
 /// `calls/{name}` (a clipboard tool also appends its stdin to
 /// `calls/{name}.in`), then sources `answers/{name}.sh` when that exists: a test's own `sh`
 /// snippet, which can `echo`, `sleep` or `exit`. Then `osascript` logs to
-/// `sent_log` only a `display notification`, `notify-send` always; `curl`
+/// `sent_log` only a `display notification`, `notify-send` all but `--help`; `curl`
 /// (its stdin also recorded) answers 200 and `claude` answers `agents` with
 /// the `agents.json` beside `bin`.
 pub fn write_fakes(bin: &Path, calls: &Path, answers: &Path, sent_log: &Path, names: &[&str]) {
@@ -435,7 +438,10 @@ pub fn write_fakes(bin: &Path, calls: &Path, answers: &Path, sent_log: &Path, na
             "osascript" => s.push_str(&format!(
                 "case \"$*\" in *'display notification'*) printf '%s\\n' \"$*\" >>'{sent}' ;; esac\n"
             )),
-            "notify-send" => s.push_str(&format!("printf '%s\\n' \"$*\" >>'{sent}'\n")),
+            // `--help` (the agent's probe for the Jump button) is no send.
+            "notify-send" => s.push_str(&format!(
+                "[ \"$1\" = --help ] || printf '%s\\n' \"$*\" >>'{sent}'\n"
+            )),
             "curl" => s.push_str("printf 200\n"),
             "claude" => s.push_str(&format!(
                 "case \"$1\" in\n  agents) cat '{}' ;;\n  -p) cat >/dev/null; printf 'Goal: g\\nDone: d\\nNext: n\\nBlocked: none\\n' ;;\nesac\n",
@@ -451,7 +457,13 @@ pub fn write_fakes(bin: &Path, calls: &Path, answers: &Path, sent_log: &Path, na
 /// unless secrets use the file, every guarded name resolves inside `bin` on
 /// its `PATH` and `WATCHKEEPER_CLAUDE` is inside `bin`.
 fn guard(bin: &Path, env: &[(String, String)]) {
-    let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+    // The last value of a key is the one the child gets (`set_env` appends).
+    let get = |k: &str| {
+        env.iter()
+            .rev()
+            .find(|(n, _)| n == k)
+            .map(|(_, v)| v.as_str())
+    };
     assert_eq!(get("WATCHKEEPER_SECRET_BACKEND"), Some("file"), "guard");
     for name in GUARDED {
         match lookup(name, get("PATH").unwrap_or("")) {
@@ -588,9 +600,25 @@ impl Fakes {
         write_exec(&self.fakebin().join("jq"), "#!/bin/sh\nexit 127\n");
     }
 
+    /// Opt-in: one more `WATCHKEEPER_*` variable in `env()`, for a test that
+    /// tunes the agent (kept in a file, so every later `env()` sees it).
+    pub fn set_env(&self, key: &str, value: &str) {
+        use std::io::Write;
+        assert!(
+            key.starts_with("WATCHKEEPER_"),
+            "only WATCHKEEPER_* variables"
+        );
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.tmp.join("extra.env"))
+            .unwrap();
+        writeln!(f, "{key}={value}").unwrap();
+    }
+
     pub fn env(&self) -> Vec<(String, String)> {
         let s = |p: PathBuf| p.to_str().unwrap().to_string();
-        vec![
+        let mut env: Vec<(String, String)> = vec![
             ("WATCHKEEPER_DIR".into(), s(self.data())),
             (
                 "PATH".into(),
@@ -603,7 +631,16 @@ impl Fakes {
                 s(self.fakebin().join("claude")),
             ),
             ("WATCHKEEPER_SLACK_API_BASE".into(), DEAD_SLACK_API.into()),
-        ]
+        ];
+        if let Ok(extra) = std::fs::read_to_string(self.tmp.join("extra.env")) {
+            env.extend(
+                extra
+                    .lines()
+                    .filter_map(|l| l.split_once('='))
+                    .map(|(k, v)| (k.to_string(), v.to_string())),
+            );
+        }
+        env
     }
 
     /// Panics unless every guarded name resolves to a fake on `env()`'s `PATH`.
