@@ -71,6 +71,8 @@ public enum SettingsWords {
     public static let pickTrigger = "Pick at least one"
     public static let cantSave = "Couldn't save: is the agent running?"
     public static let cantLoad = "Couldn't load settings from the agent"
+    /// Shown, not offered: a `focus` flag stored in `notify_steps`.
+    public static let focusStored = "Marked Through Focus (needs a signed app)"
 
     // Preview words when no session is waiting (no sample data in code).
     public static let previewFolder = "project"

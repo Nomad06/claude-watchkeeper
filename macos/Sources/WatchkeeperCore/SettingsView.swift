@@ -518,7 +518,8 @@ public struct SettingsView: View {
             }
 
             // No "Through Focus" chip: Time Sensitive banners need an
-            // entitlement only a Developer ID build has (rule 3).
+            // entitlement only a Developer ID build has (rule 3). A flag
+            // already stored is shown as it is, not offered.
             HStack(spacing: 4) {
                 stepChip("Mac", active: step.desktop) {
                     Task { await settings.toggleStepChannel(id: step.id, slack: false) }
@@ -526,6 +527,12 @@ public struct SettingsView: View {
                 stepChip("Slack", active: step.slack) {
                     Task { await settings.toggleStepChannel(id: step.id, slack: true) }
                 }
+            }
+            if step.focus {
+                Text(SettingsWords.focusStored)
+                    .font(.system(size: Tokens.TypeScale.meta))
+                    .foregroundColor(Tokens.Colors.textDim)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(10)
