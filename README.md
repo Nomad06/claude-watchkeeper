@@ -249,13 +249,14 @@ It may be waiting on a permission prompt. Click the session in the menu bar: it 
 Claude Code hooks ─────────┐
 (session start, prompt,    │
  permission prompt, stop)  ├──► ~/.claude/watchkeeper/sessions/<id>.json ──┐
-Claude's status line ──────┘                     │                        ├──► Watchkeeper.app (macOS menu bar)
-claude agents --json  (Claude Code's own list) ──┼────────────────────────┘
-                                                  └──► timers / agent ──► Mac / Slack notification, logbook entry
+Claude's status line ──────┘                                                ├──► agent ──┬──► Watchkeeper.app (macOS menu bar, over agent.sock)
+claude agents --json  (Claude Code's own list) ─────────────────────────────┘            └──► Mac / Slack notification, logbook entry
 ```
 
+Without the agent, the bash timers send the notifications and write the logbook, and there is no menu bar app.
+
 - `scripts/watchkeeper.sh`: one hook script for all events. At session start it asks Claude to write the status line; at the end of each reply it reads it.
-- `macos/`: `Watchkeeper.app`, the native macOS menu-bar app connected to `agent.sock` (Sessions, Session Detail, and Logbook tabs; global shortcut `⌥⌘W`).
+- `macos/`: `Watchkeeper.app`, the native macOS menu-bar app connected to `agent.sock`: the Sessions and Logbook tabs and each session's detail, opened with `⌥⌘W`.
 - `scripts/dispatch.sh`: after a state change it starts a small sleeping timer. When the timer is due and nothing happened in between, it sends the notification or writes the logbook entry; any reply cancels it.
 - `scripts/logbook.sh`: writes the daily logbook. `scripts/setup.sh`: the notification setup. `scripts/lib.sh`: shared helpers (settings, Keychain, channels).
 - `install.sh`: the installer.
