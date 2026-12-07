@@ -38,13 +38,16 @@ pub fn render_compact(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
             if state.open_sid.is_some() {
                 super::session::render_full(state, chunks[2], buf, mode);
                 super::render_key_bar_with_toast(
-                    &[
-                        ("esc", "back", false),
-                        ("^j", "jump", true),
-                        ("a", "attach", false),
-                        ("l", "logbook", false),
-                        ("q", "quit", false),
-                    ],
+                    &super::visible_keys(
+                        state,
+                        &[
+                            ("esc", "back", false),
+                            ("^j", "jump", true),
+                            ("a", "attach", false),
+                            ("l", "logbook", false),
+                            ("q", "quit", false),
+                        ],
+                    ),
                     state.toast.as_ref(),
                     chunks[3],
                     buf,
@@ -88,13 +91,16 @@ pub fn render_compact(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
         Tab::Signals => {
             super::signals::render_full(state, chunks[2], buf, mode);
             super::render_key_bar_with_toast(
-                &[
-                    ("tab", "box", false),
-                    ("p", "pause", false),
-                    ("t", "test", false),
-                    ("1", "watch", false),
-                    ("q", "quit", false),
-                ],
+                &super::visible_keys(
+                    state,
+                    &[
+                        ("tab", "box", false),
+                        ("p", "pause", false),
+                        ("t", "test", false),
+                        ("1", "watch", false),
+                        ("q", "quit", false),
+                    ],
+                ),
                 state.toast.as_ref(),
                 chunks[3],
                 buf,

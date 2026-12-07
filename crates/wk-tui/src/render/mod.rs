@@ -249,8 +249,32 @@ pub fn render(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
             ]
         }
     };
-    render_key_bar_with_toast(key_items, state.toast.as_ref(), chunks[2], buf, mode);
+    render_key_bar_with_toast(
+        &visible_keys(state, key_items),
+        state.toast.as_ref(),
+        chunks[2],
+        buf,
+        mode,
+    );
     render_active_overlay(state, area, buf, mode);
+}
+
+/// Key hints that cannot work right now are hidden (rule 3): "attach"
+/// needs a short id on the selected session, "test" needs the agent and an
+/// enabled channel.
+pub(crate) fn visible_keys<'a>(
+    state: &AppState,
+    items: &[(&'a str, &'a str, bool)],
+) -> Vec<(&'a str, &'a str, bool)> {
+    items
+        .iter()
+        .copied()
+        .filter(|(k, label, _)| match (*k, *label) {
+            ("a", "attach") => state.can_copy_attach(),
+            ("t", "test") => state.test_notify_channel().is_some(),
+            _ => true,
+        })
+        .collect()
 }
 
 fn render_active_overlay(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {

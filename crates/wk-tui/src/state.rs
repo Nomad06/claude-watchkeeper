@@ -47,8 +47,6 @@ pub enum PaletteKind {
     ActionTestNotify,
     ActionOpenLogbook,
     ActionOpenSignals,
-    ActionOpenSettings,
-    ActionRunDoctor,
     CopyResume(String),
 }
 
@@ -246,6 +244,23 @@ impl AppState {
         }
     }
 
+    #[cfg(test)]
+    fn apply_settings_for_test(&mut self, key: &str, value: &str) {
+        if let Some(it) = self.settings.iter_mut().find(|s| s.key == key) {
+            it.value = value.to_string();
+        } else {
+            self.settings.push(SettingItem {
+                key: key.to_string(),
+                value: value.to_string(),
+                default: String::new(),
+                group: "signals".into(),
+                description: String::new(),
+                changed: false,
+            });
+        }
+        self.sync_settings_cache();
+    }
+
     fn sync_settings_cache(&mut self) {
         let get = |k: &str| {
             self.settings
@@ -439,14 +454,60 @@ impl AppState {
         self.settings.get(self.settings_selected)
     }
 
+    /// First notification channel that is switched on, when the agent can
+    /// send a test through it right now. `None` hides every "test" control.
+    pub fn test_notify_channel(&self) -> Option<String> {
+        if !self.connected {
+            return None;
+        }
+        self.data
+            .signals
+            .channels
+            .iter()
+            .find(|c| c.on)
+            .map(|c| c.id.clone())
+    }
+
+    /// The selected session has a short id, so "copy attach command" works.
+    pub fn can_copy_attach(&self) -> bool {
+        self.selected_session()
+            .is_some_and(|s| s.attach_cmd.is_some())
+    }
+
+    /// Sessions the palette lists before the "more sessions" row.
+    pub const PALETTE_SESSIONS_SHOWN: usize = 4;
+
+    /// Sessions matching the palette query that do not fit in the list.
+    pub fn palette_more_sessions(&self) -> usize {
+        self.palette_items_full().1
+    }
+
+    /// Number shown as "N results": sessions and actions, not closed rows.
+    pub fn palette_result_count(&self) -> usize {
+        let (items, more) = self.palette_items_full();
+        more + items
+            .iter()
+            .filter(|e| !matches!(e.kind, PaletteKind::CopyResume(_)))
+            .count()
+    }
+
     pub fn palette_items(&self) -> Vec<PaletteEntry> {
+        self.palette_items_full().0
+    }
+
+    fn palette_items_full(&self) -> (Vec<PaletteEntry>, usize) {
         let q = self.palette_query.trim().to_ascii_lowercase();
         let matches = |hay: &str| q.is_empty() || hay.to_ascii_lowercase().contains(&q);
         let mut out = Vec::new();
+        let mut more = 0usize;
 
         for s in self.visible_watch_rows() {
             let hay = format!("{} {} {}", s.folder, s.mission, s.state.lower_word());
             if matches(&hay) {
+                if out.len() >= Self::PALETTE_SESSIONS_SHOWN {
+                    more += 1;
+                    continue;
+                }
                 let raw_age = s.age_text(self.now);
                 let age_cell = if s.stale {
                     format!("~{raw_age}")
@@ -477,35 +538,28 @@ impl AppState {
         } else {
             "Pause pings for 1 hour".to_string()
         };
-        let actions = [
-            (longest_label, "n", PaletteKind::ActionJumpLongest),
-            (pause_label, "p", PaletteKind::ActionTogglePause),
-            (
+        let mut actions = Vec::new();
+        if self.longest_waiting_session().is_some() {
+            actions.push((longest_label, "n", PaletteKind::ActionJumpLongest));
+        }
+        actions.push((pause_label, "p", PaletteKind::ActionTogglePause));
+        if self.test_notify_channel().is_some() {
+            actions.push((
                 "Send a test notification".to_string(),
                 "t",
                 PaletteKind::ActionTestNotify,
-            ),
-            (
-                "Open today's logbook".to_string(),
-                "2",
-                PaletteKind::ActionOpenLogbook,
-            ),
-            (
-                "Change notification settings…".to_string(),
-                "3",
-                PaletteKind::ActionOpenSignals,
-            ),
-            (
-                "All settings & doctor".to_string(),
-                "4",
-                PaletteKind::ActionOpenSettings,
-            ),
-            (
-                "Run doctor checks again".to_string(),
-                "r",
-                PaletteKind::ActionRunDoctor,
-            ),
-        ];
+            ));
+        }
+        actions.push((
+            "Open today's logbook".to_string(),
+            "2",
+            PaletteKind::ActionOpenLogbook,
+        ));
+        actions.push((
+            "Change notification settings…".to_string(),
+            "3",
+            PaletteKind::ActionOpenSignals,
+        ));
         for (label, shortcut, kind) in actions {
             if matches(&label) {
                 out.push(PaletteEntry {
@@ -537,7 +591,7 @@ impl AppState {
                 });
             }
         }
-        out
+        (out, more)
     }
 
     fn clamp_selections(&mut self) {
@@ -718,9 +772,10 @@ impl AppState {
             PaletteKind::SessionJump(sid) => vec![Action::Source(SourceCmd::Jump(sid))],
             PaletteKind::ActionJumpLongest => self.jump_longest_action(),
             PaletteKind::ActionTogglePause => vec![self.toggle_pause_action()],
-            PaletteKind::ActionTestNotify => vec![Action::Source(SourceCmd::TestNotify {
-                channel: "desktop".to_string(),
-            })],
+            PaletteKind::ActionTestNotify => match self.test_notify_channel() {
+                Some(channel) => vec![Action::Source(SourceCmd::TestNotify { channel })],
+                None => vec![],
+            },
             PaletteKind::ActionOpenLogbook => {
                 self.tab = Tab::Logbook;
                 self.open_sid = None;
@@ -732,19 +787,6 @@ impl AppState {
                 self.tab = Tab::Signals;
                 self.open_sid = None;
                 vec![Action::Source(SourceCmd::LoadSettings)]
-            }
-            PaletteKind::ActionOpenSettings => {
-                self.tab = Tab::Settings;
-                self.open_sid = None;
-                vec![
-                    Action::Source(SourceCmd::LoadSettings),
-                    Action::Source(SourceCmd::RunDoctor),
-                ]
-            }
-            PaletteKind::ActionRunDoctor => {
-                self.tab = Tab::Settings;
-                self.open_sid = None;
-                vec![Action::Source(SourceCmd::RunDoctor)]
             }
             PaletteKind::CopyResume(cmd) => vec![Action::Copy {
                 label: "resume command".to_string(),
@@ -809,20 +851,13 @@ impl AppState {
         let Some(s) = self.selected_session() else {
             return vec![];
         };
-        if let Some(cmd) = s.attach_cmd {
-            vec![Action::Copy {
+        match s.attach_cmd {
+            Some(cmd) => vec![Action::Copy {
                 label: "attach command".to_string(),
                 text: cmd,
-            }]
-        } else {
-            self.toast = Some((
-                "No short ID for attach; press y for resume".to_string(),
-                false,
-            ));
-            vec![Action::Toast {
-                message: "No short ID for attach; press y for resume".to_string(),
-                is_error: false,
-            }]
+            }],
+            // No short id: the control is hidden, so the key does nothing.
+            None => vec![],
         }
     }
 
@@ -1044,7 +1079,6 @@ impl AppState {
                     } else {
                         "minimal"
                     };
-                    self.notify_detail = next.to_string();
                     return vec![Action::Source(SourceCmd::ConfigSet {
                         key: "notify_detail".to_string(),
                         value: next.to_string(),
@@ -1053,13 +1087,12 @@ impl AppState {
             },
             KeyCode::Char('p') => return vec![self.toggle_pause_action()],
             KeyCode::Char('t') => {
-                return vec![Action::Source(SourceCmd::TestNotify {
-                    channel: "desktop".to_string(),
-                })];
+                if let Some(channel) = self.test_notify_channel() {
+                    return vec![Action::Source(SourceCmd::TestNotify { channel })];
+                }
             }
             KeyCode::Char('d') => {
                 let next = if self.notify_done { "0" } else { "1" };
-                self.notify_done = !self.notify_done;
                 return vec![Action::Source(SourceCmd::ConfigSet {
                     key: "notify_done".to_string(),
                     value: next.to_string(),
@@ -1140,6 +1173,7 @@ mod tests {
 
     fn sample_state() -> AppState {
         let mut st = AppState::new(1_764_847_920, Some(0));
+        st.connected = true;
         st.logbook_path = "/tmp/logbook/2025-12-04.md".into();
         st.settings = vec![
             SettingItem {
@@ -1261,6 +1295,55 @@ mod tests {
             summary_model: None,
         }];
         st
+    }
+
+    #[test]
+    fn toggles_flip_only_after_the_save_comes_back() {
+        let mut st = sample_state();
+        st.handle_key(key(KeyCode::Char('3')));
+        let before = (st.notify_done, st.notify_detail.clone());
+        st.handle_key(key(KeyCode::Char('d')));
+        st.handle_key(key(KeyCode::Tab));
+        st.handle_key(key(KeyCode::Char(' ')));
+        assert_eq!((st.notify_done, st.notify_detail.clone()), before);
+        st.apply_settings_for_test("notify_done", "1");
+        assert!(st.notify_done);
+    }
+
+    #[test]
+    fn test_notify_uses_an_enabled_channel_and_hides_when_agent_is_down() {
+        let mut st = sample_state();
+        st.data.signals.channels[0].on = false;
+        assert_eq!(st.test_notify_channel().as_deref(), Some("slack"));
+        st.handle_key(key(KeyCode::Char('3')));
+        assert_eq!(
+            st.handle_key(key(KeyCode::Char('t'))),
+            vec![Action::Source(SourceCmd::TestNotify {
+                channel: "slack".into()
+            })]
+        );
+        st.data.signals.channels[1].on = false;
+        assert!(st.test_notify_channel().is_none());
+        assert!(st.handle_key(key(KeyCode::Char('t'))).is_empty());
+        st.data.signals.channels[1].on = true;
+        st.connected = false;
+        assert!(st.handle_key(key(KeyCode::Char('t'))).is_empty());
+        assert!(!st
+            .palette_items()
+            .iter()
+            .any(|e| e.kind == PaletteKind::ActionTestNotify));
+    }
+
+    #[test]
+    fn attach_without_short_id_does_nothing_and_is_hidden() {
+        let mut st = sample_state();
+        st.data.sessions[0].attach_cmd = None;
+        st.data.sessions[0].short = None;
+        let sel = st.selected_session().unwrap();
+        assert!(sel.attach_cmd.is_none());
+        assert!(!st.can_copy_attach());
+        assert!(st.handle_key(key(KeyCode::Char('a'))).is_empty());
+        assert!(st.toast.is_none());
     }
 
     #[test]
