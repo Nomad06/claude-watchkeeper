@@ -718,6 +718,9 @@ pub(crate) fn send_desktop(
             }
         }
     }
+    // The banner's sound is the one to play (spec §2: the first ping or a
+    // Through Focus step); `None` there is a silent reminder.
+    let sound = banner.map_or(sound, |b| Some(b.sound.as_deref().unwrap_or("none")));
     notify::desktop_with_sound(sc, &legacy.title, &legacy.body, sound)
 }
 
@@ -1263,6 +1266,59 @@ mod tests {
             .map(|p| &p["post_notification"]["id"])
             .collect();
         assert_eq!(ids, [&json!("wk.s-1")], "one banner, its own");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// Spec §2: a session's AppleScript fallback (the app didn't take the
+    /// banner) sounds on the first ping or a Through Focus step only.
+    #[test]
+    fn the_applescript_fallback_sounds_on_the_first_ping_only() {
+        let d = tmp("fallback-sound");
+        std::fs::write(
+            d.join("config"),
+            "notify_sound=Ping\nnotify_steps=10:desktop,30:desktop,60:desktop+focus\n",
+        )
+        .unwrap();
+        let (nd, _) = recording();
+        nd.set_subscribers(&[]);
+        let calls = RefCell::new(Vec::new());
+        let run = |s: &Spec, _t: Duration| -> Result<Vec<u8>, RunError> {
+            calls
+                .borrow_mut()
+                .push(format!("{} {}", s.program, s.args.join(" ")));
+            Ok(Vec::new())
+        };
+        let cx = EffectCtx {
+            root: &d,
+            run: &run,
+            mac: true,
+            keychain: false,
+            claude: "claude",
+            native: Some(&nd),
+            banner_jump: None,
+        };
+        for level in [1, 2, 3] {
+            ledger::claim(&d, "s-1", S0, Key::Step(level), S0 + 600).unwrap();
+            let mut e = ping_effect(Key::Step(level));
+            if let Effect::Ping { level: l, .. } = &mut e {
+                *l = level;
+            }
+            perform_pings(&cx, &[e], S0 + 600 * i64::from(level));
+        }
+        let c = calls.into_inner();
+        assert_eq!(c.len(), 3, "{c:?}");
+        assert!(c.iter().all(|a| a.starts_with("osascript ")), "{c:?}");
+        assert!(c[0].contains("sound name \"Ping\""), "first ping: {}", c[0]);
+        assert!(
+            !c[1].contains("sound name"),
+            "a reminder is silent: {}",
+            c[1]
+        );
+        assert!(
+            c[2].contains("sound name \"Ping\""),
+            "Through Focus: {}",
+            c[2]
+        );
         std::fs::remove_dir_all(d).unwrap();
     }
 
