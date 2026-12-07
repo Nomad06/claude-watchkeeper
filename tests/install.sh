@@ -702,6 +702,14 @@ XEOF5
   check "macOS tampered app: not installed" "$(has "$APP_DST")" "no"
   contains "macOS tampered app: warns checksum" "$OUT" "did not match its checksum"
 
+  # A data folder path too long for agent.sock: the app couldn't reach the agent, so none.
+  D24L="$S/$(printf '%*s' $((93 - ${#S} - 1)) '' | tr ' ' m)"
+  check "macOS 93-byte path: built" "$(printf '%s' "$D24L" | wc -c | tr -d ' ')" "93"
+  run_menubar "$D24L" "$REL"
+  check "macOS 93-byte path: exit code" "$RC" "0"
+  check "macOS 93-byte path: no app" "$(has "$APP_DST")" "no"
+  contains "macOS 93-byte path: says why" "$OUT" "too long for the agent's socket, so Watchkeeper.app was not installed"
+
   # macOS without jq skips jq when binary + agent + Watchkeeper.app all succeed and socket fits
   D24="$S/d24"
   fresh
@@ -759,6 +767,69 @@ XEOF5
   check "macOS uninstall, older app: not started" "$(has "$T/calls/watchkeeper-app")" "no"
   check "macOS uninstall, older app: removed" "$(has "$OLD_APP")" "no"
   fake defaults 0   # back to the plain recording fake (the guard needs one)
+fi
+
+# ---------------------------------------------------------------- 25 macOS: the SwiftBar prompt (I7, round 1)
+# The functions run from a copy of install.sh without its last line (`main "$@"`), on a
+# pseudo-terminal from `script`, with the fakes first on PATH (pkill, defaults, open).
+if [ "$HOST_OS" = Darwin ] && command -v script >/dev/null 2>&1 && os_case 25 Darwin; then
+  check "install.sh ends with main" "$(tail -n 1 "$REPO_DIR/install.sh")" 'main "$@"'
+  sed '$d' "$REPO_DIR/install.sh" > "$T/install-lib.sh"
+  pty_answer() {  # pty_answer ANSWER: cleanup_swiftbar_stub on a terminal, ANSWER typed at [y/N]
+    local out="$T/pty.out"
+    rm -f "$out"
+    # The answer goes in once the prompt shows (or the run ends), within 10 s.
+    { i=0
+      while [ "$i" -lt 100 ] && ! grep -qs '\[y/N\]\|__done__' "$out"; do sleep 0.1; i=$((i + 1)); done
+      printf '%s\n' "$1"
+      sleep 1
+    } | script -q /dev/null /bin/bash -c '. "$1"; YES=0; cleanup_swiftbar_stub; echo __done__' _ "$T/install-lib.sh" >"$out" 2>&1
+    tr -d '\r' <"$out"
+  }
+  SB_PLUG="$HOME/.config/swiftbar"
+  SB_APP="$HOME/Applications/SwiftBar.app"
+  cat > "$T/fakebin/defaults" <<XEOF7
+#!/bin/sh
+if [ "\$1" = read ] && [ "\$3" = PluginDirectory ]; then echo "$SB_PLUG"; exit 0; fi
+exit 0
+XEOF7
+  chmod 755 "$T/fakebin/defaults"
+  sb_setup() {  # sb_setup [stub]: SwiftBar.app in ~/Applications, the Watchkeeper stub if asked
+    rm -rf "$SB_PLUG" "$SB_APP" "$WATCHKEEPER_TRASH_DIR" "$T/calls/pkill"
+    mkdir -p "$SB_PLUG" "$SB_APP"
+    if [ "${1:-}" = stub ]; then printf '#!/bin/bash\n# installed-by: claude-watchkeeper\n' > "$SB_PLUG/watchkeeper.30s.sh"; fi
+  }
+
+  sb_setup stub
+  OUT=$(pty_answer "")
+  contains "SwiftBar prompt: asks [y/N]" "$OUT" "[y/N]"
+  contains "SwiftBar prompt: says SwiftBar quits" "$OUT" "Quit SwiftBar"
+  contains "SwiftBar prompt: says other plugins stop" "$OUT" "other SwiftBar plugins stop too"
+  check "SwiftBar prompt, Enter: SwiftBar.app kept" "$(has "$SB_APP")" "yes"
+  check "SwiftBar prompt, Enter: SwiftBar not quit" "$(calls pkill)" ""
+  check "SwiftBar prompt, Enter: stub removed" "$(has "$SB_PLUG/watchkeeper.30s.sh")" "no"
+
+  sb_setup stub
+  OUT=$(pty_answer "y")
+  check "SwiftBar prompt, y: SwiftBar.app moved" "$(has "$SB_APP")" "no"
+  check "SwiftBar prompt, y: in the Trash" "$(has "$WATCHKEEPER_TRASH_DIR/SwiftBar.app")" "yes"
+  check "SwiftBar prompt, y: SwiftBar quit" "$(calls pkill)" "-x SwiftBar"
+
+  sb_setup
+  OUT=$(pty_answer "y")
+  check "SwiftBar prompt, no Watchkeeper stub: no question" "$(printf '%s' "$OUT" | grep -c 'y/N' || true)" "0"
+  check "SwiftBar prompt, no Watchkeeper stub: SwiftBar.app kept" "$(has "$SB_APP")" "yes"
+
+  # move_to_trash never overwrites: a second SwiftBar.app gets a free name.
+  sb_setup
+  mkdir -p "$WATCHKEEPER_TRASH_DIR/SwiftBar.app"
+  bash -c '. "$1"; move_to_trash "$2"' _ "$T/install-lib.sh" "$SB_APP" >/dev/null 2>&1
+  check "move_to_trash: moved" "$(has "$SB_APP")" "no"
+  n=0
+  for f in "$WATCHKEEPER_TRASH_DIR"/SwiftBar*.app; do [ -d "$f" ] && n=$((n + 1)); done
+  check "move_to_trash: free name in the Trash" "$n" "2"
+  rm -rf "$SB_PLUG" "$SB_APP" "$WATCHKEEPER_TRASH_DIR"
+  fake defaults 0
 fi
 
 # ---------------------------------------------------------------- 21 the guard fails closed (every host)
