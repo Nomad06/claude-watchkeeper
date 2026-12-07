@@ -162,7 +162,7 @@ pub(crate) struct AgentState {
     polling: bool,
     poller_gone: bool,
     last_poll: Option<Instant>,
-    /// When the last poll's result came in (`agents`).
+    /// When the poll whose result is in `agents` was asked for.
     polled_at: Option<Instant>,
     last_snapshot: Option<Instant>,
     /// The last change to a session file that isn't ended.
@@ -306,7 +306,9 @@ impl AgentState {
                 Msg::Changed(at) => changed_at = Some(changed_at.map_or(at, |c| c.min(at))),
                 Msg::Polled(r) => {
                     self.agents = Some(r);
-                    self.polled_at = Some(Instant::now());
+                    // One poll runs at a time, so `last_poll` is when this
+                    // one was asked for.
+                    self.polled_at = self.last_poll;
                     self.polling = false;
                     polled = true;
                 }
@@ -481,23 +483,13 @@ impl AgentState {
             stale_minutes: sessions::stale_minutes(&env, &cfg),
             read_tail,
         };
-        let mut list = match &self.agents {
-            Some(r) => sessions::build(&inp, r.clone()),
-            None => {
-                let mut l = sessions::build(&inp, Err(problems::claude_cannot_list()));
-                l.problems.clear();
-                l
-            }
-        };
-        // `capabilities.jump` agrees with `jump`: an old poll lists nothing
-        // for the Terminal.app method (`ops::LISTED_FOR`).
-        if !ops::poll_fresh(self.polled_at, Instant::now()) {
-            for s in &mut list.sessions {
-                s.listed = false;
-            }
-        }
-        wk_core::jump::fill(&mut list, &wk_core::jump::Host::here());
-        list
+        list_from(
+            &inp,
+            self.agents.as_ref(),
+            self.polled_at,
+            Instant::now(),
+            &wk_core::jump::Host::here(),
+        )
     }
 
     /// The status cache and the `state` events, from a fresh poll.
@@ -591,6 +583,33 @@ impl AgentState {
     }
 }
 
+/// The list from the last poll, asked for at `asked`; before the first, the
+/// session files alone, with no problem. `capabilities.jump` agrees with
+/// `jump`: a poll older than `ops::LISTED_FOR` lists nothing (M-3).
+fn list_from(
+    inp: &sessions::Inputs,
+    agents: Option<&Result<Vec<Agent>, Problem>>,
+    asked: Option<Instant>,
+    at: Instant,
+    host: &wk_core::jump::Host,
+) -> List {
+    let mut list = match agents {
+        Some(r) => sessions::build(inp, r.clone()),
+        None => {
+            let mut l = sessions::build(inp, Err(problems::claude_cannot_list()));
+            l.problems.clear();
+            l
+        }
+    };
+    if !ops::poll_fresh(asked, at) {
+        for s in &mut list.sessions {
+            s.listed = false;
+        }
+    }
+    wk_core::jump::fill(&mut list, host);
+    list
+}
+
 /// One pass's subscriber changes: the new subscribers first, then the
 /// closed connections. So a connection that subscribed and closed in the
 /// same pass ends up out, and one that subscribed twice is in once.
@@ -608,6 +627,75 @@ mod tests {
     use super::*;
 
     const S0: i64 = 1_764_847_920;
+
+    /// M-3, fix round 1: the list an old poll gives lists nothing, so the
+    /// methods that need a listing (Terminal.app, and tmux with no recorded
+    /// tty) drop out of `capabilities.jump`. tmux with a tty keeps its check.
+    #[test]
+    fn an_old_poll_lists_nothing() {
+        use wk_core::jump::{Host, Method};
+        let root = std::env::temp_dir().join(format!("wk-agent-list-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("sessions")).unwrap();
+        for (sid, term) in [
+            (
+                "term",
+                r#"{"program": "Apple_Terminal", "tty": "/dev/ttys004"}"#,
+            ),
+            ("pane", r#"{"program": "tmux", "tmux_pane": "%7"}"#),
+            (
+                "ttyd",
+                r#"{"program": "tmux", "tmux_pane": "%8", "tty": "/dev/ttys012"}"#,
+            ),
+        ] {
+            std::fs::write(
+                root.join(format!("sessions/{sid}.json")),
+                format!(r#"{{"state": "needs-you", "terminal": {term}}}"#),
+            )
+            .unwrap();
+        }
+        let inp = sessions::Inputs {
+            root: &root,
+            claude_home: None,
+            now: S0,
+            stale_minutes: 15,
+            read_tail: false,
+        };
+        let polled = Some(wk_core::agents::parse(
+            br#"[{"sessionId": "term", "status": "idle"},
+                 {"sessionId": "pane", "status": "idle"},
+                 {"sessionId": "ttyd", "status": "idle"}]"#,
+        ));
+        let host = Host {
+            mac: true,
+            found: Host::TOOLS.to_vec(),
+            wayland: false,
+            display: false,
+        };
+        let asked = Instant::now();
+        let jump_of = |at: Instant| {
+            let list = list_from(&inp, polled.as_ref(), Some(asked), at, &host);
+            ["term", "pane", "ttyd"].map(|sid| {
+                let s = list.sessions.iter().find(|s| s.sid == sid).unwrap();
+                (s.listed, s.jump)
+            })
+        };
+        let fresh = jump_of(asked + Duration::from_secs(60));
+        assert_eq!(
+            fresh,
+            [
+                (true, Some(Method::Terminal)),
+                (true, Some(Method::Tmux)),
+                (true, Some(Method::Tmux))
+            ]
+        );
+        let old = jump_of(asked + Duration::from_secs(61));
+        assert_eq!(
+            old,
+            [(false, None), (false, None), (false, Some(Method::Tmux))]
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn nap_is_bounded() {
