@@ -158,7 +158,15 @@ else
   REAL=0
   mkdir -p "$REL"
   for a in "$(asset_for Darwin)" "$(asset_for Linux)"; do
-    printf '#!/bin/sh\nif [ "${1:-}" = --version ]; then echo "watchkeeper %s"; fi\n' "$WK_VERSION" > "$REL/$a"
+    cat > "$REL/$a" <<XBIN
+#!/bin/sh
+if [ "\${1:-}" = --version ]; then echo "watchkeeper $WK_VERSION"; exit 0; fi
+if [ "\${1:-}" = config ] && [ "\${2:-}" = set ]; then
+  wk="\${WATCHKEEPER_DIR:-\$HOME/.claude/watchkeeper}"
+  mkdir -p "\$wk"
+  printf '%s=%s\n' "\${3:?}" "\${4:?}" >> "\$wk/config"
+fi
+XBIN
     chmod 755 "$REL/$a"
   done
   make_fake_app_zip "$REL"
@@ -385,10 +393,19 @@ check "step fails: no download folder left" "$(find "$T/tmpd" -mindepth 1 | wc -
 # ---------------------------------------------------------------- 8 --uninstall --purge
 os_case 8 "$HOST_OS"
 fresh
+mkdir -p "$WK/events" "$WK/sessions" "$WK/logbook" "$WK/secrets"
+printf '{"at":1}\n' > "$WK/events/2025-12-04.jsonl"
+printf '{"session_id":"s1"}\n' > "$WK/sessions/s1.json"
+printf '# log\n' > "$WK/logbook/2025-12-04.md"
+for s in slack-webhook slack-bot-token slack-app-token slack-channel; do
+  printf 'secret\n' > "$WK/secrets/$s"
+done
 run_install "$REL"
 run_install "$REL" --uninstall --purge
 check "purge: exit code" "$RC" "0"
 check "purge: data folder gone" "$(has "$WK")" "no"
+check "purge: events gone" "$(has "$WK/events")" "no"
+check "purge: secrets gone" "$(has "$WK/secrets")" "no"
 check "purge: link gone" "$(has "$LINK")" "no"
 
 # ---------------------------------------------------------------- 10 macOS: the agent runs as a LaunchAgent
@@ -679,6 +696,31 @@ XEOF5
   check "macOS app uninstall: exit code" "$RC" "0"
   check "macOS app uninstall: app gone" "$(has "$APP_DST")" "no"
   rm -f "$T/fakebin/defaults"
+fi
+
+# ---------------------------------------------------------------- 25 fresh Mac: /bin/bash, curl, claude only (no jq, no SwiftBar, no prior config)
+if os_case 25 Darwin; then
+  guard
+  rm -rf "${T:?}/home"
+  mkdir -p "$HOME" "$T/nojq"
+  reset_calls
+  D25="$S/d25"
+  rm -f "$T/fakebin/jq"
+  OUT=$(WATCHKEEPER_NO_LAUNCH=1 WATCHKEEPER_DIR="$D25" WATCHKEEPER_RELEASE_URL="file://$REL" WATCHKEEPER_JQ_DIRS="$T/nojq" /bin/bash "$REPO_DIR/install.sh" --yes </dev/null 2>&1)
+  RC=$?
+  ln -s "$real_jq" "$T/fakebin/jq"
+  check "fresh Mac /bin/bash: exit code" "$RC" "0"
+  check "fresh Mac /bin/bash: binary version" "$("$D25/bin/watchkeeper" --version 2>/dev/null)" "watchkeeper $WK_VERSION"
+  check "fresh Mac /bin/bash: link created" "$(has "$LINK")" "yes"
+  check "fresh Mac /bin/bash: Watchkeeper.app installed" "$(has "$HOME/Applications/Watchkeeper.app/Contents/MacOS/Watchkeeper")" "yes"
+  check "fresh Mac /bin/bash: plist there" "$(has "$PLIST")" "yes"
+  if [ "$HOST_OS" = Darwin ]; then
+    check "fresh Mac /bin/bash: plutil accepts plist" "$(yes_if plutil -lint -s "$PLIST")" "yes"
+  fi
+  check "fresh Mac /bin/bash: no jq downloaded" "$(has "$D25/bin/jq")" "no"
+  check "fresh Mac /bin/bash: no external net" "$(has "$T/net.log")" "no"
+  contains "fresh Mac /bin/bash: skips jq" "$OUT" "jq is not needed"
+  contains "fresh Mac /bin/bash: writes default notify" "$(cat "$D25/config" 2>/dev/null)" "notify=desktop"
 fi
 
 # ---------------------------------------------------------------- 21 the guard fails closed (every host)
