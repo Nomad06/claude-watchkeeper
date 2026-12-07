@@ -12,18 +12,16 @@ Watchkeeper keeps watch for you:
   ⟦mission: fix login redirect⟧ ⟦state: needs-you⟧ ⟦next: confirm the fix⟧
   ```
 
-- **Your Mac's menu bar shows all sessions at a glance**, whatever app you're in:
+- **Your Mac's menu bar shows all sessions at a glance**, whatever app you're in. The anchor icon counts the sessions that need you, and shows the longest wait once nobody has looked for 15 minutes. It turns red only when something needs fixing. Click it, or press `⌥⌘W`, for the list:
 
   ```
-  ✋2 ✅1 ⚙️2 🕸1                       ← always visible in the menu bar
-  ───────────────────────────────────
-  ✋ 12m  docs     · update API reference
-  ⛔      infra    · nightly backup job
-  ✅ 20m  web-app  · fix login redirect
-  ⚙️      api      · flaky reconnect test
+  ▲ docs     update API reference     needs you · 12m
+  ■ infra    nightly backup job       blocked
+  ✓ web-app  fix login redirect       done · 20m
+  ● api      flaky reconnect test     working
   ```
 
-  ✋ needs you · ⛔ blocked · ✅ done · ⚙️ working · 💤 idle · orange = nobody looked for 15+ minutes
+  Pick a session to see its last reply and next step, jump to its terminal, or mute its pings. The Logbook tab (`⌘2`) shows what each day held.
 
 - **It taps you on the shoulder.** When a session has waited for you for 10 minutes, you get a Mac notification, and if you like a Slack message too:
 
@@ -52,16 +50,17 @@ The installer:
 
 1. checks that Claude Code is installed,
 2. adds the watchkeeper plugin to Claude Code,
-3. downloads `Watchkeeper.app` (checked against its published SHA-256) into `~/Applications/Watchkeeper.app` on macOS,
-4. removes any legacy SwiftBar watchkeeper plugin file,
-5. downloads the `watchkeeper` command (checked against its published SHA-256) into `~/.claude/watchkeeper/bin` and links it into `~/.local/bin`. If that fails, everything works as before with the bash scripts,
-6. starts the watchkeeper agent as a login service (LaunchAgent on macOS, systemd user service on Linux). `--no-agent` leaves it out (`curl … | bash -s -- --no-agent`); pings then use the bash timers,
-7. asks how you want to be notified: Mac notifications (the default), Mac + Slack, Slack only, or none.
+3. downloads the `watchkeeper` command (checked against its published SHA-256) into `~/.claude/watchkeeper/bin` and links it into `~/.local/bin`. If that fails, everything works as before with the bash scripts,
+4. starts the watchkeeper agent as a login service (LaunchAgent on macOS, systemd user service on Linux). `--no-agent` leaves it out (`curl … | bash -s -- --no-agent`); pings then use the bash timers, and there is no menu bar app,
+5. on macOS 13 or later, with the agent running, downloads `Watchkeeper.app` (checked against its published SHA-256) into `~/Applications/Watchkeeper.app`. Once the app is in place it removes the old SwiftBar watchkeeper plugin file, and if SwiftBar is installed it asks whether to move it to the Trash (Enter keeps it),
+6. asks how you want to be notified: Mac notifications (the default), Mac + Slack, Slack only, or none.
 
 New Claude Code sessions report right away. Sessions that were already open join after you restart them (or resume them with `claude -r`).
 
-**You need:** a Mac and [Claude Code](https://claude.com/claude-code). If the menu bar says Claude Code is too old, run `claude update`.
+**You need:** a Mac and [Claude Code](https://claude.com/claude-code). The menu bar app needs macOS 13 or later and the watchkeeper agent; without them you still get the status lines, notifications and the logbook. If the menu bar says Claude Code is too old, run `claude update`.
 On Linux the status lines work, but the menu bar is macOS-only.
+
+**Used the SwiftBar menu before?** Run the installer again. It installs `Watchkeeper.app` and then removes the SwiftBar plugin file. Until then, the SwiftBar menu shows one line that points to the installer.
 
 <details>
 <summary>Prefer installing from inside Claude Code?</summary>
@@ -80,7 +79,7 @@ With the command and the agent installed, jq isn't needed and isn't downloaded. 
 
 ## Commands
 
-These come with the `watchkeeper` binary. The installer downloads it and links it into `~/.local/bin` (add that folder to your `PATH` if it isn't there). Without it the plugin keeps working through the bash scripts, and the menu bar and notifications work as before.
+These come with the `watchkeeper` binary. The installer downloads it and links it into `~/.local/bin` (add that folder to your `PATH` if it isn't there). Without it the plugin keeps working through the bash scripts and notifications work as before, but there is no menu bar app: the app reads sessions from the agent, which is part of the command.
 
 ```bash
 watchkeeper status          # every session that needs you or is blocked, then more up to 4 rows
@@ -154,26 +153,26 @@ A `~` before the time means nobody has looked at the session for a while. Colors
 curl -fsSL https://raw.githubusercontent.com/Nomad06/claude-watchkeeper/main/install.sh | bash -s -- --uninstall
 ```
 
-This stops the watchkeeper agent and removes its login service, removes `~/Applications/Watchkeeper.app`, removes the `watchkeeper` command and its link in `~/.local/bin` (a file of that name that isn't ours is left alone), stops pending reminders and deletes your Slack link from the Keychain. Add `--purge` at the end to also delete the saved session data and the logbook.
+This stops the watchkeeper agent and removes its login service, takes `Watchkeeper.app` out of Login Items and removes it from `~/Applications` and `/Applications` (an app of that name that isn't ours is left alone), removes the `watchkeeper` command and its link in `~/.local/bin` (a file of that name that isn't ours is left alone), stops pending reminders and deletes your Slack link from the Keychain. Add `--purge` at the end to also delete the saved session data and the logbook.
 To switch watchkeeper off without uninstalling, use `/plugin` inside Claude Code.
 
 ## Notifications
 
 A session that waits for you (a question, a permission prompt, or it says it is blocked) sends a notification after 10 minutes, and reminders after 30 and 90 minutes. Replying to the session cancels them. Finished sessions stay quiet unless you ask for them (`notify_done=1`).
 
-**Change the setup** any time: click the menu bar → 🔔 Notifications → *Change notification settings…*, or run:
+**Change the setup** any time by running:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Nomad06/claude-watchkeeper/main/install.sh | bash -s -- --notifications
 ```
 
-The same menu has *Send a test notification* and *Pause for 1 hour*.
+A settings window comes in a later version; until then the menu bar's *Settings…* (right-click the icon) shows the command that changes settings. To pause pings for an hour, right-click the icon → *Pause 1 hour*, or use *Pause 1 hour* at the bottom of the list.
 
 **Slack** needs a Slack "incoming webhook" link, which can only post into the one channel you pick. The setup walks you through it: create an app at [api.slack.com/apps](https://api.slack.com/apps) → *Incoming Webhooks* → *Add New Webhook to Workspace* → pick a channel (a private channel or your own DM) → paste the link. Some workspaces only let admins add apps; then ask your Slack admin, or stay with Mac notifications.
 
 ## Logbook
 
-When a session ends, or sits idle for an hour, it gets an entry in `~/.claude/watchkeeper/logbook/YYYY-MM-DD.md`: when it ran, its folder, mission, state, next step, and the exact command to resume it. Open it from the menu bar (📓 Logbook), where recently closed sessions also offer *copy resume command*. Entries are kept for 30 days.
+When a session ends, or sits idle for an hour, it gets an entry in `~/.claude/watchkeeper/logbook/YYYY-MM-DD.md`: when it ran, its folder, mission, state, next step, and the exact command to resume it. Open it from the menu bar's Logbook tab (`⌘2`): pick a day, select an entry to see it and copy its resume command, or search 30 days with `⌘F`. Entries are kept for 30 days.
 
 Want a short summary of each session too? Add `logbook_summary=ai` to the settings. A small, fast Claude model (Haiku) then writes four lines (goal, done, next, blocked) from the end of the transcript. This is off by default because it uses your Claude plan.
 
@@ -186,7 +185,7 @@ Want a short summary of each session too? Add `logbook_summary=ai` to the settin
 - It keeps one small file per session in `~/.claude/watchkeeper/sessions/`: the mission, state and next step from the status line, the session's folder and transcript paths, the terminal it runs in (app, tab label, tty, tmux pane and server socket, kitty socket), timestamps, and the first 60 characters of your first prompt. Files older than 7 days are deleted automatically. The logbook keeps entries for 30 days.
 - The menu and notifications show what your sessions are about. Keep that in mind when sharing your screen.
 - The agent answers only on `agent.sock`, a local socket in `~/.claude/watchkeeper/` that only you can read or write. It answers no other user and no network, and it writes no log file. Running it as a login service changes nothing about network use: it sends only the Slack messages and the AI summary you turn on, like the bash timers.
-- The installer downloads only from official sources: this repository, the `watchkeeper` command and `Watchkeeper.app` from this project's GitHub releases (checked against the published SHA-256; if the check fails nothing is installed), and, only when needed as a fallback (without agent + native app on macOS, or without agent on Linux), the official jq release, checked against its published SHA-256 checksum.
+- The installer downloads only from official sources: this repository, the `watchkeeper` command and `Watchkeeper.app` from this project's GitHub releases (checked against the published SHA-256; if the check fails nothing is installed), and, only when needed as a fallback (on macOS unless the agent and `Watchkeeper.app` are both installed, on Linux without the agent), the official jq release, checked against its published SHA-256 checksum.
 
 ## Settings
 
@@ -236,13 +235,13 @@ No. Non-interactive runs (`claude -p` and the SDK) don't get the status line.
 About 25 output tokens per reply for the status line. Watchkeeper makes no other model calls, unless you turn on `logbook_summary=ai` (one small Haiku call per session).
 
 **I don't get Mac notifications.**
-Click the menu bar → 🔔 Notifications → *Send a test notification*. If nothing appears, open System Settings → Notifications, find *Script Editor* and allow notifications. Also check that Focus / Do Not Disturb is off.
+Run the setup again (`install.sh --notifications`, above) and keep Mac notifications on: it sends a test notification. If nothing appears, open System Settings → Notifications, find *Script Editor* and allow notifications. Also check that Focus / Do Not Disturb is off.
 
 **My Mac was asleep. Do I get a flood of messages?**
 No. After waking up you get at most one message per waiting session, and never more than `notify_daily_max` a day.
 
 **A session shows ✋ but I don't see a question.**
-It may be waiting on a permission prompt; the menu says `permission?` in that case.
+It may be waiting on a permission prompt. Click the session in the menu bar: it shows the command Claude wants to run, or `permission?` when Claude Code didn't say.
 
 ## How it works
 
@@ -263,7 +262,7 @@ claude agents --json  (Claude Code's own list) ──┼────────
 
 ## Roadmap
 
-- **Jump to session:** from the menu bar (M4); `watchkeeper jump` and `next` already work in the terminal.
+- **Reply and approve from the menu bar:** until then, the menu bar jumps to the session's terminal.
 - **More places for the logbook:** for example a Notion page or a Slack digest.
 - **Reply from Slack:** answer a waiting session without going back to the terminal.
 
