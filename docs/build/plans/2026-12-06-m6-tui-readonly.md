@@ -7,8 +7,8 @@ Implement the read-only full-screen terminal UI (`watchkeeper` with no arguments
 
 ## Architecture
 1. **Tokens (`docs/design/tokens.json` + `crates/xtask`)**:
-   - Disambiguate `terminal.color.*.ansi256` (`background` 233, `tab_bar`/`bar` 234, `surface` 235, `border_faint` 236, `selection` 237, `border` 238, `meter_empty` 239).
-   - Add `command_block`, `scrim`, `palette_border`, box glyphs (`┌─┐│└┘`), `dashed_rule` (`╌`), `sparkline` (`▁▂▃▄▅▆▇█`), and `meter_empty` (`█`).
+   - Disambiguate only the `terminal.color.*.ansi256` values native plan Part A item 8 names: `surface` 235 and `tab_bar` 234 (off `background` 233), and `selection` 237 (off `border_faint` 235). Every other existing value stays as designed (`border` 236, `border_faint` 235, `meter_empty` 238).
+   - Add `command_block`, `scrim`, `palette_border`, box glyphs (`┌─┐│└┘`), `dashed_rule` (`╌`), `sparkline` (`▁▂▃▄▅▆▇█`), and set the `meter_empty` glyph to `█` (item 8).
    - Generate `crates/wk-tui/src/tokens.rs` alongside `macos/Sources/WatchkeeperCore/Tokens.swift` via `cargo xtask tokens` (checked in CI via `--check`).
 2. **Data & Fallback (`crates/wk-tui/src/{model,source}.rs`)**:
    - Subscribes to `agent.sock` on a std background thread and falls back seamlessly to direct reads via `wk_core` when no agent is running.
