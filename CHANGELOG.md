@@ -1,7 +1,19 @@
 # Changelog
 
-## Unreleased
+## 1.0.0
 
+### Highlights
+- Native single binary (`watchkeeper`) handling hooks, background agent (`agent.sock`), status/prompt caching, terminal jumping, CLI diagnostics, and the full-screen `ratatui` TUI — zero runtime `jq` dependency when installed with the agent.
+- Native macOS 13+ menu bar app (`Watchkeeper.app`) replacing SwiftBar, with dark popover, session timeline, logbook charts, global `⌥⌘W` shortcut, native `UNUserNotificationCenter` banners, and interactive Settings window.
+- Slack App Mode (`slack_mode=app`) with Socket Mode (`rustls` + `ring`), threaded reminders, answered updates, Mute button, and daily Logbook digest alongside webhook mode.
+- Opt-in replies and permission answers (`reply=1`, default `0`) across `tmux`, `iTerm2` (macOS), `WezTerm`, and `kitty` (`listen_on`), with confirmation previews, `.claude/settings.local.json` rule persistence, privacy redaction, and read-only `claude attach` fallback elsewhere.
+
+### Migrating from 0.2
+- Re-run `install.sh` to upgrade in place; any legacy SwiftBar watchkeeper plugin stub is cleaned up automatically.
+- Existing `~/.claude/watchkeeper/config`, `sessions/`, `logbook/`, and Keychain Slack webhooks continue working unchanged. New features (`slack_mode=app`, `digest`, `reply=1`) remain opt-in and off by default.
+
+### Details
+- **Installer & uninstall (`install.sh`):** bumps release version to `1.0.0` across all crates, `.claude-plugin/plugin.json`, `Watchkeeper.app/Info.plist` (`macos/bundle.sh`), and `install.sh`; verifies fresh macOS `/bin/bash` installs without `jq` or SwiftBar, and confirms `--uninstall --purge` deletes `sessions/`, `events/`, `logbook/`, and all Slack secrets.
 - **Opt-in replies & permission answers (`reply=1`, default `0`):** adds literal terminal adapters (`wk-core::reply`) for `tmux`, `iTerm2` (macOS), `WezTerm`, and `kitty` (`listen_on` required), keeping `Terminal.app`, Ghostty, Warp, and VS Code read-only (`claude attach`). Exposes `reply` and `answer` ops over `agent.sock` (strictly gated on `reply=1` and `via != "slack"`, computing `always_rule` server-side, atomically writing `.claude/settings.local.json` for `always_allow`, dismissing notifications cleanly, and logging `reply_sent`/`prompt_answered` with zero reply or deny-reason text). Adds the TUI reply composer (`02`) and permission prompt overlay (`03`), `Watchkeeper.app` `m2`/`m3` actions + **Settings › General** opt-in toggle, and macOS `WK_SESSION_REPLY` / `WK_PERMISSION_ANSWER` notification banner actions.
 
 - **Slack app mode (`watchkeeper` agent & setup):** adds optional `slack_mode=app` using `docs/build/spec/slack-app-manifest.yml` (`slack-bot-token`, `slack-app-token`, and `slack-channel` stored in Keychain or `0600` files, configured via `install.sh --notifications` choices 5 & 6 and checked by `doctor`): posts Block Kit session alerts with `In <terminal>` context and a **Mute this session** button handled over outbound Socket Mode (`tungstenite` + `rustls`), sends reminders into the message's thread (`slack_posted` event), edits the message and replies in thread when answered, and posts a daily Slack summary when `digest=HH:MM` is set. Legacy `slack_mode=webhook` stays unchanged.
