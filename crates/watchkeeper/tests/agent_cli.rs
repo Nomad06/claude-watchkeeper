@@ -1,12 +1,14 @@
 //! `watchkeeper agent`, the service: its socket, single instance, watcher,
 //! poller and loop. Every agent here runs through `AgentProc` (the
 //! fail-closed guard, a short `/tmp` root, the `Fakes` env) except
-//! `long_root_refused`, which uses the same `Fakes` env directly.
+//! `long_root_refused` and `lock_held_without_an_answer_exits_0`, which use
+//! the same `Fakes` env directly.
 mod common;
 
 use common::{copy_dir, short_tempdir, AgentProc, Fakes, KillOnDrop};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -237,6 +239,65 @@ fn second_agent_exits_0() {
     let v = version(&a);
     assert_eq!((v["id"].clone(), v["ok"].clone()), (json!(1), json!(true)));
     assert_eq!(v["pid"], a.pid());
+}
+
+/// Takes `state/agent.lock` the way the agent does. It stands for the child
+/// of a killed agent that has not reached `exec` yet: on Linux a spawn forks
+/// first, and the copy shares the lock until `exec` closes it.
+fn hold_lock(data: &Path) -> std::fs::File {
+    std::fs::create_dir_all(data.join("state")).unwrap();
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(data.join("state/agent.lock"))
+        .unwrap();
+    // SAFETY: flock on a descriptor this function owns.
+    let rc = unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    assert_eq!(rc, 0, "the lock was free");
+    f
+}
+
+#[test]
+fn lock_without_an_agent_is_waited_for() {
+    // No agent answers on the socket, so a held lock is not "already
+    // running": the new agent waits until it is let go.
+    let a = AgentProc::start_with(Some(NOW), true, |f| {
+        let held = hold_lock(&f.data());
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(800));
+            drop(held);
+        });
+    });
+    assert_eq!(version(&a)["pid"], a.pid());
+}
+
+#[test]
+fn lock_held_without_an_answer_exits_0() {
+    // The lock stays held and nothing answers: after a short wait the start
+    // still ends as the plan says, "already running" and exit 0.
+    let owner = short_tempdir();
+    let f = Fakes::new(owner.path());
+    let _held = hold_lock(&f.data());
+    let mut c = f.cmd(&["agent"]);
+    c.env("WATCHKEEPER_NOW", NOW.to_string())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped());
+    let mut k = KillOnDrop(c.spawn().unwrap());
+    assert!(
+        wait_until(Duration::from_secs(10), || k
+            .0
+            .try_wait()
+            .unwrap()
+            .is_some()),
+        "the agent kept waiting"
+    );
+    assert_eq!(k.0.wait().unwrap().code(), Some(0));
+    let mut err = String::new();
+    k.0.stderr.take().unwrap().read_to_string(&mut err).unwrap();
+    assert_eq!(err, "watchkeeper agent is already running\n");
 }
 
 #[test]
