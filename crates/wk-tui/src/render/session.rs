@@ -3,8 +3,8 @@
 
 use super::{boxed_block, fit_line, pad_right, sty, truncate_chars};
 use crate::model::{
-    channel_word, compact_home_path, display_dir, display_resume, format_hhmm, HistorySegmentItem,
-    SessionItem, ToolCallItem, TranscriptTurnItem, DETAIL_TURNS,
+    channel_word, display_dir, display_resume, format_hhmm, HistorySegmentItem, SessionItem,
+    ToolCallItem, TranscriptTurnItem, DETAIL_TURNS,
 };
 use crate::state::AppState;
 use crate::tokens::{self, ColorMode};
@@ -360,7 +360,8 @@ fn tool_input(c: &ToolCallItem, cwd: &str, home: Option<&str>) -> String {
         match p.strip_prefix(base) {
             Some("") => ".".into(),
             Some(r) if r.starts_with('/') && !base.is_empty() => r[1..].to_string(),
-            _ => compact_home_path(p, home),
+            // Rule 10: `~/…` under the home folder, else `…/name`.
+            _ => display_dir(p, home),
         }
     };
     match c.name.as_str() {

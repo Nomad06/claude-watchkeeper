@@ -1093,6 +1093,30 @@ fn folders_outside_home_show_no_full_path() {
 }
 
 #[test]
+fn tool_rows_show_no_full_path() {
+    let mut st = session_state();
+    let mut t = turn("assistant", at(14, 25), "");
+    t.tools = vec![
+        tool("Read", "/Users/you/code/docs/guide/intro.md"),
+        tool("Read", "/Users/you/notes/todo.md"),
+        tool("Read", "/etc/hosts"),
+        ToolCallItem {
+            path: Some("/opt/shared/specs".into()),
+            ..tool("Grep", "v2")
+        },
+    ];
+    st.detail_turns.push(t);
+    let text = screen_text(&st, 164, 34);
+    assert!(text.contains("● Read  guide/intro.md"), "{text}");
+    assert!(text.contains("● Read  ~/notes/todo.md"), "{text}");
+    assert!(text.contains("● Read  …/hosts"), "{text}");
+    assert!(text.contains("● Grep  \"v2\" in …/specs"), "{text}");
+    for full in ["/etc/", "/opt/", "/Users/"] {
+        assert!(!text.contains(full), "full path on screen:\n{text}");
+    }
+}
+
+#[test]
 fn logbook_screen_follows_the_template() {
     let mut st = design_state();
     st.tab = Tab::Logbook;
