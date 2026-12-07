@@ -156,11 +156,14 @@ When a session ends or sits idle for `logbook_after` minutes (default `60`), Wat
 
 ## Privacy
 
-- **Local-only by default:** no account, no analytics, no telemetry. Watchkeeper makes network connections only for Slack messages/Socket Mode if enabled, or Haiku logbook summaries (`logbook_summary=ai`) if enabled.
-- **No transcripts or secrets leaked:** event logs never record transcript turns. Slack messages contain only the folder name, wait time, mission, and next step (or folder + wait time only with `notify_detail=minimal`), and Slack has zero reply/approve capability.
-- **Secrets stay locked down:** Slack webhooks and bot/app tokens live in the macOS Keychain (or `0600` files under `~/.claude/watchkeeper/secrets/` on Linux), never in config files or process command lines.
-- **Private local IPC:** `agent.sock` lives under `~/.claude/watchkeeper/` with owner-only `0700`/`0600` permissions.
-- **Verified downloads:** the installer verifies every downloaded binary and `Watchkeeper.app.zip` against published `SHA256SUMS` before replacing anything.
+- **Nothing new leaves your computer.** No account, no server, no analytics. Watchkeeper uses the network only for what you turn on: Slack messages (a webhook, or app mode's outbound Socket Mode connection) and the AI logbook summary (`logbook_summary=ai`). The installer downloads from GitHub only: this repository, the `watchkeeper` binary and `Watchkeeper.app.zip` from its releases (checked against the published `SHA256SUMS` before anything is replaced) and, only when needed, the official `jq` release (checked against its published SHA-256).
+- **What Slack receives:** the folder name, the mission and next step from Claude's status line, and times (how long a session has waited, when it was answered). App mode adds the terminal tab label (for example `In iTerm2 · tab 3`), and its daily summary lists each session's folder, mission, next step and state. The **Mute this session** button carries the session's id, so the agent knows which session to mute. Slack never receives your prompts, the transcript, your code or file paths. The status line is written by Claude, so it can mention what you are working on: `notify_detail=minimal` leaves out the mission and next step.
+- **Slack can't reply to a session or approve a command.** Its only button is Mute.
+- **Secrets** (the Slack webhook link and the app tokens) live in the macOS Keychain, or on Linux in `0600` files under `~/.claude/watchkeeper/secrets/`. They are never written to `config` and never passed on a command line. `--uninstall` deletes them.
+- **What stays on your computer:** one small file per session in `~/.claude/watchkeeper/sessions/`, deleted after 7 days: the mission, state and next step from the status line, the session's folder and transcript paths, its terminal (app, tab label, tty, and the pane, window and socket ids that Jump needs), timestamps, and the first 60 characters of your first prompt (a stand-in mission until Claude writes one). The events log keeps states, folder names, times and which pings went out, never your prompts, Claude's replies or the transcript. The logbook keeps the folder, mission (or that stand-in), state, next step and resume command for `logbook_days` days. Watchkeeper writes no other log.
+- **The AI summary** (off unless you set `logbook_summary=ai`) sends the last part of the session's transcript to Claude Haiku through your own Claude Code (`claude -p`, with session saving off) and writes its four lines into the logbook.
+- **Local only:** the agent answers only on `agent.sock` in `~/.claude/watchkeeper/`, a socket only your user can open (mode `0600`). It listens on no network port.
+- The menu bar app, the terminal app and the notifications show what your sessions are about. Keep that in mind when sharing your screen.
 
 ---
 
