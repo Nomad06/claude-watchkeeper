@@ -250,22 +250,22 @@ public struct SettingsView: View {
 
     @Environment(\.watchkeeperIsSnapshot) private var isSnapshot
 
+    /// The sound pill's words, as n1 writes them.
+    static func soundPill(_ sound: String) -> String {
+        "Sound: \(sound) ▾"
+    }
+
     @ViewBuilder
     private var soundMenu: some View {
-        let label = HStack(spacing: 4) {
-            Text("Sound: \(settings.notifySound)")
-                .font(.system(size: Tokens.TypeScale.bodySmall))
-                .foregroundColor(Tokens.Colors.text)
-            Image(systemName: "chevron.down")
-                .font(.system(size: 10))
-                .foregroundColor(Tokens.Colors.textMuted)
-        }
-        .padding(.horizontal, 10)
-        .frame(height: Tokens.Sizes.buttonHeightSm)
-        .overlay(
-            RoundedRectangle(cornerRadius: Tokens.Radii.button)
-                .stroke(Tokens.Colors.border, lineWidth: 1)
-        )
+        let label = Text(Self.soundPill(settings.notifySound))
+            .font(.system(size: Tokens.TypeScale.bodySmall))
+            .foregroundColor(Tokens.Colors.text)
+            .padding(.horizontal, 10)
+            .frame(height: Tokens.Sizes.buttonHeightSm)
+            .overlay(
+                RoundedRectangle(cornerRadius: Tokens.Radii.button)
+                    .stroke(Tokens.Colors.border, lineWidth: 1)
+            )
 
         if isSnapshot {
             label

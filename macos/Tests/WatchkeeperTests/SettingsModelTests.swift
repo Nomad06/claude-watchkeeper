@@ -197,4 +197,11 @@ final class SettingsModelTests: XCTestCase {
         await model.loadAll()
         XCTAssertEqual(model.describe(FolderRule(folder: "api", when: "now")), "Ping right away, but no channel is on")
     }
+
+    // MARK: n1 words
+
+    func testSoundPillEndsWithTheDesignsTriangle() {
+        // n1: `Sound: Glass ▾`, one run of text in the pill's text color.
+        XCTAssertEqual(SettingsView.soundPill("Glass"), "Sound: Glass ▾")
+    }
 }
