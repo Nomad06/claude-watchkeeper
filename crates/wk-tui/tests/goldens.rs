@@ -1136,3 +1136,64 @@ fn truecolor_session_and_logbook_cells_use_the_design_palette() {
     assert_eq!(fg_at(&buf, "Fri 4 Dec · today"), design_rgb("accent"));
     assert_eq!(fg_at(&buf, "   ▶"), design_rgb("text_faint"));
 }
+
+#[test]
+fn logbook_entry_without_a_summary_shows_mission_and_next() {
+    // logbook_summary=basic (the default): Goal = mission, Next = next.
+    let mut st = design_state();
+    st.tab = Tab::Logbook;
+    st.logbook_selected = 1;
+    let text = screen_text(&st, 164, 34);
+    let (y, _, col) = line_with(&text, "Goal     terraform plan for staging");
+    assert_eq!(col, 85, "{text}");
+    assert_eq!(col_on_row(&text, y - 1, "summary"), Some(85), "{text}");
+    assert_eq!(
+        col_on_row(&text, y + 1, "Next     apply in the prod window"),
+        Some(85)
+    );
+    assert!(!text.contains("written by"), "{text}");
+    assert!(!text.contains("Blocked"), "{text}");
+}
+
+#[test]
+fn session_screen_never_shows_another_sessions_transcript() {
+    let mut st = session_state();
+    st.detail_sid = st.data.sessions[1].sid.clone();
+    st.detail_turns = vec![turn("assistant", at(14, 0), "Foreign reply text")];
+    let text = screen_text(&st, 164, 34);
+    assert!(!text.contains("Foreign reply text"), "{text}");
+    // Until its own transcript arrives: the last reply the session list carries.
+    assert!(
+        text.contains("Should I mark the old ones deprecated"),
+        "{text}"
+    );
+    assert!(!text.contains("footer    "), "{text}");
+}
+
+#[test]
+fn a_transcript_read_up_to_the_cap_claims_no_total() {
+    // The app reads at most DETAIL_TURNS turns; older ones may exist.
+    let mut st = session_state();
+    let mut turns = Vec::new();
+    for i in 0..wk_tui::model::DETAIL_TURNS / 2 {
+        turns.push(turn("user", at(13, 30), &format!("prompt {i}")));
+        turns.push(TranscriptTurnItem {
+            footer: Some("⟦mission: m⟧ ⟦state: done⟧ ⟦next: n⟧".into()),
+            ..turn("assistant", at(13, 31), &format!("reply {i}"))
+        });
+    }
+    st.detail_turns = turns;
+    let text = screen_text(&st, 164, 34);
+    assert!(text.contains("─ last 2 turns ┐"), "{text}");
+    assert!(!text.contains(" of 20"), "{text}");
+    assert!(
+        text.contains("footer    ✓ in the last 10 replies"),
+        "{text}"
+    );
+    assert!(!text.contains("so far"), "{text}");
+
+    st.detail_scroll = 18;
+    let text = screen_text(&st, 164, 34);
+    assert!(text.contains("··· older turns not shown"), "{text}");
+    assert!(text.contains("of the last 20"), "{text}");
+}

@@ -461,10 +461,15 @@ fn render_detail_right(e: &LogbookEntryItem, area: Rect, buf: &mut Buffer, mode:
         lines.push(row("Next", &sum.next, tokens::color::TEXT));
         lines.push(row("Blocked", &sum.blocked, tokens::color::TEXT_DIM));
     } else {
+        // `logbook_summary=basic`: Goal is the mission, Next the next step.
         lines.push(Line::from(Span::styled(
-            "no summary for this entry",
+            "summary",
             sty(tokens::color::TEXT_DIM, None, mode),
         )));
+        lines.push(row("Goal", &e.mission, tokens::color::TEXT));
+        if let Some(next) = &e.next {
+            lines.push(row("Next", next, tokens::color::TEXT));
+        }
     }
     Paragraph::new(lines).render(area, buf);
 }

@@ -4,7 +4,7 @@
 use super::{boxed_block, pad_right, sty, truncate_chars};
 use crate::model::{
     channel_word, compact_home_path, display_dir, display_resume, format_hhmm, HistorySegmentItem,
-    SessionItem, ToolCallItem, TranscriptTurnItem,
+    SessionItem, ToolCallItem, TranscriptTurnItem, DETAIL_TURNS,
 };
 use crate::state::AppState;
 use crate::tokens::{self, ColorMode};
@@ -133,8 +133,9 @@ fn render_transcript(
 
     // Before the transcript is read, the last reply the session list carries.
     let fallback;
-    let turns: &[TranscriptTurnItem] = if !state.detail_turns.is_empty() {
-        &state.detail_turns
+    let own = own_turns(state, s);
+    let turns: &[TranscriptTurnItem] = if !own.is_empty() {
+        own
     } else if let Some(reply) = &s.last_reply {
         fallback = [TranscriptTurnItem {
             role: "assistant".into(),
@@ -154,10 +155,14 @@ fn render_transcript(
 
     let (lines, starts) = transcript_lines(state, s, turns, w, mode);
     let n = turns.len();
+    // The app reads at most DETAIL_TURNS turns: at the cap, older ones may
+    // exist, so no total is claimed.
+    let capped = !own.is_empty() && n >= DETAIL_TURNS;
+    let hint = |first: usize| first > 0 || capped;
     // Show the current exchange: from the latest prompt, or later if the
     // rest doesn't fit. `k` scrolls up one turn at a time.
     let fits = |first: usize| {
-        let room = if first == 0 { h } else { h.saturating_sub(2) };
+        let room = if hint(first) { h.saturating_sub(2) } else { h };
         lines.len() - starts[first] <= room
     };
     let mut first = turns.iter().rposition(|t| t.role == "user").unwrap_or(0);
@@ -168,10 +173,15 @@ fn render_transcript(
     let first = first.saturating_sub(state.detail_scroll);
 
     let mut out: Vec<Line<'static>> = Vec::new();
-    if first > 0 {
-        let turns_word = if first == 1 { "turn" } else { "turns" };
+    if hint(first) {
+        let text = if first == 0 {
+            "··· older turns not shown".to_string()
+        } else {
+            let turns_word = if first == 1 { "turn" } else { "turns" };
+            format!("··· {first} earlier {turns_word} · k to scroll up")
+        };
         out.push(Line::from(Span::styled(
-            format!("··· {first} earlier {turns_word} · k to scroll up"),
+            text,
             sty(tokens::color::TEXT_FAINT, None, mode),
         )));
         out.push(Line::default());
@@ -188,9 +198,16 @@ fn render_transcript(
     out.extend(lines[from + skip..shown_to].iter().cloned());
     Paragraph::new(out).render(content, buf);
 
+    let of = if capped {
+        format!("the last {n}")
+    } else {
+        n.to_string()
+    };
     let label = if scrolled {
         let last = starts.iter().filter(|st| **st < shown_to).count();
-        format!(" turns {}–{last} of {n} ", first + 1)
+        format!(" turns {}–{last} of {of} ", first + 1)
+    } else if capped {
+        format!(" last {} turns ", n - first)
     } else if first == 0 {
         let word = if n == 1 { "turn" } else { "turns" };
         format!(" {n} {word} ")
@@ -210,6 +227,16 @@ fn render_transcript(
             sty(tokens::color::TEXT_DIM, None, mode),
         )))
         .render(r, buf);
+    }
+}
+
+/// The loaded turns when they are this session's; a late answer for another
+/// session never shows under this one.
+fn own_turns<'a>(state: &'a AppState, s: &SessionItem) -> &'a [TranscriptTurnItem] {
+    if state.detail_sid == s.sid {
+        &state.detail_turns
+    } else {
+        &[]
     }
 }
 
@@ -524,30 +551,38 @@ fn session_lines(
         fact("started", text(started), mode),
     ];
     // Over the replies read so far; hidden until there is one.
-    let replies: Vec<&TranscriptTurnItem> = if state.detail_sid == s.sid {
-        state
-            .detail_turns
-            .iter()
-            .filter(|t| t.role != "user" && !t.text.trim().is_empty())
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let replies: Vec<&TranscriptTurnItem> = own_turns(state, s)
+        .iter()
+        .filter(|t| t.role != "user" && !t.text.trim().is_empty())
+        .collect();
     if !replies.is_empty() {
         let with = replies.iter().filter(|t| t.footer.is_some()).count();
-        let value = if with == replies.len() {
-            vec![
+        let r = replies.len();
+        // At the read cap, older replies weren't seen: say which ones count.
+        let capped = own_turns(state, s).len() >= DETAIL_TURNS;
+        let value = match (with == r, capped) {
+            (true, false) => vec![
                 Span::styled(tokens::glyph::SENT, sty(tokens::color::DONE, None, mode)),
                 Span::styled(
                     " in every reply so far",
                     sty(tokens::color::TEXT, None, mode),
                 ),
-            ]
-        } else {
-            vec![Span::styled(
-                format!("in {with} of {} replies so far", replies.len()),
+            ],
+            (true, true) => vec![
+                Span::styled(tokens::glyph::SENT, sty(tokens::color::DONE, None, mode)),
+                Span::styled(
+                    format!(" in the last {r} replies"),
+                    sty(tokens::color::TEXT, None, mode),
+                ),
+            ],
+            (false, false) => vec![Span::styled(
+                format!("in {with} of {r} replies so far"),
                 sty(tokens::color::TEXT_MUTED, None, mode),
-            )]
+            )],
+            (false, true) => vec![Span::styled(
+                format!("in {with} of the last {r} replies"),
+                sty(tokens::color::TEXT_MUTED, None, mode),
+            )],
         };
         lines.push(fact("footer", value, mode));
     }
@@ -561,15 +596,16 @@ fn history_lines(
     cw: usize,
     mode: ColorMode,
 ) -> Vec<Line<'static>> {
-    let segs: Vec<HistorySegmentItem> = if state.detail_history.is_empty() {
-        vec![HistorySegmentItem {
-            state: s.state,
-            from: s.since.unwrap_or(state.now),
-            to: None,
-        }]
-    } else {
-        state.detail_history.clone()
-    };
+    let segs: Vec<HistorySegmentItem> =
+        if state.detail_sid != s.sid || state.detail_history.is_empty() {
+            vec![HistorySegmentItem {
+                state: s.state,
+                from: s.since.unwrap_or(state.now),
+                to: None,
+            }]
+        } else {
+            state.detail_history.clone()
+        };
     let mins: Vec<usize> = segs
         .iter()
         .map(|seg| (((seg.to.unwrap_or(state.now) - seg.from).max(0) / 60) as usize).max(1))

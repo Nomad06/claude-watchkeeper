@@ -167,10 +167,13 @@ impl AppState {
                 history,
                 turns,
             } => {
-                self.detail_sid = sid;
-                self.detail_history = history;
-                self.detail_turns = turns;
-                self.detail_scroll = 0;
+                // While a session is open, a late answer for another one is dropped.
+                if self.open_sid.as_ref().is_none_or(|open| *open == sid) {
+                    self.detail_sid = sid;
+                    self.detail_history = history;
+                    self.detail_turns = turns;
+                    self.detail_scroll = 0;
+                }
             }
             SourceEvent::Logbook {
                 date,
@@ -457,6 +460,10 @@ impl AppState {
                 if let Some(s) = self.selected_session() {
                     let sid = s.sid.clone();
                     self.open_sid = Some(sid.clone());
+                    if self.detail_sid != sid {
+                        self.detail_history.clear();
+                        self.detail_turns.clear();
+                    }
                     self.detail_sid = sid.clone();
                     self.detail_scroll = 0;
                     return vec![Action::LoadDetail(sid)];
@@ -675,6 +682,24 @@ mod tests {
         assert_eq!(st.detail_scroll, 3);
         st.handle_key(key(KeyCode::Char('j')));
         assert_eq!(st.detail_scroll, 2);
+    }
+
+    #[test]
+    fn an_open_session_keeps_only_its_own_transcript() {
+        let mut st = sample_state();
+        st.detail_sid = "other".into();
+        st.detail_turns = vec![TranscriptTurnItem::default()];
+        st.handle_key(key(KeyCode::Char('o')));
+        let open = st.open_sid.clone().unwrap();
+        assert!(st.detail_turns.is_empty());
+        // A late answer for another session doesn't replace it.
+        st.apply_source(SourceEvent::Detail {
+            sid: "other".into(),
+            history: vec![],
+            turns: vec![TranscriptTurnItem::default()],
+        });
+        assert_eq!(st.detail_sid, open);
+        assert!(st.detail_turns.is_empty());
     }
 
     #[test]
