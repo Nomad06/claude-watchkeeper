@@ -728,28 +728,31 @@ mod tests {
         let ids: Vec<String> = banners.iter().map(|b| b.id.clone()).collect();
         let nd2 = Arc::clone(&nd);
         let acker = std::thread::spawn(move || {
-            // Ack all but the last once every post is out.
+            // Ack all but the last two once every banner is pending; give
+            // up (fail, not hang) if that never happens.
+            let end = Instant::now() + Duration::from_secs(5);
             while nd2.acks_pending() < ids.len() {
+                assert!(Instant::now() < end, "the banners never went out");
                 std::thread::yield_now();
             }
-            for id in &ids[..ids.len() - 1] {
+            for id in &ids[..ids.len() - 2] {
                 assert!(nd2.ack(id));
             }
         });
+        let timeout = Duration::from_millis(500);
         let t0 = Instant::now();
-        let shown = nd.post_all_within(&refs, Duration::from_millis(300));
+        let shown = nd.post_all_within(&refs, timeout);
+        let took = t0.elapsed();
         acker.join().unwrap();
-        assert!(
-            t0.elapsed() < Duration::from_millis(600),
-            "one wait for all"
-        );
+        // Two unacknowledged banners: one shared wait, not one each.
+        assert!(took < timeout * 2 - Duration::from_millis(50), "{took:?}");
         assert_eq!(
             lines.lock().unwrap().len(),
             banners.len(),
             "each posted once"
         );
         let mut want = vec![true; banners.len()];
-        *want.last_mut().unwrap() = false;
+        want[banners.len() - 2..].fill(false);
         assert_eq!(shown, want);
     }
 

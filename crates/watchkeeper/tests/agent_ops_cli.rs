@@ -1350,6 +1350,7 @@ fn native_post_notification_ack_and_fallback() {
 }
 
 /// A transcript whose last assistant turn waits on a `Bash` permission prompt.
+#[cfg(target_os = "macos")]
 fn pending_bash(f: &Fakes, name: &str, command: &str) -> PathBuf {
     let t = f.data().parent().unwrap().join(name);
     let line = json!({"type": "assistant", "message": {"content": [
