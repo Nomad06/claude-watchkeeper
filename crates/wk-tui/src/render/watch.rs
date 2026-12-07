@@ -4,7 +4,7 @@
 //! with 1 column of padding inside the band, as in the template.
 
 use super::{boxed_block, pad_right, sty, truncate_chars};
-use crate::model::{compact_home_path, format_hhmm, PingStepItem, SessionItem, StateKind};
+use crate::model::{display_dir, format_hhmm, PingStepItem, SessionItem, StateKind};
 use crate::state::{AppState, GroupBy, InputMode};
 use crate::tokens::{self, ColorMode};
 use ratatui::{
@@ -632,7 +632,7 @@ fn render_preview_box(
 ) {
     let title_left = format!(" {} · {} ", s.folder, truncate_chars(&s.mission, 48));
     let mut meta = vec![
-        compact_home_path(&s.cwd, state.home_dir.as_deref()),
+        display_dir(&s.cwd, state.home_dir.as_deref()),
         s.short_id8(),
     ];
     if let Some(at) = s.started_at {

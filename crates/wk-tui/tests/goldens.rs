@@ -1007,3 +1007,22 @@ fn session_screen_fits_80_columns() {
     assert!(text.contains("┌ session"), "{text}");
     assert!(!text.contains("/Users/"), "full path on screen:\n{text}");
 }
+
+#[test]
+fn folders_outside_home_show_no_full_path() {
+    let mut st = design_state();
+    st.home_dir = Some("/nowhere".into());
+    let watch = screen_text(&st, 164, 34);
+    assert!(watch.contains("…/docs · 7c2e91f0"), "{watch}");
+    st.open_sid = Some(st.data.sessions[0].sid.clone());
+    st.detail_sid = st.data.sessions[0].sid.clone();
+    let session = screen_text(&st, 164, 34);
+    assert!(session.contains("folder    …/docs"), "{session}");
+    assert!(
+        session.contains("resume   cd …/docs && claude -r"),
+        "{session}"
+    );
+    for text in [watch, session] {
+        assert!(!text.contains("/Users/"), "full path on screen:\n{text}");
+    }
+}
