@@ -119,11 +119,10 @@ final class PresentationTests: XCTestCase {
         XCTAssertEqual(quiet.cards, [.quiet(until: "08:00", catchup: "docs will get one message at 08:00 if it is still waiting.", canNotify: true)])
     }
 
-    /// Round 1: until the settings window (M5), the daily-limit card gives the command that
-    /// changes the limit.
-    func testSettingsWordsGiveTheConfigCommand() {
-        XCTAssertTrue(Copy.dailyLimitDetail.contains("watchkeeper config set notify_daily_max"))
-        XCTAssertFalse(Copy.dailyLimitDetail.contains("in Settings"), "there is no settings window to raise it in")
+    /// With the settings window (`n1`) in place, the daily-limit card says what the design says
+    /// (`m5-edge-states.html`): raise the limit in Settings.
+    func testDailyLimitPointsToSettings() {
+        XCTAssertEqual(Copy.dailyLimitDetail, "Pings start again tomorrow. Raise the limit in Settings.")
     }
 
     /// "Notify me anyway" shows only when a ping would really go out.

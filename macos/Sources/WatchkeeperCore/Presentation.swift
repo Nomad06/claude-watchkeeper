@@ -105,29 +105,26 @@ public struct DetailModel: Equatable, Sendable {
     public let pingTiles: [PingTile]
 }
 
-/// A card for what the settings window (`n1`) can't change: the command that does, and a
-/// button that copies it.
+/// A card for what the settings window (`n1`) can't do yet: the command that does, and a
+/// button that copies it. Connecting Slack again needs the notification setup until Slack app
+/// mode (M8).
 public enum SettingsNotice: Equatable, Sendable {
-    case quietHours
     case slack
 
     public var title: String {
         switch self {
-        case .quietHours: Copy.quietNoticeTitle
         case .slack: Copy.slackNoticeTitle
         }
     }
 
     public var detail: String {
         switch self {
-        case .quietHours: Copy.quietNoticeDetail
         case .slack: Copy.slackNoticeDetail
         }
     }
 
     public var command: String {
         switch self {
-        case .quietHours: Copy.quietNoticeCommand
         case .slack: Copy.slackNoticeCommand
         }
     }

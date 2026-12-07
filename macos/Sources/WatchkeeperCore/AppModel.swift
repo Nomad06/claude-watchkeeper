@@ -65,8 +65,9 @@ public final class AppModel: ObservableObject {
     /// right-click menu, which has no panel of its own).
     public var onRequestClose: (() -> Void)?
     public var onRequestOpen: (() -> Void)?
-    /// Settings… (right-click, the sliders button, ⌘,): the app opens the settings window (`n1`).
-    public var onOpenSettings: (() -> Void)?
+    /// Settings… (right-click, the sliders button, ⌘,): the app opens the settings window (`n1`),
+    /// on the given section, or where it was when nil.
+    public var onOpenSettings: ((SettingsSection?) -> Void)?
     public var onPostNotification: ((BannerPayload) -> Void)?
     public var onWithdrawNotification: ((String) -> Void)?
 
@@ -312,8 +313,14 @@ public final class AppModel: ObservableObject {
     }
 
     /// Settings…: the settings window (`n1`), opened by the app.
-    public func openSettings() {
-        onOpenSettings?()
+    public func openSettings(_ section: SettingsSection? = nil) {
+        onOpenSettings?(section)
+    }
+
+    /// "Change hours" (`m5` quiet hours): the settings window's Notifications section, where the
+    /// quiet hours are.
+    public func changeQuietHours() {
+        openSettings(.notifications)
     }
 
     public func showNotice(_ n: SettingsNotice) {

@@ -120,6 +120,18 @@ final class AppModelTests: XCTestCase {
     }
 
     /// "Notify me anyway": one `notify_now` per catch-up session; the toast tells the truth.
+    /// "Change hours" (m5 quiet) opens the settings window on Notifications, where quiet hours
+    /// are; Settings… opens it where it was. No notice in either case.
+    func testChangeHoursOpensTheNotificationsSettings() {
+        let m = F.m5Quiet()
+        var opened: [SettingsSection?] = []
+        m.onOpenSettings = { opened.append($0) }
+        m.changeQuietHours()
+        _ = m.handle(.settings)
+        XCTAssertEqual(opened, [.notifications, nil])
+        XCTAssertNil(m.notice)
+    }
+
     func testNotifyAnyway() async {
         let quiet = F.m5Quiet()
         let (m, t, _, _) = make(quiet.snapshot)
@@ -212,7 +224,7 @@ final class AppModelTests: XCTestCase {
     func testKeys() {
         let (m, _, _, _) = make()
         var opened = 0
-        m.onOpenSettings = { opened += 1 }
+        m.onOpenSettings = { _ in opened += 1 }
         XCTAssertEqual(m.handle(.settings), .handled)
         XCTAssertEqual(opened, 1, "Settings… opens the settings window")
         XCTAssertNil(m.notice, "no notice in its place")
@@ -260,7 +272,7 @@ final class AppModelTests: XCTestCase {
         m.apply(.connected(false))
 
         var opened = 0
-        m.onOpenSettings = { opened += 1 }
+        m.onOpenSettings = { _ in opened += 1 }
         XCTAssertEqual(m.handle(.settings), .handled)
         XCTAssertEqual(opened, 1, "Settings… opens the settings window")
         XCTAssertEqual(m.cards, [.agentDown])

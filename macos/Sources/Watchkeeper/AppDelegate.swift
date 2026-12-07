@@ -52,8 +52,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self, !self.panelController.isOpen else { return }
             self.panelController.open(anchoredTo: self.statusItem?.button)
         }
-        model.onOpenSettings = { [weak self] in
-            self?.openSettingsWindow()
+        model.onOpenSettings = { [weak self] section in
+            self?.openSettingsWindow(section: section)
         }
         model.onPostNotification = { [weak self] banner in
             self?.notificationDriver?.post(banner: banner)
@@ -165,7 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func menuOpenSettings() {
-        openSettingsWindow()
+        openSettingsWindow(section: nil)
     }
 
     @objc private func menuToggleLoginItem() {
@@ -189,10 +189,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.terminate(nil)
     }
 
-    /// Settings… (`n1`): the settings window, in place of the panel.
-    private func openSettingsWindow() {
+    /// Settings… (`n1`): the settings window, in place of the panel; on `section` when given
+    /// ("Change hours" opens Notifications), else where it was.
+    private func openSettingsWindow(section: SettingsSection?) {
         if panelController.isOpen {
             panelController.close()
+        }
+        if let section {
+            settingsModel.section = section
         }
         settingsWindowController.show()
     }

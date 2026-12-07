@@ -98,7 +98,7 @@ struct CardsView: View {
                         Button(Copy.notifyMeAnyway) { Task { await model.notifyAnyway() } }
                             .buttonStyle(smallButton(.secondary, fill: true))
                     }
-                    Button(Copy.changeHours) { model.showNotice(.quietHours) }
+                    Button(Copy.changeHours) { model.changeQuietHours() }
                         .buttonStyle(smallButton(.secondary, fill: true))
                 }
             }
@@ -209,7 +209,7 @@ struct InfoCard: View {
     }
 }
 
-/// A notice: the command for what the settings window can't change.
+/// A notice: the command for what the settings window can't do yet.
 struct NoticeCard: View {
     let notice: SettingsNotice
     @ObservedObject var model: AppModel
