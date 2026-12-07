@@ -1,7 +1,6 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::Color;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use wk_tui::model::{
@@ -523,16 +522,10 @@ fn ctrl_c_quits_from_any_mode() {
     assert!(st.should_quit);
 }
 
-struct KillChild(Child);
-impl Drop for KillChild {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
+/// The live half (a real agent on `agent.sock`) is
+/// `crates/watchkeeper/tests/tui_live_cli.rs`, under the fail-closed guard.
 #[test]
-fn live_source_reads_agent_socket_and_falls_back_to_files() {
+fn live_source_falls_back_to_files() {
     let dir = PathBuf::from(format!("/tmp/wk-tui-live-{}-{}", std::process::id(), NOW));
     let _ = std::fs::remove_dir_all(&dir);
     let wk = dir.join("wk");
@@ -555,7 +548,7 @@ fn live_source_reads_agent_socket_and_falls_back_to_files() {
     )
     .unwrap();
 
-    // 1. No agent running -> LiveSource loads session directly from files and emits Connected(false).
+    // No agent running: LiveSource loads the session straight from the files.
     let (tx, rx) = mpsc::channel();
     let live = LiveSource::start(wk.clone(), tx.clone());
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -573,49 +566,6 @@ fn live_source_reads_agent_socket_and_falls_back_to_files() {
         "LiveSource must load from files without agent"
     );
     drop(live);
-
-    // 2. If watchkeeper binary exists in target/, verify live agent.sock subscription too.
-    let bin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/watchkeeper");
-    if bin.is_file() {
-        let fake_bin = dir.join("bin");
-        std::fs::create_dir_all(&fake_bin).unwrap();
-        let fake_claude = fake_bin.join("claude");
-        std::fs::write(&fake_claude, "#!/bin/sh\nprintf '[]\\n'\n").unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&fake_claude, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
-        let child = Command::new(&bin)
-            .arg("agent")
-            .env("WATCHKEEPER_DIR", &wk)
-            .env("WATCHKEEPER_NOW", NOW.to_string())
-            .env("WATCHKEEPER_CLAUDE", &fake_claude)
-            .env("WATCHKEEPER_SECRET_BACKEND", "file")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        let _guard = KillChild(child);
-        let sock = wk_core::client::sock_path(&wk);
-        let sock_wait = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < sock_wait && !sock.exists() {
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        assert!(sock.exists(), "agent.sock did not appear");
-        let (tx2, rx2) = mpsc::channel();
-        let _live2 = LiveSource::start(wk.clone(), tx2);
-        let mut connected = false;
-        let conn_wait = Instant::now() + Duration::from_secs(3);
-        while Instant::now() < conn_wait {
-            if let Ok(SourceEvent::Connected(true)) = rx2.recv_timeout(Duration::from_millis(100)) {
-                connected = true;
-                break;
-            }
-        }
-        assert!(connected, "LiveSource must connect when agent.sock is up");
-    }
 
     let _ = std::fs::remove_dir_all(&dir);
 }
