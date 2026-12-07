@@ -844,3 +844,34 @@ fn watch_screen_follows_the_template() {
         .unwrap()
         .contains("┌ docs · update API reference"));
 }
+
+#[test]
+fn compact_screen_follows_the_template() {
+    let text = screen_text(&design_state(), 80, 24);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(
+        lines[0],
+        "watchkeeper  ▲2 ■1 ✓2 ○1 ●2 ~4             Mac+Slack  14:32"
+    );
+    assert!(lines[1].starts_with("────"));
+    // One line per session; the next step under the ones that wait.
+    for needle in [
+        "▶▲ 12m    docs           update API reference",
+        "          → approve the new endpoint table",
+        " ▲ 3m     billing        permission? upgrade Stripe SDK",
+        " ■ ~41m   infra          nightly backup job",
+        " ● 6m     api            flaky reconnect test",
+        "pings ✓10m · 30m at 14:50 · 1h 30m at 15:50",
+    ] {
+        assert!(lines.contains(&needle), "{needle:?} missing:\n{text}");
+    }
+    let last = lines
+        .iter()
+        .position(|l| l.contains("offline sync queue"))
+        .unwrap();
+    assert_eq!(lines[last + 1], "");
+    assert!(lines[last + 2].starts_with("─ docs ───"), "{text}");
+    assert!(lines[last + 3].starts_with("Should I mark the old ones deprecated"));
+    // Before M7 only open and quit work, so only they get a chip.
+    assert_eq!(lines[23], " o  open   q  quit");
+}
