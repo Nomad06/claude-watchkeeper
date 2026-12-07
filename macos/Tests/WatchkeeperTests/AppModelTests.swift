@@ -119,7 +119,6 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(m.toast, Copy.muteFailed)
     }
 
-    /// "Notify me anyway": one `notify_now` per catch-up session; the toast tells the truth.
     /// "Change hours" (m5 quiet) opens the settings window on Notifications, where quiet hours
     /// are; Settings… opens it where it was. No notice in either case.
     func testChangeHoursOpensTheNotificationsSettings() {
@@ -132,6 +131,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertNil(m.notice)
     }
 
+    /// "Notify me anyway": one `notify_now` per catch-up session; the toast tells the truth.
     func testNotifyAnyway() async {
         let quiet = F.m5Quiet()
         let (m, t, _, _) = make(quiet.snapshot)
