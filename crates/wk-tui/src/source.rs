@@ -101,7 +101,8 @@ pub fn load_detail(
     .map(|r| parse_history(&r));
     let turns = client::request(
         root,
-        &json!({"op": "transcript_tail", "id": 11, "sid": sid, "turns": 20}),
+        &json!({"op": "transcript_tail", "id": 11, "sid": sid,
+            "turns": model::DETAIL_TURNS, "detail": true}),
         AGENT_BUDGET,
     )
     .filter(|r| r.get("ok").and_then(Value::as_bool) == Some(true))

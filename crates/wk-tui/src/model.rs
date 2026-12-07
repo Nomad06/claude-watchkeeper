@@ -207,11 +207,29 @@ pub struct HistorySegmentItem {
     pub to: Option<i64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TranscriptTurnItem {
     pub role: String,
     pub text: String,
     pub at: Option<i64>,
+    /// The reply's footer line, as written (`transcript_tail` with `detail`).
+    pub footer: Option<String>,
+    /// The tools the reply called (`transcript_tail` with `detail`).
+    pub tools: Vec<ToolCallItem>,
+}
+
+/// One tool call of a turn and what its result says (IMPLEMENTATION §3).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ToolCallItem {
+    pub name: String,
+    pub input: String,
+    pub path: Option<String>,
+    pub error: bool,
+    pub matches: Option<u64>,
+    pub files: Option<u64>,
+    pub added: Option<u64>,
+    pub removed: Option<u64>,
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -599,11 +617,46 @@ pub fn parse_transcript_tail(v: &Value) -> Vec<TranscriptTurnItem> {
                         role: t.get("role").and_then(Value::as_str)?.to_string(),
                         text: clean(t.get("text").and_then(Value::as_str)?),
                         at: t.get("at").and_then(Value::as_i64),
+                        footer: clean_opt(t.get("footer")),
+                        tools: t
+                            .get("tools")
+                            .and_then(Value::as_array)
+                            .map(|a| a.iter().filter_map(parse_tool_call).collect())
+                            .unwrap_or_default(),
                     })
                 })
                 .collect()
         })
         .unwrap_or_default()
+}
+
+fn parse_tool_call(c: &Value) -> Option<ToolCallItem> {
+    let num = |k: &str| c.get(k).and_then(Value::as_u64);
+    Some(ToolCallItem {
+        name: clean_opt(c.get("name"))?,
+        input: clean_opt(c.get("input")).unwrap_or_default(),
+        path: clean_opt(c.get("path")),
+        error: c.get("error").and_then(Value::as_bool) == Some(true),
+        matches: num("matches"),
+        files: num("files"),
+        added: num("added"),
+        removed: num("removed"),
+        note: clean_opt(c.get("note")),
+    })
+}
+
+fn tool_call_item(c: transcript::ToolCall) -> ToolCallItem {
+    ToolCallItem {
+        name: clean(&c.name),
+        input: clean(&c.input),
+        path: c.path.as_deref().map(clean),
+        error: c.error,
+        matches: c.matches,
+        files: c.files,
+        added: c.added,
+        removed: c.removed,
+        note: c.note.as_deref().map(clean),
+    }
 }
 
 pub fn parse_logbook_entries(v: &Value) -> Vec<LogbookEntryItem> {
@@ -792,6 +845,9 @@ pub fn load_from_files(root: &Path, now: i64) -> AppData {
     data
 }
 
+/// How many transcript turns the session screen loads.
+pub const DETAIL_TURNS: usize = 20;
+
 pub fn load_session_detail_from_files(
     root: &Path,
     sid: &str,
@@ -834,12 +890,14 @@ pub fn load_session_detail_from_files(
     };
     let turns = tpath
         .map(|p| {
-            transcript::turns(&p, 20)
+            transcript::turns_detailed(&p, DETAIL_TURNS)
                 .into_iter()
                 .map(|t| TranscriptTurnItem {
                     role: t.role.to_string(),
                     text: clean(&t.text),
                     at: t.at,
+                    footer: t.footer.as_deref().map(clean),
+                    tools: t.tools.into_iter().map(tool_call_item).collect(),
                 })
                 .collect()
         })

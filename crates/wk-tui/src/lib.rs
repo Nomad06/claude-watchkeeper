@@ -54,6 +54,7 @@ pub fn buffer_to_string(buf: &Buffer) -> String {
 pub fn render_once_for_perf(root: &Path, width: u16, height: u16) -> String {
     let now = wk_core::now();
     let mut st = AppState::new(now, None);
+    st.stale_minutes = stale_minutes(root);
     let data = model::load_from_files(root, now);
     st.apply_source(SourceEvent::Snapshot(data));
     let mode = detect_color_mode(&|k| std::env::var(k).ok());
@@ -120,6 +121,7 @@ pub fn run(root: &Path) -> io::Result<()> {
     let (tx, rx) = mpsc::channel::<SourceEvent>();
     let live = LiveSource::start(root.to_path_buf(), tx);
     let mut state = AppState::new(wk_core::now(), None);
+    state.stale_minutes = stale_minutes(root);
 
     let result = event_loop(&mut guard, &mut state, &live, &rx, mode);
     // Give the terminal back first: stopping the source can wait on the agent.
@@ -167,9 +169,18 @@ fn event_loop(
             }
         }
 
+        if let Some(sid) = state.preview_to_load() {
+            live.send(source::SourceCmd::LoadDetail(sid));
+        }
         if state.should_quit {
             break;
         }
     }
     Ok(())
+}
+
+/// `stale_minutes` as the session list uses it (env, then config).
+fn stale_minutes(root: &Path) -> u64 {
+    let cfg = wk_core::config::Config::load(root);
+    wk_core::sessions::stale_minutes(&|k: &str| std::env::var(k).ok(), &cfg)
 }

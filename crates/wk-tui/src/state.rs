@@ -73,6 +73,8 @@ pub struct AppState {
     pub tz_offset_secs: Option<i32>,
     pub home_dir: Option<String>,
     pub should_quit: bool,
+    /// `stale_minutes` from the config (spec §1), for the Watch summary.
+    pub stale_minutes: u64,
 }
 
 impl AppState {
@@ -104,7 +106,37 @@ impl AppState {
             tz_offset_secs,
             home_dir: std::env::var("HOME").ok(),
             should_quit: false,
+            stale_minutes: 15,
         }
+    }
+
+    /// The Watch detail box shows the selected session's last footer line,
+    /// which only the transcript has: the sid to load it for, once per
+    /// selection. `None` while a session screen is open.
+    pub fn preview_to_load(&mut self) -> Option<String> {
+        if self.tab != Tab::Watch || self.open_sid.is_some() {
+            return None;
+        }
+        let sid = self.selected_session()?.sid;
+        if sid == self.detail_sid {
+            return None;
+        }
+        self.detail_sid = sid.clone();
+        self.detail_history.clear();
+        self.detail_turns.clear();
+        Some(sid)
+    }
+
+    /// The footer line of `sid`'s last reply, when its transcript was read.
+    pub fn preview_footer(&self, sid: &str) -> Option<String> {
+        if self.detail_sid != sid {
+            return None;
+        }
+        self.detail_turns
+            .iter()
+            .rev()
+            .find(|t| t.role == "assistant" && (!t.text.is_empty() || t.footer.is_some()))
+            .and_then(|t| t.footer.clone())
     }
 
     pub fn clock_hhmmss(&self) -> String {

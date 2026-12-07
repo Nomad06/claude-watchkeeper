@@ -5,7 +5,8 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use wk_tui::model::{
     AppData, ChannelItem, HistorySegmentItem, LogbookDayItem, LogbookEntryItem, LogbookSummaryItem,
-    PermissionItem, PingStepItem, SessionItem, SignalsItem, StateKind, TranscriptTurnItem,
+    PermissionItem, PingStepItem, SessionItem, SignalsItem, StateKind, ToolCallItem,
+    TranscriptTurnItem,
 };
 use wk_tui::source::{LiveSource, SourceEvent};
 use wk_tui::state::{AppState, Tab};
@@ -46,7 +47,7 @@ fn session(
             None
         },
         terminal_label: if folder == "docs" {
-            Some("iTerm2 tab 3".into())
+            Some("iTerm2 · tab 3".into())
         } else {
             None
         },
@@ -259,141 +260,199 @@ fn design_state() -> AppState {
             to: None,
         },
     ];
-    st.detail_turns = vec![
-        TranscriptTurnItem {
-            role: "user".into(),
-            text: "update the API reference for the v2 billing endpoints".into(),
-            at: Some(NOW - 34 * 60),
-        },
-        TranscriptTurnItem {
-            role: "assistant".into(),
-            text: "I've regenerated the endpoint table from openapi.yaml. Two endpoints changed shape, /v2/invoices and /v2/refunds. Should I mark the old ones deprecated, or remove them from the reference?".into(),
-            at: Some(NOW - 12 * 60),
-        },
-    ];
+    st.detail_sid = st.data.sessions[0].sid.clone();
+    st.detail_turns = design_transcript();
     st.logbook_path = "~/.claude/watchkeeper/logbook/2026-12-04.md".into();
-    st.logbook_entries = vec![
-        LogbookEntryItem {
-            sid: "6f1c2a9e".into(),
-            folder: "api".into(),
-            cwd: "/Users/you/code/api".into(),
-            mission: "fix flaky test".into(),
-            state: StateKind::Done,
-            reason: "ended".into(),
-            next: Some("open the PR".into()),
-            started_at: Some(NOW - 327 * 60),
-            ended_at: NOW - 232 * 60,
-            resume_cmd: "cd '/Users/you/code/api' && claude -r 6f1c2a9e".into(),
-            summary: Some(LogbookSummaryItem {
-                goal: "make the reconnect test stop failing on CI".into(),
-                done: "found a race in the retry timer, added a fake clock".into(),
-                next: "open the PR".into(),
-                blocked: "nothing".into(),
-            }),
-            summary_model: Some("Haiku".into()),
-        },
-        LogbookEntryItem {
-            sid: "1f9d03ac".into(),
-            folder: "infra".into(),
-            cwd: "/Users/you/code/infra".into(),
-            mission: "terraform plan for staging".into(),
-            state: StateKind::Done,
-            reason: "ended".into(),
-            next: Some("apply in prod window".into()),
-            started_at: Some(NOW - 312 * 60),
-            ended_at: NOW - 202 * 60,
-            resume_cmd: "cd '/Users/you/code/infra' && claude -r 1f9d03ac".into(),
-            summary: None,
-            summary_model: None,
-        },
-    ];
-    st.logbook_range = vec![
-        LogbookDayItem {
-            date: "2026-11-21".into(),
-            entries: 0,
-            done: 0,
+    st.logbook_entries = design_logbook();
+    // Entries per day, 21 Nov .. 4 Dec: the template's bar heights.
+    let counts = [0, 0, 4, 6, 3, 7, 5, 0, 1, 6, 8, 5, 7, 6];
+    st.logbook_range = counts
+        .iter()
+        .enumerate()
+        .map(|(i, &n)| LogbookDayItem {
+            date: wk_tui::model::shift_ymd("2026-12-04", i as i64 - 13),
+            entries: n,
+            done: n,
             open: 0,
-        },
-        LogbookDayItem {
-            date: "2026-11-22".into(),
-            entries: 0,
-            done: 0,
-            open: 0,
-        },
-        LogbookDayItem {
-            date: "2026-11-23".into(),
-            entries: 2,
-            done: 2,
-            open: 0,
-        },
-        LogbookDayItem {
-            date: "2026-11-24".into(),
-            entries: 3,
-            done: 2,
-            open: 1,
-        },
-        LogbookDayItem {
-            date: "2026-11-25".into(),
-            entries: 1,
-            done: 1,
-            open: 0,
-        },
-        LogbookDayItem {
-            date: "2026-11-26".into(),
-            entries: 4,
-            done: 3,
-            open: 1,
-        },
-        LogbookDayItem {
-            date: "2026-11-27".into(),
-            entries: 2,
-            done: 2,
-            open: 0,
-        },
-        LogbookDayItem {
-            date: "2026-11-28".into(),
-            entries: 0,
-            done: 0,
-            open: 0,
-        },
-        LogbookDayItem {
-            date: "2026-11-29".into(),
-            entries: 1,
-            done: 1,
-            open: 0,
-        },
-        LogbookDayItem {
-            date: "2026-11-30".into(),
-            entries: 3,
-            done: 3,
-            open: 0,
-        },
-        LogbookDayItem {
-            date: "2026-12-01".into(),
-            entries: 5,
-            done: 4,
-            open: 1,
-        },
-        LogbookDayItem {
-            date: "2026-12-02".into(),
-            entries: 2,
-            done: 2,
-            open: 0,
-        },
-        LogbookDayItem {
-            date: "2026-12-03".into(),
-            entries: 3,
-            done: 2,
-            open: 1,
-        },
-        LogbookDayItem {
-            date: "2026-12-04".into(),
-            entries: 6,
-            done: 4,
-            open: 2,
-        },
-    ];
+        })
+        .collect();
     st
+}
+
+/// Today at `hh:mm` (the fixture clock is UTC, offset 0).
+fn at(hh: i64, mm: i64) -> i64 {
+    NOW - (NOW % 86_400) + hh * 3600 + mm * 60
+}
+
+fn tool(name: &str, input: &str) -> ToolCallItem {
+    ToolCallItem {
+        name: name.into(),
+        input: input.into(),
+        ..ToolCallItem::default()
+    }
+}
+
+fn turn(role: &str, at: i64, text: &str) -> TranscriptTurnItem {
+    TranscriptTurnItem {
+        role: role.into(),
+        text: text.into(),
+        at: Some(at),
+        ..TranscriptTurnItem::default()
+    }
+}
+
+/// The `docs` transcript of `tui/02`: 10 turns, the last 6 on screen.
+fn design_transcript() -> Vec<TranscriptTurnItem> {
+    let d = "/Users/you/code/docs";
+    let mut read = turn("assistant", at(13, 58), "");
+    read.tools = vec![
+        tool("Read", &format!("{d}/openapi.yaml")),
+        tool("Read", &format!("{d}/docs/reference/billing.md")),
+    ];
+    let mut grep = turn("assistant", at(14, 4), "");
+    grep.tools = vec![ToolCallItem {
+        path: Some(format!("{d}/docs/")),
+        matches: Some(23),
+        ..tool("Grep", "/v2/")
+    }];
+    let mut edit = turn("assistant", at(14, 6), "");
+    edit.tools = vec![ToolCallItem {
+        added: Some(84),
+        removed: Some(31),
+        ..tool("Edit", &format!("{d}/docs/reference/billing.md"))
+    }];
+    let mut bash = turn("assistant", at(14, 12), "");
+    bash.tools = vec![ToolCallItem {
+        note: Some("built in 9.2s".into()),
+        ..tool("Bash", "npm run docs:build")
+    }];
+    let mut reply = turn(
+        "assistant",
+        at(14, 20),
+        "I've regenerated the endpoint table from openapi.yaml. Two endpoints changed shape, /v2/invoices and /v2/refunds. Should I mark the old ones deprecated, or remove them from the reference?",
+    );
+    reply.footer = Some(
+        "⟦mission: update API reference⟧ ⟦state: needs-you⟧ ⟦next: approve the new endpoint table⟧"
+            .into(),
+    );
+    vec![
+        turn("user", at(13, 58), "check the docs build first"),
+        turn("assistant", at(13, 58), "The docs build passes."),
+        turn("user", at(13, 58), "good, keep the old URLs"),
+        turn("assistant", at(13, 58), "Noted."),
+        turn(
+            "user",
+            at(13, 58),
+            "update the API reference for the v2 billing endpoints",
+        ),
+        read,
+        grep,
+        edit,
+        bash,
+        reply,
+    ]
+}
+
+#[allow(clippy::too_many_arguments)]
+fn entry(
+    sid: &str,
+    folder: &str,
+    mission: &str,
+    state: StateKind,
+    reason: &str,
+    from: (i64, i64),
+    to: (i64, i64),
+    next: &str,
+) -> LogbookEntryItem {
+    let cwd = format!("/Users/you/code/{folder}");
+    LogbookEntryItem {
+        sid: sid.into(),
+        folder: folder.into(),
+        resume_cmd: format!("cd '{cwd}' && claude -r {sid}"),
+        cwd,
+        mission: mission.into(),
+        state,
+        reason: reason.into(),
+        next: Some(next.into()),
+        started_at: Some(at(from.0, from.1)),
+        ended_at: at(to.0, to.1),
+        summary: None,
+        summary_model: None,
+    }
+}
+
+/// The 6 entries of `tui/05`.
+fn design_logbook() -> Vec<LogbookEntryItem> {
+    let mut api = entry(
+        "6f1c2a9e-3d4b-4c5e-8f60-7a1b2c3d4e5f",
+        "api",
+        "fix flaky test",
+        StateKind::Done,
+        "ended",
+        (9, 5),
+        (10, 40),
+        "open the PR",
+    );
+    api.summary = Some(LogbookSummaryItem {
+        goal: "make the reconnect test stop failing on CI".into(),
+        done: "found a race in the retry timer, added a fake clock".into(),
+        next: "open the PR".into(),
+        blocked: "nothing".into(),
+    });
+    api.summary_model = Some("Haiku".into());
+    vec![
+        api,
+        entry(
+            "1f9d03ac-85b7-4a2e-9d14-6c0e3b8f7a52",
+            "infra",
+            "terraform plan for staging",
+            StateKind::Done,
+            "ended",
+            (9, 20),
+            (11, 10),
+            "apply in the prod window",
+        ),
+        entry(
+            "d02b7e69-c4a1-4853-8e0f-5b2a9c6d1e37",
+            "web-dashboard",
+            "login redirect loop",
+            StateKind::NeedsYou,
+            "idle",
+            (10, 15),
+            (12, 2),
+            "confirm the fix",
+        ),
+        entry(
+            "5c61f8a3-7d2e-49b0-a3c5-0e8f4b19d6a2",
+            "docs-site",
+            "changelog for 0.3",
+            StateKind::Done,
+            "ended",
+            (11, 30),
+            (13, 27),
+            "publish the changelog",
+        ),
+        entry(
+            "e93a17d4-2b60-4c85-9f1d-7a3e5c8b0d64",
+            "mobile",
+            "push token refresh",
+            StateKind::Blocked,
+            "idle",
+            (12, 10),
+            (13, 30),
+            "needs the APNs key",
+        ),
+        entry(
+            "a4e8c5b1-30d9-4f67-b2a8-91e5d7c03f48",
+            "billing",
+            "stripe webhook retries",
+            StateKind::Done,
+            "ended",
+            (13, 15),
+            (14, 26),
+            "watch the retry queue",
+        ),
+    ]
 }
 
 fn check_golden(name: &str, state: &AppState, width: u16, height: u16) {
@@ -705,4 +764,83 @@ fn truecolor_cells_use_the_design_palette() {
     }
     assert_eq!(dbuf.cell((xe, y)).unwrap().fg, design_rgb("needs_you"));
     assert_eq!(fg_at(&dbuf, "┌"), design_rgb("border"));
+}
+
+#[test]
+fn parses_detailed_transcript_turns() {
+    let v = serde_json::json!({"turns": [
+        {"role": "assistant", "text": "", "at": 5, "tools": [
+            {"name": "Edit", "input": "/w/a.md", "added": 84, "removed": 31},
+            {"name": "Grep", "input": "/v2/", "path": "/w/docs/", "matches": 23},
+            {"name": "Bash", "input": "npm test", "error": true}
+        ]},
+        {"role": "assistant", "text": "Done?", "at": 6, "footer": "⟦state: done⟧"}
+    ]});
+    let t = wk_tui::model::parse_transcript_tail(&v);
+    assert_eq!(t.len(), 2);
+    assert_eq!(t[0].tools.len(), 3);
+    assert_eq!(
+        t[0].tools[0],
+        ToolCallItem {
+            name: "Edit".into(),
+            input: "/w/a.md".into(),
+            added: Some(84),
+            removed: Some(31),
+            ..ToolCallItem::default()
+        }
+    );
+    assert_eq!(t[0].tools[1].path.as_deref(), Some("/w/docs/"));
+    assert_eq!(t[0].tools[1].matches, Some(23));
+    assert!(t[0].tools[2].error);
+    assert_eq!(t[1].footer.as_deref(), Some("⟦state: done⟧"));
+    assert!(t[1].tools.is_empty());
+}
+
+/// Column of `needle` on screen row `y` (one cell per char).
+fn col_on_row(text: &str, y: usize, needle: &str) -> Option<usize> {
+    let line = text.lines().nth(y)?;
+    let byte = line.find(needle)?;
+    Some(line[..byte].chars().count())
+}
+
+#[test]
+fn watch_screen_follows_the_template() {
+    let text = screen_text(&design_state(), 164, 34);
+    // The template grid: 2ch 13ch 6ch 14ch 1fr 1fr 22ch 5ch, 2ch apart.
+    for (label, col) in [
+        ("STATE", 7),
+        ("AGE", 22),
+        ("FOLDER", 30),
+        ("MISSION", 46),
+        ("NEXT", 89),
+        ("PINGS", 132),
+        ("ID", 156),
+    ] {
+        assert_eq!(col_on_row(&text, 2, label), Some(col), "{label}\n{text}");
+    }
+    for needle in [
+        "~ 4 stale hasn't changed for 15m+",
+        "group: state ▾   filter: all",
+        "✓10m · 30m at 14:50",
+        "✓10m ✓30m · 1h 30m at",
+        "~/code/docs · 7c2e91f0 · started 13:58 · iTerm2 · tab 3",
+        "state   ▲ needs you · asked a question 12m ago",
+        "  ·  1h 30m at 15:50  · replying cancels them",
+        "── last reply ──",
+        "⟦mission: update API reference⟧ ⟦state: needs-you⟧ ⟦next: approve the new endpoint table⟧",
+        " o  open session",
+    ] {
+        assert!(text.contains(needle), "{needle:?} missing:\n{text}");
+    }
+    // The detail box follows the table after one blank row.
+    let table_end = text
+        .lines()
+        .position(|l| l.contains("offline sync queue"))
+        .unwrap();
+    assert_eq!(text.lines().nth(table_end + 1), Some(""));
+    assert!(text
+        .lines()
+        .nth(table_end + 2)
+        .unwrap()
+        .contains("┌ docs · update API reference"));
 }
