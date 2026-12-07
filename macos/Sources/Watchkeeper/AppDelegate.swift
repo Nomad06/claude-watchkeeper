@@ -91,6 +91,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func showContextMenu() {
         let menu = NSMenu()
         menu.delegate = self
+        // Items are enabled by hand (Pause needs the agent); AppKit would enable them all again.
+        menu.autoenablesItems = false
 
         let pauseItem = model.isPaused
             ? NSMenuItem(title: Copy.menuResumePings, action: #selector(menuResumePings), keyEquivalent: "")

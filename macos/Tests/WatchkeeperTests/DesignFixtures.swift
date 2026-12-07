@@ -273,8 +273,9 @@ enum DesignFixtures {
         model(Snapshot(sessions: [], signals: Signals(channels: macAndSlack), problems: [cannotList, beforeInstall, slackRejected]))
     }
 
+    /// Agent down with the last list still in memory: none of it may show (rule 3).
     static func agentDown() -> AppModel {
-        model(.empty, agentReachable: false)
+        model(Snapshot(sessions: m2Sessions, signals: m2Signals, problems: []), agentReachable: false)
     }
 }
 

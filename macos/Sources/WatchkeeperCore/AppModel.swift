@@ -12,6 +12,15 @@ public enum PanelRoute: Sendable, Equatable {
     case logbook
 }
 
+/// What the panel draws (`m2`–`m5`), decided by the model so the rules can be tested.
+public enum PanelScreen: Sendable, Equatable {
+    case agentDown
+    case nothingRunning
+    case sessions
+    case detail(sid: String)
+    case logbook
+}
+
 /// A key the panel handles, already mapped from the keyboard event.
 public enum PanelKey: Sendable, Equatable {
     case up, down, left, right
@@ -103,8 +112,11 @@ public final class AppModel: ObservableObject {
         (snapshot.signals.pausedUntil ?? 0) > now
     }
 
+    /// The session groups; none while the agent is down, since the last list may be stale and
+    /// its controls would need the agent (rule 3).
     public var groups: [SessionGroup] {
-        Presentation.groups(snapshot.sessions, now: now)
+        guard agentReachable else { return [] }
+        return Presentation.groups(snapshot.sessions, now: now)
     }
 
     public var cards: [PanelCard] {
@@ -124,6 +136,24 @@ public final class AppModel: ObservableObject {
     /// `m5` "nothing running": no session, and nothing that needs fixing.
     public var isNothingRunning: Bool {
         snapshot.sessions.isEmpty && !hasErrorProblem
+    }
+
+    /// What the panel shows: while the agent is down, only the agent-down card, whatever the
+    /// route (no stale rows, no session detail, no logbook).
+    public var screen: PanelScreen {
+        if !agentReachable { return .agentDown }
+        switch route {
+        case .detail(let sid):
+            return session(sid) == nil ? sessionsScreen : .detail(sid: sid)
+        case .logbook:
+            return .logbook
+        case .sessions:
+            return sessionsScreen
+        }
+    }
+
+    private var sessionsScreen: PanelScreen {
+        isNothingRunning ? .nothingRunning : .sessions
     }
 
     public var activeTab: PanelTab {
@@ -514,6 +544,22 @@ public final class AppModel: ObservableObject {
     /// Every key the panel handles (`m2`–`m5`). The panel maps events to `PanelKey` and closes
     /// itself on `.closePanel`.
     public func handle(_ key: PanelKey) -> KeyResult {
+        // Agent down: the panel shows only the agent-down card, so only Settings… and Esc work.
+        if !agentReachable {
+            switch key {
+            case .settings:
+                showNotice(.general)
+                return .handled
+            case .escape:
+                if notice != nil {
+                    notice = nil
+                    return .handled
+                }
+                return .closePanel
+            default:
+                return .ignored
+            }
+        }
         switch key {
         case .sessionsTab:
             switchTab(.sessions)
@@ -533,12 +579,16 @@ public final class AppModel: ObservableObject {
                 route = .sessions
                 return .handled
             }
+            if route == .logbook {
+                // The Logbook shows no notice: Esc closes the search, then the panel.
+                if searchOpen {
+                    toggleSearch()
+                    return .handled
+                }
+                return .closePanel
+            }
             if notice != nil {
                 notice = nil
-                return .handled
-            }
-            if route == .logbook && searchOpen {
-                toggleSearch()
                 return .handled
             }
             return .closePanel

@@ -27,25 +27,26 @@ public struct PanelView: View {
 
     @ViewBuilder
     private var content: some View {
-        switch model.route {
+        switch model.screen {
+        case .agentDown:
+            // Rule 3: no stale rows, tabs or agent controls; the card says how to get it back.
+            VStack(spacing: 0) {
+                PanelHeader(model: model, compact: false)
+                CardsView(model: model, cards: model.cards)
+                    .padding(.horizontal, 10)
+                    .padding(.top, 4)
+                    .padding(.bottom, 4)
+                SessionsFooter(model: model)
+            }
+        case .nothingRunning:
+            NothingRunningView(model: model)
         case .detail(let sid):
             if let s = model.session(sid) {
                 SessionDetailView(model: model, session: s)
-            } else {
-                sessions
             }
         case .logbook:
             LogbookView(model: model, maxListHeight: maxListHeight, scrollable: scrollable)
         case .sessions:
-            sessions
-        }
-    }
-
-    @ViewBuilder
-    private var sessions: some View {
-        if model.isNothingRunning {
-            NothingRunningView(model: model)
-        } else {
             VStack(spacing: 0) {
                 PanelHeader(model: model, compact: false)
                 ScrollList(maxHeight: maxListHeight, scrollable: scrollable, scrollTo: model.selectedSessionID) {
@@ -92,7 +93,8 @@ struct PanelHeader: View {
                 }
                 Spacer(minLength: 0)
                 HStack(spacing: 6) {
-                    if !compact {
+                    // The channels come from the agent: no chip without them.
+                    if !compact && model.agentReachable {
                         Button {
                             model.showNotice(.general)
                         } label: {
@@ -127,9 +129,11 @@ struct PanelHeader: View {
                     .padding(.bottom, 10)
             }
 
-            TabsView(model: model)
-                .padding(.horizontal, Tokens.Sizes.popoverPadding)
-                .padding(.bottom, compact ? 10 : 6)
+            if model.agentReachable {
+                TabsView(model: model)
+                    .padding(.horizontal, Tokens.Sizes.popoverPadding)
+                    .padding(.bottom, compact ? 10 : 6)
+            }
         }
     }
 }
@@ -482,7 +486,7 @@ struct SessionsFooter: View {
     var body: some View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
-                if let ping = Presentation.nextPing(model.snapshot.signals) {
+                if model.agentReachable, let ping = Presentation.nextPing(model.snapshot.signals) {
                     StrokeIcon(IconPaths.bell, box: 16, size: 13, lineWidth: 1.5, color: Tokens.Colors.textMuted)
                     nextPingText(ping)
                         .lineLimit(1)

@@ -221,6 +221,41 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(t.calls.contains { $0.hasPrefix("jump") })
     }
 
+    /// Rule 3 (round 1): while the agent is down the stale list, its keys and its actions are gone;
+    /// only Esc and Settings… still work.
+    func testAgentDownHidesTheStaleListAndItsKeys() {
+        let (m, t, pb, sys) = make()
+        m.route = .detail(sid: F.docs.sid)
+        m.apply(.connected(false))
+        XCTAssertEqual(m.screen, .agentDown, "no session detail either")
+        XCTAssertTrue(m.groups.isEmpty, "no stale rows")
+        XCTAssertEqual(m.cards, [.agentDown])
+        for key in [PanelKey.enter, .space, .up, .down, .left, .right, .logbookTab, .sessionsTab, .search] {
+            XCTAssertEqual(m.handle(key), .ignored, "\(key)")
+        }
+        m.apply(.connected(true))
+        XCTAssertEqual(m.screen, .detail(sid: F.docs.sid), "back where it was once the agent answers")
+        m.apply(.connected(false))
+
+        XCTAssertEqual(m.handle(.settings), .handled)
+        XCTAssertEqual(m.cards, [.agentDown, .notice(.general)])
+        XCTAssertEqual(m.handle(.escape), .handled)
+        XCTAssertNil(m.notice)
+        XCTAssertEqual(m.handle(.escape), .closePanel)
+        XCTAssertEqual(t.calls, [], "nothing sent to the agent")
+        XCTAssertEqual(pb.copied, [])
+        XCTAssertEqual(sys.terminals.count, 0)
+    }
+
+    /// Esc on the Logbook never clears a Settings notice the Logbook doesn't show.
+    func testEscapeOnTheLogbookKeepsTheHiddenNotice() {
+        let (m, _, _, _) = make()
+        m.showNotice(.general)
+        _ = m.handle(.logbookTab)
+        XCTAssertEqual(m.handle(.escape), .closePanel)
+        XCTAssertEqual(m.notice, .general)
+    }
+
     /// I3: an info problem with sessions running isn't "nothing running" and isn't red.
     func testNothingRunningAndErrors() {
         XCTAssertTrue(F.m5NothingRunning().isNothingRunning)
