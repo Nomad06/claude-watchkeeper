@@ -758,7 +758,7 @@ XEOF5
   run_install "$REL" --uninstall
   check "macOS uninstall, older app: not started" "$(has "$T/calls/watchkeeper-app")" "no"
   check "macOS uninstall, older app: removed" "$(has "$OLD_APP")" "no"
-  rm -f "$T/fakebin/defaults"
+  fake defaults 0   # back to the plain recording fake (the guard needs one)
 fi
 
 # ---------------------------------------------------------------- 21 the guard fails closed (every host)

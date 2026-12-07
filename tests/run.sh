@@ -124,7 +124,7 @@ echo desktop >>"$FAKE_OUT/sends"
 EOF
 cp "$T/fake/osascript" "$T/fake/notify-send"
 # The test guard's other fakes (tests/guard.sh): they record their arguments and exit 0.
-for name in security claude launchctl systemctl; do
+for name in security claude launchctl systemctl pkill defaults; do
   printf '#!/bin/bash\nprintf "%%s\\n" "$*" >>"$FAKE_OUT/%s.calls"\n' "$name" >"$T/fake/$name"
 done
 chmod +x "$T/fake/"*
@@ -165,6 +165,11 @@ guard_fails "real tools on PATH" "guard: osascript resolves to" "$(guard_try /us
 mv "$T/fake/tmux" "$T/tmux.aside"
 guard_fails "no tmux fake" "guard: tmux resolves to" "$(guard_try)"
 mv "$T/tmux.aside" "$T/fake/tmux"
+for name in pkill defaults; do   # the installer's SwiftBar cleanup reaches the real SwiftBar
+  mv "$T/fake/$name" "$T/$name.aside"
+  guard_fails "no $name fake" "guard: $name resolves to" "$(guard_try)"
+  mv "$T/$name.aside" "$T/fake/$name"
+done
 guard_fails "TMUX set" "guard: TMUX is set" "$(TMUX=/x,1,0 guard_try)"
 PATH="$T/fake:$PATH" guard_fakes "$T/fake"
 
