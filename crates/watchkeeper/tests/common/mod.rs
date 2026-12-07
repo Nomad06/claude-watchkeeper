@@ -645,6 +645,7 @@ fn osascript_fake_counts_only_notifications() {
     let run = |script: &str| {
         let st = Command::new(f.fakebin().join("osascript"))
             .args(["-e", script])
+            .env_clear()
             .stdin(std::process::Stdio::null())
             .status()
             .unwrap();
