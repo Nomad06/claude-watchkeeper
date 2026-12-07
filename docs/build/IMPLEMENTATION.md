@@ -109,7 +109,7 @@ The last column says when an op is served: `yes` means M2, and anything else nam
 | `logbook_search` | `q`, `days` | `{entries, truncated?}`: newest first, at most 100 | yes |
 | `logbook_path` | `date` | `{path, exists}` | yes |
 | `history` | `sid` | `{segments: [{state, from, to}], truncated?}`; the last `to` is `null` | yes |
-| `transcript_tail` | `sid`, `turns` (1–50, default 10) | `{turns: [{role, text, at}], truncated?}`; read, never stored | yes |
+| `transcript_tail` | `sid`, `turns` (1–50, default 10), `detail?` | `{turns: [{role, text, at}], truncated?}`; read, never stored. With `detail: true` (M6, the terminal app's session screen), an assistant message that only called tools is a turn too, and a turn may add `footer` (its last footer line, as written) and `tools: [{name, input, path?, error?, matches?, files?, added?, removed?, note?}]` | yes |
 | `data_stats` | — | `{folders: [{name, files, bytes}], total_bytes}` | yes |
 | `ack` | `id` | `{ok}` | yes; no effect until M5 |
 | `reply` | `sid`, `text` | — | M9: `unsupported` |

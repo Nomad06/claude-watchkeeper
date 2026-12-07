@@ -722,13 +722,60 @@ fn transcript_tail(root: &Path, req: &Map<String, Value>) -> Out {
     let Some(path) = path else {
         return Err(not_found());
     };
-    let turns: Vec<Value> = transcript::turns(&path, n as usize)
-        .into_iter()
-        .map(|t| json!({"role": t.role, "text": t.text, "at": t.at}))
-        .collect();
+    // `detail: true` (the terminal app's session screen) adds tool-only turns,
+    // `tools` and `footer`; without it the answer is the plain one.
+    let detail = req.get("detail").and_then(Value::as_bool) == Some(true);
+    let turns: Vec<Value> = if detail {
+        transcript::turns_detailed(&path, n as usize)
+            .into_iter()
+            .map(detailed_turn)
+            .collect()
+    } else {
+        transcript::turns(&path, n as usize)
+            .into_iter()
+            .map(|t| json!({"role": t.role, "text": t.text, "at": t.at}))
+            .collect()
+    };
     let mut m = Map::new();
     m.insert("turns".into(), turns.into());
     Ok(m)
+}
+
+/// A `transcript_tail` turn with `detail`: optional keys only when set.
+fn detailed_turn(t: transcript::Turn) -> Value {
+    let mut m = Map::new();
+    m.insert("role".into(), t.role.into());
+    m.insert("text".into(), t.text.into());
+    m.insert("at".into(), t.at.into());
+    if let Some(f) = t.footer {
+        m.insert("footer".into(), f.into());
+    }
+    if !t.tools.is_empty() {
+        let tools: Vec<Value> = t
+            .tools
+            .into_iter()
+            .map(|c| {
+                let mut o = Map::new();
+                o.insert("name".into(), c.name.into());
+                o.insert("input".into(), c.input.into());
+                let opt = |o: &mut Map<String, Value>, k: &str, v: Option<Value>| {
+                    if let Some(v) = v {
+                        o.insert(k.into(), v);
+                    }
+                };
+                opt(&mut o, "path", c.path.map(Value::from));
+                opt(&mut o, "error", c.error.then_some(Value::Bool(true)));
+                opt(&mut o, "matches", c.matches.map(Value::from));
+                opt(&mut o, "files", c.files.map(Value::from));
+                opt(&mut o, "added", c.added.map(Value::from));
+                opt(&mut o, "removed", c.removed.map(Value::from));
+                opt(&mut o, "note", c.note.map(Value::from));
+                Value::Object(o)
+            })
+            .collect();
+        m.insert("tools".into(), tools.into());
+    }
+    Value::Object(m)
 }
 
 /// Files and bytes under `dir`; links are counted, not followed.

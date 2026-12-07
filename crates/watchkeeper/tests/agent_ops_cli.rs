@@ -836,6 +836,11 @@ fn transcript_tail_reads_not_stores() {
                     "text": "beta answer words\n⟦mission: m⟧ ⟦state: needs-you⟧"}]}}),
             json!({"type": "user", "message": {"content": [{"type": "tool_result",
                 "tool_use_id": "t1", "content": "ok"}]}}),
+            json!({"type": "assistant", "timestamp": "2025-12-04T11:02:00.000Z",
+                "message": {"id": "m2", "content": [{"type": "tool_use", "id": "t2",
+                    "name": "Bash", "input": {"command": "npm test"}}]}}),
+            json!({"type": "user", "message": {"content": [{"type": "tool_result",
+                "tool_use_id": "t2", "content": "gamma output words\n12 passed"}]}}),
         ];
         let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
         std::fs::write(&t, text).unwrap();
@@ -854,6 +859,20 @@ fn transcript_tail_reads_not_stores() {
         a.request(&json!({"op": "transcript_tail", "id": 2, "sid": "s-1", "turns": 1}))["turns"],
         json!([{"role": "assistant", "text": "beta answer words", "at": NOW - 1860}])
     );
+    // `detail: true` (the terminal app): tool-only turns, results and footers.
+    assert_eq!(
+        a.request(
+            &json!({"op": "transcript_tail", "id": 4, "sid": "s-1", "turns": 10,
+            "detail": true})
+        )["turns"],
+        json!([
+            {"role": "user", "text": "alpha question words", "at": NOW - 1920},
+            {"role": "assistant", "text": "beta answer words", "at": NOW - 1860,
+                "footer": "⟦mission: m⟧ ⟦state: needs-you⟧"},
+            {"role": "assistant", "text": "", "at": NOW - 1800,
+                "tools": [{"name": "Bash", "input": "npm test", "note": "12 passed"}]}
+        ])
+    );
     for (i, n) in [0, 51].into_iter().enumerate() {
         assert_eq!(
             a.request(&json!({"op": "transcript_tail", "id": i, "sid": "s-1", "turns": n}))
@@ -869,7 +888,9 @@ fn transcript_tail_reads_not_stores() {
         let Ok(b) = std::fs::read(&p) else { continue };
         let text = String::from_utf8_lossy(&b);
         assert!(
-            !text.contains("alpha question") && !text.contains("beta answer"),
+            !text.contains("alpha question")
+                && !text.contains("beta answer")
+                && !text.contains("gamma output"),
             "{} holds transcript text",
             p.display()
         );

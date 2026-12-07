@@ -104,12 +104,38 @@ pub fn read_tail_from<R: Read + Seek>(r: R) -> Tail {
 }
 
 /// One prompt or reply of a conversation, for `transcript_tail`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Turn {
     /// `user` or `assistant`.
     pub role: &'static str,
     pub text: String,
     pub at: Option<i64>,
+    /// [`turns_detailed`] only: the reply's last footer line, as written.
+    pub footer: Option<String>,
+    /// [`turns_detailed`] only: the tools the reply called, in order.
+    pub tools: Vec<ToolCall>,
+}
+
+/// A tool the assistant called, with what its result says, for the session
+/// screen. Read for the caller only, never stored.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ToolCall {
+    pub name: String,
+    /// What it acted on: `command`, else `file_path`, else `url`, else `pattern`.
+    pub input: String,
+    /// `Grep` and `Glob`: the `path` searched, when given.
+    pub path: Option<String>,
+    /// The result is an error.
+    pub error: bool,
+    /// `Grep`: `numMatches` of its result.
+    pub matches: Option<u64>,
+    /// `Grep` listing files (`files_with_matches`): `numFiles`.
+    pub files: Option<u64>,
+    /// Edits: `+` and `-` lines of the result's `structuredPatch`.
+    pub added: Option<u64>,
+    pub removed: Option<u64>,
+    /// `Bash` that did not fail: the last non-empty line of its output.
+    pub note: Option<String>,
 }
 
 /// The last `n` turns of the transcript at `path`, from a bounded read of its
@@ -161,10 +187,199 @@ pub fn turns_from<R: Read + Seek>(r: R, n: usize) -> Vec<Turn> {
             role,
             text: limit_reply(clean),
             at,
+            ..Turn::default()
         });
     }
     let skip = out.len().saturating_sub(n);
     out.split_off(skip)
+}
+
+/// Like [`turns`], for the session screen: an assistant message that only
+/// called tools is a turn too, with its calls and their results; entries of
+/// one message (same `message.id`) are one turn; footers are kept apart.
+pub fn turns_detailed(path: &Path, n: usize) -> Vec<Turn> {
+    match File::open(path) {
+        Ok(f) => turns_detailed_from(f, n),
+        Err(_) => Vec::new(),
+    }
+}
+
+pub fn turns_detailed_from<R: Read + Seek>(r: R, n: usize) -> Vec<Turn> {
+    if n == 0 {
+        return Vec::new();
+    }
+    let Some(data) = tail_bytes(r) else {
+        return Vec::new();
+    };
+    let mut out: Vec<Turn> = Vec::new();
+    let mut calls: Vec<(String, usize, usize)> = Vec::new();
+    let mut last_msg: Option<String> = None;
+    for line in data.split(|&b| b == b'\n') {
+        let Ok(entry) = serde_json::from_slice::<Value>(line) else {
+            continue;
+        };
+        let at = entry
+            .get("timestamp")
+            .and_then(Value::as_str)
+            .and_then(parse_rfc3339);
+        let content = entry.pointer("/message/content");
+        match entry.get("type").and_then(Value::as_str) {
+            Some("user") => {
+                if let Some(Value::Array(blocks)) = content {
+                    for b in blocks {
+                        if b.get("type").and_then(Value::as_str) != Some("tool_result") {
+                            continue;
+                        }
+                        let id = b.get("tool_use_id").and_then(Value::as_str);
+                        if let Some(&(_, ti, ci)) =
+                            calls.iter().find(|(i, _, _)| Some(i.as_str()) == id)
+                        {
+                            apply_result(&mut out[ti].tools[ci], b, entry.get("toolUseResult"));
+                        }
+                    }
+                }
+                if entry.get("isMeta").and_then(Value::as_bool) == Some(true) {
+                    continue;
+                }
+                let Some(text) = content.and_then(text_of) else {
+                    continue;
+                };
+                let t = text.trim_start();
+                if t.starts_with('<') || t.starts_with('[') || t.starts_with("Caveat:") {
+                    continue;
+                }
+                let clean = strip_footer(&text);
+                if clean.is_empty() {
+                    continue;
+                }
+                out.push(Turn {
+                    role: "user",
+                    text: limit_reply(clean),
+                    at,
+                    ..Turn::default()
+                });
+                last_msg = None;
+            }
+            Some("assistant") => {
+                let text = content.and_then(text_of).unwrap_or_default();
+                let footer = text
+                    .lines()
+                    .rfind(|l| is_footer_line(l))
+                    .map(|l| l.trim().to_string());
+                let clean = strip_footer(&text);
+                let mut tools: Vec<(String, ToolCall)> = Vec::new();
+                if let Some(Value::Array(blocks)) = content {
+                    for b in blocks {
+                        if b.get("type").and_then(Value::as_str) == Some("tool_use") {
+                            let id = b.get("id").and_then(Value::as_str).unwrap_or("");
+                            tools.push((id.to_string(), tool_call(b)));
+                        }
+                    }
+                }
+                if clean.is_empty() && footer.is_none() && tools.is_empty() {
+                    continue;
+                }
+                let msg = entry
+                    .pointer("/message/id")
+                    .and_then(Value::as_str)
+                    .map(String::from);
+                let same = msg.is_some() && msg == last_msg;
+                if !same || out.last().is_none_or(|t| t.role != "assistant") {
+                    out.push(Turn {
+                        role: "assistant",
+                        at,
+                        ..Turn::default()
+                    });
+                }
+                let ti = out.len() - 1;
+                let turn = &mut out[ti];
+                if !clean.is_empty() {
+                    let joined = if turn.text.is_empty() {
+                        clean
+                    } else {
+                        format!("{}\n{clean}", turn.text)
+                    };
+                    turn.text = limit_reply(joined);
+                }
+                if footer.is_some() {
+                    turn.footer = footer;
+                }
+                for (id, call) in tools {
+                    turn.tools.push(call);
+                    if !id.is_empty() {
+                        calls.push((id, ti, turn.tools.len() - 1));
+                    }
+                }
+                last_msg = msg;
+            }
+            _ => {}
+        }
+    }
+    let skip = out.len().saturating_sub(n);
+    out.split_off(skip)
+}
+
+fn tool_call(block: &Value) -> ToolCall {
+    let PendingTool { tool, input } = pending_tool(block);
+    let path = matches!(tool.as_str(), "Grep" | "Glob")
+        .then(|| block.pointer("/input/path").and_then(Value::as_str))
+        .flatten()
+        .map(|p| clip(p, 80));
+    ToolCall {
+        name: tool,
+        input,
+        path,
+        ..ToolCall::default()
+    }
+}
+
+/// What a `tool_result` block and its entry's `toolUseResult` say about a call.
+fn apply_result(call: &mut ToolCall, block: &Value, result: Option<&Value>) {
+    call.error = block.get("is_error").and_then(Value::as_bool) == Some(true);
+    let num = |k: &str| result.and_then(|r| r.get(k)).and_then(Value::as_u64);
+    match call.name.as_str() {
+        "Grep" => {
+            call.matches = num("numMatches");
+            if call.matches.is_none()
+                && result.and_then(|r| r.get("mode")).and_then(Value::as_str)
+                    == Some("files_with_matches")
+            {
+                call.files = num("numFiles");
+            }
+        }
+        "Edit" | "MultiEdit" | "Write" => {
+            let hunks = result
+                .and_then(|r| r.get("structuredPatch"))
+                .and_then(Value::as_array);
+            if let Some(hunks) = hunks {
+                let (mut add, mut del) = (0u64, 0u64);
+                for line in hunks
+                    .iter()
+                    .filter_map(|h| h.get("lines").and_then(Value::as_array))
+                    .flatten()
+                    .filter_map(Value::as_str)
+                {
+                    if line.starts_with('+') {
+                        add += 1;
+                    } else if line.starts_with('-') {
+                        del += 1;
+                    }
+                }
+                call.added = Some(add);
+                call.removed = Some(del);
+            }
+        }
+        "Bash" if !call.error => {
+            let out = result
+                .and_then(|r| r.get("stdout"))
+                .and_then(Value::as_str)
+                .or_else(|| block.get("content").and_then(Value::as_str));
+            call.note = out
+                .and_then(|o| o.lines().rev().map(str::trim).find(|l| !l.is_empty()))
+                .map(|l| clip(l, 60));
+        }
+        _ => {}
+    }
 }
 
 fn pending_tool(block: &Value) -> PendingTool {
@@ -562,7 +777,8 @@ mod tests {
             Turn {
                 role: "user",
                 text: "please fix it".into(),
-                at: Some(1796394000 - 60)
+                at: Some(1796394000 - 60),
+                ..Turn::default()
             }
         );
         assert_eq!((t[1].role, t[1].text.as_str()), ("assistant", "Fixed."));
@@ -670,5 +886,117 @@ mod tests {
         );
         assert_eq!(locate(d.path(), "../s1", None), None);
         assert_eq!(locate(d.path(), "s2", None), None);
+    }
+
+    #[test]
+    fn detailed_turns_carry_tool_calls_results_and_footers() {
+        let d = tempdir();
+        let at = |t: &str| format!("2026-12-04T{t}:00.000Z");
+        let use_block = |id: &str, name: &str, input: Value| json!({"type":"tool_use","id":id,"name":name,"input":input});
+        let result = |id: &str, t: &str, extra: Value| {
+            let mut v = json!({"type":"user","timestamp":at(t),"message":{"content":[
+                {"type":"tool_result","tool_use_id":id,"content":"…"}]}});
+            if !extra.is_null() {
+                v["toolUseResult"] = extra;
+            }
+            v
+        };
+        let p = write(
+            d.path(),
+            "s.jsonl",
+            &[
+                json!({"type":"user","timestamp":at("13:58"),
+                    "message":{"content":"update the API reference"}}),
+                // Two parallel reads, written as two entries of one message.
+                json!({"type":"assistant","timestamp":at("13:58"),"message":{"id":"m1",
+                    "content":[use_block("r1","Read",json!({"file_path":"/w/docs/openapi.yaml"}))]}}),
+                json!({"type":"assistant","timestamp":at("13:58"),"message":{"id":"m1",
+                    "content":[use_block("r2","Read",json!({"file_path":"/w/docs/a.md"}))]}}),
+                result("r1", "13:58", Value::Null),
+                result("r2", "13:58", Value::Null),
+                json!({"type":"assistant","timestamp":at("14:04"),"message":{"id":"m2",
+                    "content":[use_block("g1","Grep",json!({"pattern":"/v2/","path":"/w/docs/docs/"}))]}}),
+                result(
+                    "g1",
+                    "14:04",
+                    json!({"mode":"count","numMatches":23,"numFiles":4}),
+                ),
+                json!({"type":"assistant","timestamp":at("14:06"),"message":{"id":"m3",
+                    "content":[use_block("e1","Edit",json!({"file_path":"/w/docs/a.md"}))]}}),
+                result(
+                    "e1",
+                    "14:06",
+                    json!({"structuredPatch":[
+                    {"lines":[" same","-old one","-old two","+new one"]},
+                    {"lines":["+new two","+new three"]}]}),
+                ),
+                json!({"type":"assistant","timestamp":at("14:12"),"message":{"id":"m4",
+                    "content":[use_block("b1","Bash",json!({"command":"npm run docs:build"}))]}}),
+                result(
+                    "b1",
+                    "14:12",
+                    json!({"stdout":"building\nbuilt in 9.2s\n\n","stderr":""}),
+                ),
+                json!({"type":"assistant","timestamp":at("14:13"),"message":{"id":"m5",
+                    "content":[use_block("b2","Bash",json!({"command":"false"}))]}}),
+                json!({"type":"user","timestamp":at("14:13"),"message":{"content":[
+                    {"type":"tool_result","tool_use_id":"b2","content":"exit 1","is_error":true}]},
+                    "toolUseResult":{"stdout":"","stderr":"exit 1"}}),
+                json!({"type":"assistant","timestamp":at("14:20"),"message":{"id":"m6","content":[
+                    {"type":"text","text":"Should I mark them?\n⟦mission: m⟧ ⟦state: needs-you⟧ ⟦next: n⟧"}]}}),
+            ],
+        );
+        let t = turns_detailed(&p, 50);
+        assert_eq!(t.len(), 7, "{t:#?}");
+        assert_eq!(
+            (t[0].role, t[0].text.as_str()),
+            ("user", "update the API reference")
+        );
+        assert!(t[0].tools.is_empty() && t[0].footer.is_none());
+
+        assert_eq!(t[1].role, "assistant");
+        assert_eq!(t[1].text, "");
+        let names: Vec<(&str, &str)> = t[1]
+            .tools
+            .iter()
+            .map(|c| (c.name.as_str(), c.input.as_str()))
+            .collect();
+        assert_eq!(
+            names,
+            [("Read", "/w/docs/openapi.yaml"), ("Read", "/w/docs/a.md")]
+        );
+
+        let grep = &t[2].tools[0];
+        assert_eq!(
+            (grep.input.as_str(), grep.path.as_deref()),
+            ("/v2/", Some("/w/docs/docs/"))
+        );
+        assert_eq!((grep.matches, grep.files), (Some(23), None));
+
+        let edit = &t[3].tools[0];
+        assert_eq!((edit.added, edit.removed), (Some(3), Some(2)));
+
+        let bash = &t[4].tools[0];
+        assert_eq!(
+            (bash.error, bash.note.as_deref()),
+            (false, Some("built in 9.2s"))
+        );
+        let failed = &t[5].tools[0];
+        assert_eq!((failed.error, failed.note.as_deref()), (true, None));
+
+        assert_eq!(t[6].text, "Should I mark them?");
+        assert_eq!(
+            t[6].footer.as_deref(),
+            Some("⟦mission: m⟧ ⟦state: needs-you⟧ ⟦next: n⟧")
+        );
+        assert_eq!(t[6].at, Some(1796394000));
+
+        // The last n turns; the plain reader is unchanged (no tool-only turns, no footer).
+        assert_eq!(turns_detailed(&p, 2), t[5..]);
+        let plain = turns(&p, 50);
+        assert_eq!(plain.len(), 2);
+        assert!(plain
+            .iter()
+            .all(|t| t.tools.is_empty() && t.footer.is_none()));
     }
 }
