@@ -193,7 +193,9 @@ fn try_subscribe(root: &Path) -> Option<(BufReader<UnixStream>, UnixStream)> {
         .set_read_timeout(Some(Duration::from_millis(250)))
         .ok()?;
     let mut writer = stream.try_clone().ok()?;
-    writeln!(writer, r#"{{"op":"subscribe","id":1}}"#).ok()?;
+    // RF-25: the terminal app shows no banners, so the agent posts none to
+    // it and never waits for its ack.
+    writeln!(writer, r#"{{"op":"subscribe","id":1,"banners":false}}"#).ok()?;
     writer.flush().ok()?;
     Some((BufReader::new(stream), writer))
 }
@@ -335,5 +337,34 @@ fn run_loop(
                 let _ = tx.send(SourceEvent::Snapshot(data));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::net::UnixListener;
+
+    /// RF-25: the terminal app shows no banners, so it subscribes with
+    /// `banners: false` and the agent never waits for its ack.
+    #[test]
+    fn the_subscribe_line_asks_for_no_banners() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos());
+        // A short /tmp root, so `agent.sock` fits `sun_path`.
+        let root = PathBuf::from(format!("/tmp/wk-tui-sub-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let listener = UnixListener::bind(client::sock_path(&root)).unwrap();
+        let sub = try_subscribe(&root);
+        let (conn, _) = listener.accept().unwrap();
+        let mut line = String::new();
+        BufReader::new(conn).read_line(&mut line).unwrap();
+        drop(sub);
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(
+            serde_json::from_str::<Value>(&line).unwrap(),
+            json!({"op": "subscribe", "id": 1, "banners": false})
+        );
     }
 }
