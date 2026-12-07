@@ -302,10 +302,13 @@ impl Host {
     }
 }
 
-/// Pure jump capability (IMPLEMENTATION.md §6 precedence).
+/// Pure jump capability (IMPLEMENTATION.md §6 precedence). tmux and WezTerm
+/// check the pane's tty against a recorded `tty`; with none recorded they
+/// need `listed`, like Terminal.app (Review Focus 1).
 pub fn method(t: &Target, h: &Host, listed: bool) -> Option<Method> {
+    let checked = t.tty.is_some() || listed;
     if t.tmux_pane.is_some() {
-        return h.has("tmux").then_some(Method::Tmux);
+        return (h.has("tmux") && checked).then_some(Method::Tmux);
     }
     if t.program.as_deref() == Some("iTerm.app")
         && t.iterm_id.is_some()
@@ -322,7 +325,11 @@ pub fn method(t: &Target, h: &Host, listed: bool) -> Option<Method> {
     {
         return Some(Method::Terminal);
     }
-    if t.program.as_deref() == Some("WezTerm") && t.wezterm_pane.is_some() && h.has("wezterm") {
+    if t.program.as_deref() == Some("WezTerm")
+        && t.wezterm_pane.is_some()
+        && h.has("wezterm")
+        && checked
+    {
         return Some(Method::Wezterm);
     }
     if t.kitty_window.is_some() && t.kitty_listen_on.is_some() && h.has("kitty") {
@@ -762,7 +769,7 @@ mod tests {
         );
         assert_eq!(
             method(
-                &target(json!({"program": "tmux", "tmux_pane": "%7"})),
+                &target(json!({"program": "tmux", "tmux_pane": "%7", "tty": "/dev/ttys012"})),
                 &all,
                 false
             ),
@@ -780,7 +787,7 @@ mod tests {
         );
         assert_eq!(
             method(
-                &target(json!({"program": "WezTerm", "wezterm_pane": "3"})),
+                &target(json!({"program": "WezTerm", "wezterm_pane": "3", "tty": "/dev/ttys007"})),
                 &all,
                 false
             ),
@@ -794,6 +801,45 @@ mod tests {
             ),
             Some(Method::Kitty)
         );
+    }
+
+    /// RF-15b (Review Focus 1): tmux and WezTerm check the pane's tty against
+    /// the recorded one. With no tty recorded there is nothing to check, so
+    /// they need the sid listed by a good poll, as Terminal.app does.
+    #[test]
+    fn no_tty_needs_a_listing() {
+        let all = all_host();
+        let tmux = target(json!({"program": "tmux", "tmux_pane": "%7"}));
+        assert_eq!(method(&tmux, &all, false), None);
+        assert_eq!(method(&tmux, &all, true), Some(Method::Tmux));
+        let wez = target(json!({"program": "WezTerm", "wezterm_pane": "3"}));
+        assert_eq!(method(&wez, &all, false), None);
+        assert_eq!(method(&wez, &all, true), Some(Method::Wezterm));
+        // Inside tmux, the emulator's ids are never used instead.
+        let inside = target(json!({
+            "program": "tmux",
+            "tmux_pane": "%7",
+            "kitty_window": "1",
+            "kitty_listen_on": "unix:/tmp/k"
+        }));
+        assert_eq!(method(&inside, &all, false), None);
+        // The fallback runs instead: tmux has no front app, the attach
+        // command is copied.
+        let rec = Rec::new(|_, _| Ok(vec![]));
+        let run = |s: &Spec, d| rec.run(s, d);
+        assert_eq!(
+            jump(&run, &all, &tmux, false, Some("claude attach 1f9d")),
+            Ok(Jumped::Fallback {
+                app: None,
+                front: false,
+                command: Some("claude attach 1f9d".into()),
+                copied: true,
+            })
+        );
+        assert!(!rec.calls.borrow().iter().any(|c| c.0 == "tmux"));
+        // The new tab doesn't touch an existing pane, so it needs neither.
+        assert_eq!(new_tab_method(&tmux, &all), Some(Method::Tmux));
+        assert_eq!(new_tab_method(&wez, &all), Some(Method::Wezterm));
     }
 
     #[test]
@@ -1024,6 +1070,12 @@ mod tests {
         )
         .unwrap();
         std::fs::write(
+            root.join("sessions/ttyd.json"),
+            json!({"state": "needs-you", "terminal": {"program": "tmux", "tmux_pane": "%8", "tty": "/dev/ttys012"}})
+                .to_string(),
+        )
+        .unwrap();
+        std::fs::write(
             root.join("sessions/term.json"),
             json!({"state": "needs-you", "terminal": {"program": "Apple_Terminal", "tty": "/dev/ttys004"}})
                 .to_string(),
@@ -1041,6 +1093,7 @@ mod tests {
                 {"sessionId": "ended", "status": "idle"},
                 {"sessionId": "nofile", "status": "idle"},
                 {"sessionId": "live", "status": "idle"},
+                {"sessionId": "ttyd", "status": "idle"},
                 {"sessionId": "term", "status": "idle"}
             ])
             .to_string()
@@ -1054,29 +1107,25 @@ mod tests {
         assert_eq!(jump_of("ended"), None);
         assert_eq!(jump_of("nofile"), None);
         assert_eq!(jump_of("live"), Some(Method::Tmux));
+        assert_eq!(jump_of("ttyd"), Some(Method::Tmux));
         assert_eq!(jump_of("term"), Some(Method::Terminal));
 
-        // Without a good poll listing, Terminal.app gets None even with a live file.
+        // Without a good poll listing, Terminal.app and a tmux pane with no
+        // recorded tty get None even with a live file (RF-15b). A tmux pane
+        // with a tty keeps its tty check.
         let mut unlisted = build(&inp, Err(crate::problems::claude_cannot_list()));
         fill(&mut unlisted, &all);
-        assert_eq!(
+        let unlisted_of = |sid: &str| {
             unlisted
                 .sessions
                 .iter()
-                .find(|s| s.sid == "term")
+                .find(|s| s.sid == sid)
                 .unwrap()
-                .jump,
-            None
-        );
-        assert_eq!(
-            unlisted
-                .sessions
-                .iter()
-                .find(|s| s.sid == "live")
-                .unwrap()
-                .jump,
-            Some(Method::Tmux)
-        );
+                .jump
+        };
+        assert_eq!(unlisted_of("term"), None);
+        assert_eq!(unlisted_of("live"), None);
+        assert_eq!(unlisted_of("ttyd"), Some(Method::Tmux));
     }
 
     use crate::testutil::Rec;

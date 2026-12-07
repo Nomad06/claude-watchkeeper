@@ -1100,7 +1100,8 @@ fn jump_never_blocks_the_loop() {
             "cwd": "/home/u/s",
             "state": "needs-you",
             "updated_at": NOW,
-            "terminal": {"program": "tmux", "tmux_pane": "%3"}
+            // A recorded tty: with no poll, tmux needs one (RF-15b).
+            "terminal": {"program": "tmux", "tmux_pane": "%3", "tty": "/dev/ttys012"}
         });
         plant(f, "sessions/s-1.json", &s.to_string());
         f.script("tmux", "sleep 5");
