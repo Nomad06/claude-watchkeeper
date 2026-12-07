@@ -1716,6 +1716,22 @@ fn keys_that_cannot_work_are_not_shown() {
         narrow.lines().nth(17).unwrap().trim_end(),
         "  ↵  jump   q  quit"
     );
+    // The narrow screen always draws the Watch list, so `↵ jump` shows only
+    // when `↵` would jump: not on another tab, not with a session open.
+    for tab in [Tab::Logbook, Tab::Signals, Tab::Settings] {
+        let mut other = design_state();
+        other.tab = tab;
+        let bar = screen_text(&other, 60, 18);
+        assert_eq!(
+            bar.lines().nth(17).unwrap().trim_end(),
+            "  q  quit",
+            "{tab:?}"
+        );
+    }
+    let mut open = design_state();
+    open.open_sid = Some(open.data.sessions[0].sid.clone());
+    let bar = screen_text(&open, 60, 18);
+    assert_eq!(bar.lines().nth(17).unwrap().trim_end(), "  q  quit");
 
     st.open_sid = Some(st.data.sessions[0].sid.clone());
     st.detail_sid = st.data.sessions[0].sid.clone();

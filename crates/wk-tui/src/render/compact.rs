@@ -523,13 +523,14 @@ pub fn render_narrow(state: &AppState, area: Rect, buf: &mut Buffer, mode: Color
     }
     Paragraph::new(lines).render(chunks[1], buf);
 
-    // No session screen fits here, so no `o open` (rule 3); `↵` only when
-    // the selected session can jump.
-    super::render_key_bar_with_toast(
-        &super::visible_keys(state, &[("↵", "jump", true), ("q", "quit", false)]),
-        state.toast.as_ref(),
-        chunks[2],
-        buf,
-        mode,
-    );
+    // Only the Watch list fits here, so no `o open` (rule 3), and `↵ jump`
+    // only when `↵` would jump: Watch tab, no session open, a session that
+    // can jump.
+    let jumps = state.tab == Tab::Watch && state.open_sid.is_none() && state.can_jump_selected();
+    let keys: &[(&str, &str, bool)] = if jumps {
+        &[("↵", "jump", true), ("q", "quit", false)]
+    } else {
+        &[("q", "quit", false)]
+    };
+    super::render_key_bar_with_toast(keys, state.toast.as_ref(), chunks[2], buf, mode);
 }
