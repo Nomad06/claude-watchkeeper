@@ -60,7 +60,9 @@ New Claude Code sessions report right away. Sessions that were already open join
 **You need:** a Mac and [Claude Code](https://claude.com/claude-code). The menu bar app needs macOS 13 or later and the watchkeeper agent; without them you still get the status lines, notifications and the logbook. If the menu bar says Claude Code is too old, run `claude update`.
 On Linux the status lines work, but the menu bar is macOS-only.
 
-**Used the SwiftBar menu before?** Run the installer again. It installs `Watchkeeper.app` and then removes the SwiftBar plugin file. Until then, the SwiftBar menu shows one line that points to the installer.
+**Used the SwiftBar menu before?** The SwiftBar menu no longer lists sessions: it shows one line that says what this Mac needs for `Watchkeeper.app`. Run the installer again: it installs the app and then removes the SwiftBar plugin file. On macOS 12, or with `--no-agent`, there is no menu bar app and the SwiftBar line stays; notifications and the logbook keep working.
+
+If `Watchkeeper.app` is already installed and you run the installer again with `--no-agent`, the app stays and shows "The watchkeeper agent is not running" until the agent runs again. Run the installer without `--no-agent`, or quit the app and move `~/Applications/Watchkeeper.app` to the Trash.
 
 <details>
 <summary>Prefer installing from inside Claude Code?</summary>
