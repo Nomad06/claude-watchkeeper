@@ -1756,7 +1756,17 @@ mod tests {
         app: bool,
         docs_channels: Vec<Channel>,
     ) -> (PathBuf, Vec<Vec<String>>, Vec<Value>) {
-        let d = tmp(name);
+        two_due_in(tmp(name), mac, app, vec![Channel::Desktop], docs_channels)
+    }
+
+    /// `two_due` in a prepared folder, with `api`'s channels too.
+    fn two_due_in(
+        d: PathBuf,
+        mac: bool,
+        app: bool,
+        api_channels: Vec<Channel>,
+        docs_channels: Vec<Channel>,
+    ) -> (PathBuf, Vec<Vec<String>>, Vec<Value>) {
         add_docs(&d);
         ledger::claim(&d, "s-1", S0, Key::Step(1), S0 + 600).unwrap();
         ledger::claim(&d, "s-2", S0 - 600, Key::Step(2), S0 + 600).unwrap();
@@ -1803,7 +1813,11 @@ mod tests {
             trigger: Trigger::Blocked,
             channels: docs_channels,
         };
-        perform_pings(&cx, &[ping_effect(Key::Step(1)), docs], S0 + 600);
+        let mut api = ping_effect(Key::Step(1));
+        if let Effect::Ping { channels, .. } = &mut api {
+            *channels = api_channels;
+        }
+        perform_pings(&cx, &[api, docs], S0 + 600);
         done.store(true, std::sync::atomic::Ordering::Relaxed);
         acker.join().unwrap();
         let posts = lines
@@ -1850,6 +1864,41 @@ mod tests {
                 .count(),
             2,
             "both count toward the daily cap"
+        );
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// RF-17 with Slack app mode: the Mac shows one banner, and Slack still
+    /// gets each session's own message, with its thread recorded.
+    #[test]
+    fn pings_due_together_still_post_each_to_the_slack_app() {
+        let srv = FakeSlack::start();
+        slack::test_base::set(Some(srv.base.clone()));
+        let d = tmp("several-slack-app");
+        std::fs::create_dir_all(d.join("secrets")).unwrap();
+        std::fs::write(d.join("config"), "notify=desktop,slack\nslack_mode=app\n").unwrap();
+        std::fs::write(d.join("secrets/slack-bot-token"), "xoxb-test-000000\n").unwrap();
+        std::fs::write(d.join("secrets/slack-channel"), "C0123456789\n").unwrap();
+        let both = vec![Channel::Desktop, Channel::Slack];
+        let (d, calls, posts) = two_due_in(d, true, true, both.clone(), both);
+        slack::test_base::set(None);
+        assert_eq!(posts.len(), 1, "{posts:?}");
+        assert_eq!(posts[0]["post_notification"]["id"], "wk.several");
+        assert!(calls.is_empty(), "no AppleScript, no webhook: {calls:?}");
+        assert_eq!(srv.methods(), ["chat.postMessage", "chat.postMessage"]);
+        let threads: Vec<Value> = day_events(&d)
+            .into_iter()
+            .filter(|e| e["kind"] == "slack_posted")
+            .map(|e| e["sid"].clone())
+            .collect();
+        assert_eq!(threads, ["s-1", "s-2"]);
+        assert_eq!(
+            outcome(&d, "s-1", S0).as_deref(),
+            Some("sent:desktop+slack")
+        );
+        assert_eq!(
+            outcome(&d, "s-2", S0 - 600).as_deref(),
+            Some("sent:desktop+slack")
         );
         std::fs::remove_dir_all(d).unwrap();
     }
