@@ -1,7 +1,7 @@
 //! Session screen (`tui/02`). Read-only before M9: no reply box, and the
 //! transcript box takes its height.
 
-use super::{boxed_block, pad_right, sty, truncate_chars};
+use super::{boxed_block, fit_line, pad_right, sty, truncate_chars};
 use crate::model::{
     channel_word, compact_home_path, display_dir, display_resume, format_hhmm, HistorySegmentItem,
     SessionItem, ToolCallItem, TranscriptTurnItem, DETAIL_TURNS,
@@ -458,7 +458,9 @@ fn tool_result(c: &ToolCallItem, mode: ColorMode) -> Vec<Span<'static>> {
     Vec::new()
 }
 
-/// The four boxes, each sized to what it holds, one blank row apart.
+/// The four boxes, each sized to what it holds, one blank row apart. A short
+/// panel drops the gaps, then state history, then pings, so "pick it up
+/// later" stays on screen. Rows too long for the panel end in `…`.
 fn render_sidebar(
     state: &AppState,
     s: &SessionItem,
@@ -468,15 +470,25 @@ fn render_sidebar(
 ) {
     // Inside: the border and one column of padding on each side.
     let cw = usize::from(area.width.saturating_sub(4));
-    let boxes = [
-        ("session", session_lines(state, s, cw, mode)),
-        ("state history", history_lines(state, s, cw, mode)),
-        ("pings", ping_lines(state, s, mode)),
-        ("pick it up later", pickup_lines(state, s, cw, mode)),
+    let fit = |lines: Vec<Line<'static>>| -> Vec<Line<'static>> {
+        lines.into_iter().map(|l| fit_line(l, cw)).collect()
+    };
+    let all = [
+        ("session", fit(session_lines(state, s, cw, mode))),
+        ("state history", fit(history_lines(state, s, cw, mode))),
+        ("pings", fit(ping_lines(state, s, mode))),
+        ("pick it up later", fit(pickup_lines(state, s, cw, mode))),
     ];
+    let boxes = sidebar_boxes(
+        &all.iter().map(|(_, l)| l.len()).collect::<Vec<_>>(),
+        area.height,
+    );
     let bottom = area.y + area.height;
     let mut y = area.y;
-    for (title, lines) in boxes {
+    for (i, (title, lines)) in all.into_iter().enumerate() {
+        if !boxes.show[i] {
+            continue;
+        }
         if y + 3 > bottom {
             break;
         }
@@ -501,8 +513,41 @@ fn render_sidebar(
             ..inner
         };
         Paragraph::new(lines).render(content, buf);
-        y += hgt + 1;
+        y += hgt + boxes.gap;
     }
+}
+
+struct SidebarBoxes {
+    /// session, state history, pings, pick it up later
+    show: [bool; 4],
+    gap: u16,
+}
+
+/// The first layout, in order of preference, whose boxes fit in `height`
+/// rows; `rows` is the content rows of each box.
+fn sidebar_boxes(rows: &[usize], height: u16) -> SidebarBoxes {
+    const TRIES: [([bool; 4], u16); 5] = [
+        ([true, true, true, true], 1),
+        ([true, true, true, true], 0),
+        ([true, false, true, true], 1),
+        ([true, false, true, true], 0),
+        ([true, false, false, true], 0),
+    ];
+    for (show, gap) in TRIES {
+        let n = show.iter().filter(|v| **v).count();
+        let need: usize = rows
+            .iter()
+            .zip(show)
+            .filter(|(_, v)| *v)
+            .map(|(r, _)| r + 2)
+            .sum::<usize>()
+            + usize::from(gap) * n.saturating_sub(1);
+        if need <= usize::from(height) {
+            return SidebarBoxes { show, gap };
+        }
+    }
+    let (show, gap) = TRIES[TRIES.len() - 1];
+    SidebarBoxes { show, gap }
 }
 
 /// A `label     value` row: the label 9ch, then 1ch apart.
@@ -736,7 +781,7 @@ fn ping_lines(state: &AppState, s: &SessionItem, mode: ColorMode) -> Vec<Line<'s
 }
 
 /// attach, resume (the folder form, rule 10) and when the logbook entry comes.
-/// The last 7 columns stay free for the copy keys M7 adds.
+/// Values take the whole row: the copy keys (M7) aren't shown yet.
 fn pickup_lines(
     state: &AppState,
     s: &SessionItem,
@@ -749,7 +794,7 @@ fn pickup_lines(
             sty(tokens::color::TEXT_DIM, None, mode),
         )
     };
-    let val_w = cw.saturating_sub(9 + 7);
+    let val_w = cw.saturating_sub(9);
     let mut lines = Vec::new();
     if let Some(cmd) = &s.attach_cmd {
         lines.push(Line::from(vec![

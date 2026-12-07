@@ -74,6 +74,57 @@ pub fn truncate_chars(s: &str, max: usize) -> String {
     out
 }
 
+/// Fit a line into `w` columns. A line that is too long ends in `…`, cut at
+/// the last space of the span being cut when it has one, so no word is
+/// clipped halfway.
+pub fn fit_line(line: Line<'static>, w: usize) -> Line<'static> {
+    let total: usize = line.spans.iter().map(|s| s.content.chars().count()).sum();
+    if total <= w {
+        return line;
+    }
+    let Line {
+        spans,
+        style,
+        alignment,
+    } = line;
+    let mut room = w.saturating_sub(1);
+    let mut out: Vec<Span<'static>> = Vec::new();
+    let mut tail_style = Style::default();
+    for span in spans {
+        let n = span.content.chars().count();
+        if n <= room {
+            room -= n;
+            out.push(span);
+            continue;
+        }
+        tail_style = span.style;
+        let chars: Vec<char> = span.content.chars().collect();
+        let mut keep = room;
+        let mid_word = keep > 0 && !chars[keep].is_whitespace() && !chars[keep - 1].is_whitespace();
+        if mid_word {
+            if let Some(sp) = chars[..keep].iter().rposition(|c| c.is_whitespace()) {
+                if sp > 0 {
+                    keep = sp;
+                }
+            }
+        }
+        let kept: String = chars[..keep].iter().collect();
+        let kept = kept.trim_end().to_string();
+        if !kept.is_empty() {
+            out.push(Span::styled(kept, span.style));
+        }
+        break;
+    }
+    if w > 0 {
+        out.push(Span::styled("…", tail_style));
+    }
+    Line {
+        spans: out,
+        style,
+        alignment,
+    }
+}
+
 pub fn pad_right(s: &str, width: usize) -> String {
     let clipped = truncate_chars(s, width);
     let len = clipped.chars().count();

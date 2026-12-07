@@ -515,6 +515,7 @@ fn goldens_match_all_screens_and_widths() {
     detail.open_sid = Some(detail.data.sessions[0].sid.clone());
     detail.detail_sid = detail.data.sessions[0].sid.clone();
     check_golden("02-session-164x34", &detail, 164, 34);
+    check_golden("02-session-80x24", &detail, 80, 24);
 
     let mut logbook = design_state();
     logbook.tab = Tab::Logbook;
@@ -1040,6 +1041,36 @@ fn session_screen_fits_80_columns() {
     assert!(text.contains("┌ transcript"), "{text}");
     assert!(text.contains("┌ session"), "{text}");
     assert!(!text.contains("/Users/"), "full path on screen:\n{text}");
+    // Too short for all four boxes: pick it up later wins over state history.
+    assert!(text.contains("┌ pick it up later"), "{text}");
+    assert!(text.contains("resume   cd ~/code/docs"), "{text}");
+    assert!(!text.contains("state history"), "{text}");
+    // Values that don't fit end in …, never cut silently.
+    let (_, started, _) = line_with(&text, "started   ");
+    assert!(
+        started
+            .trim_end()
+            .trim_end_matches('│')
+            .trim_end()
+            .ends_with('…'),
+        "{text}"
+    );
+
+    // Wide but short: the gaps go first, so all four boxes still fit...
+    let text = screen_text(&session_state(), 164, 28);
+    assert!(text.contains("┌ state history"), "{text}");
+    assert!(
+        text.contains("logbook  entry when it ends or sits idle 1h"),
+        "{text}"
+    );
+    // ...and shorter still, state history goes before pick it up later.
+    let text = screen_text(&session_state(), 164, 24);
+    assert!(text.contains("┌ pick it up later"), "{text}");
+    assert!(
+        text.contains("logbook  entry when it ends or sits idle 1h"),
+        "{text}"
+    );
+    assert!(!text.contains("state history"), "{text}");
 }
 
 #[test]
