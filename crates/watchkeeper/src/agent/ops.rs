@@ -12,6 +12,7 @@ use serde_json::{json, Map, Value};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 use wk_core::agents::{self, Agent};
 use wk_core::config::Config;
 use wk_core::hook::safe_sid;
@@ -322,6 +323,31 @@ fn attach_text(agents: Option<&Result<Vec<Agent>, Problem>>, sid: &str) -> Optio
     short.map(|s| format!("claude attach {s}"))
 }
 
+/// How long a good poll lists a session for the Terminal.app method, which
+/// selects by tty alone (Decision 3). A client that watches polls every 30 s.
+const LISTED_FOR: Duration = Duration::from_secs(60);
+
+/// True when the last poll ended at most `LISTED_FOR` before `now`.
+pub(crate) fn poll_fresh(polled_at: Option<Instant>, now: Instant) -> bool {
+    polled_at.is_some_and(|t| now.saturating_duration_since(t) <= LISTED_FOR)
+}
+
+/// What the last poll says about `sid` for `jump` (Decision 6): `gone` when a
+/// good poll doesn't list it, else whether it is `listed`. Only a poll from
+/// the last `LISTED_FOR` lists it: an older list still names a session that
+/// crashed without `SessionEnd`, whose tty may now be someone else's tab.
+fn poll_lists(
+    agents: Option<&Result<Vec<Agent>, Problem>>,
+    fresh: bool,
+    sid: &str,
+) -> Result<bool, Fail> {
+    match agents {
+        Some(Ok(list)) if !list.iter().any(|a| a.sid == sid) => Err(Fail("gone", None)),
+        Some(Ok(_)) => Ok(fresh),
+        None | Some(Err(_)) => Ok(false),
+    }
+}
+
 fn jump_prepare(st: &AgentState, req: &Map<String, Value>) -> Result<JumpJob, Fail> {
     let sid = jump_sid(req)?;
     let root = st.root.as_path();
@@ -329,15 +355,8 @@ fn jump_prepare(st: &AgentState, req: &Map<String, Value>) -> Result<JumpJob, Fa
     if file.get("state").and_then(Value::as_str) == Some("ended") {
         return Err(Fail("gone", None));
     }
-    let listed = match st.agents.as_ref() {
-        Some(Ok(list)) => {
-            if !list.iter().any(|a| a.sid == sid) {
-                return Err(Fail("gone", None));
-            }
-            true
-        }
-        None | Some(Err(_)) => false,
-    };
+    let fresh = poll_fresh(st.polled_at, Instant::now());
+    let listed = poll_lists(st.agents.as_ref(), fresh, sid)?;
     let target = file
         .get("terminal")
         .and_then(Value::as_object)
@@ -906,5 +925,33 @@ mod tests {
             json!({"id": "a", "ok": true, "value": "1"})
         );
         assert!(is_op("doctor") && !is_op("version") && !is_op("bogus"));
+    }
+
+    /// M-3: a poll older than `LISTED_FOR` can still answer `gone`, but it
+    /// never lists a session for the tty-only Terminal.app method.
+    #[test]
+    fn only_a_recent_poll_lists() {
+        use std::time::{Duration, Instant};
+        let now = Instant::now() + Duration::from_secs(600);
+        assert!(!poll_fresh(None, now));
+        assert!(poll_fresh(Some(now), now));
+        assert!(poll_fresh(Some(now - LISTED_FOR), now));
+        assert!(!poll_fresh(
+            Some(now - LISTED_FOR - Duration::from_secs(1)),
+            now
+        ));
+        assert_eq!(LISTED_FOR, Duration::from_secs(60));
+
+        let ok = Some(agents::parse(
+            br#"[{"sessionId": "t-1", "status": "idle"}]"#,
+        ));
+        let says = |agents, fresh, sid| poll_lists(agents, fresh, sid).map_err(|f| f.0);
+        assert_eq!(says(ok.as_ref(), true, "t-1"), Ok(true));
+        assert_eq!(says(ok.as_ref(), false, "t-1"), Ok(false));
+        assert_eq!(says(ok.as_ref(), true, "x-9"), Err("gone"));
+        assert_eq!(says(ok.as_ref(), false, "x-9"), Err("gone"));
+        let failed = Some(Err(wk_core::problems::claude_cannot_list()));
+        assert_eq!(says(failed.as_ref(), true, "t-1"), Ok(false));
+        assert_eq!(says(None, true, "t-1"), Ok(false));
     }
 }

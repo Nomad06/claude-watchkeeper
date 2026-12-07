@@ -162,6 +162,8 @@ pub(crate) struct AgentState {
     polling: bool,
     poller_gone: bool,
     last_poll: Option<Instant>,
+    /// When the last poll's result came in (`agents`).
+    polled_at: Option<Instant>,
     last_snapshot: Option<Instant>,
     /// The last change to a session file that isn't ended.
     live_changed: Option<Instant>,
@@ -196,6 +198,7 @@ pub(crate) fn serve_loop(root: PathBuf, listener: std::os::unix::net::UnixListen
             polling: false,
             poller_gone: false,
             last_poll: None,
+            polled_at: None,
             last_snapshot: None,
             live_changed: None,
             seen: None,
@@ -303,6 +306,7 @@ impl AgentState {
                 Msg::Changed(at) => changed_at = Some(changed_at.map_or(at, |c| c.min(at))),
                 Msg::Polled(r) => {
                     self.agents = Some(r);
+                    self.polled_at = Some(Instant::now());
                     self.polling = false;
                     polled = true;
                 }
@@ -485,6 +489,13 @@ impl AgentState {
                 l
             }
         };
+        // `capabilities.jump` agrees with `jump`: an old poll lists nothing
+        // for the Terminal.app method (`ops::LISTED_FOR`).
+        if !ops::poll_fresh(self.polled_at, Instant::now()) {
+            for s in &mut list.sessions {
+                s.listed = false;
+            }
+        }
         wk_core::jump::fill(&mut list, &wk_core::jump::Host::here());
         list
     }
