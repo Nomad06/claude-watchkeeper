@@ -38,7 +38,7 @@ public struct SettingsView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Tokens.Colors.popover)
         }
-        .frame(width: 960)
+        .frame(width: 1040)
         .frame(minHeight: 700)
         .background(Tokens.Colors.popover)
         .preferredColorScheme(.dark)
@@ -55,10 +55,20 @@ public struct SettingsView: View {
                     }
                 } label: {
                     HStack(spacing: 9) {
-                        Image(systemName: sec.systemImage)
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundColor(active ? Tokens.Colors.accent : Tokens.Colors.textSecondary)
-                            .frame(width: 18)
+                        Group {
+                            if let glyph = sec.glyph {
+                                SettingsGlyphView(
+                                    glyph: glyph,
+                                    size: 15,
+                                    color: active ? Tokens.Colors.accent : Tokens.Colors.textSecondary
+                                )
+                            } else {
+                                Image(systemName: sec.systemImage)
+                                    .font(.system(size: 13.5, weight: .medium))
+                                    .foregroundColor(active ? Tokens.Colors.accent : Tokens.Colors.textSecondary)
+                            }
+                        }
+                        .frame(width: 18)
                         Text(sec.title)
                             .font(.system(size: Tokens.TypeScale.body, weight: active ? .semibold : .regular))
                             .foregroundColor(active ? Tokens.Colors.text : Tokens.Colors.textSecondary)
@@ -176,7 +186,7 @@ public struct SettingsView: View {
                 .foregroundColor(Tokens.Colors.text)
 
             HStack(spacing: 12) {
-                iconBox("macwindow")
+                iconBox(glyph: .display)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Mac notifications")
                         .font(.system(size: Tokens.TypeScale.body, weight: .semibold))
@@ -1055,6 +1065,75 @@ public struct SettingsView: View {
                     .font(.system(size: 14, weight: .medium))
                     .foregroundColor(Tokens.Colors.text)
             )
+    }
+
+    private func iconBox(glyph: SettingsGlyph) -> some View {
+        RoundedRectangle(cornerRadius: Tokens.Radii.pill)
+            .fill(Tokens.Colors.pausedSurface)
+            .frame(width: 32, height: 32)
+            .overlay(SettingsGlyphView(glyph: glyph, size: 16, color: Tokens.Colors.text))
+    }
+}
+
+/// A settings line icon: the design's path, stroke 2 of 24, round ends.
+struct SettingsGlyphView: View {
+    let glyph: SettingsGlyph
+    let size: CGFloat
+    let color: Color
+
+    var body: some View {
+        SettingsGlyphShape(glyph: glyph)
+            .stroke(color, style: StrokeStyle(lineWidth: 2 * size / 24, lineCap: .round, lineJoin: .round))
+            .frame(width: size, height: size)
+    }
+}
+
+/// The n1 design's SVG paths (24-unit view box) for the settings icons.
+struct SettingsGlyphShape: Shape {
+    let glyph: SettingsGlyph
+
+    func path(in rect: CGRect) -> Path {
+        let u = min(rect.width, rect.height) / 24
+        let x0 = rect.midX - 12 * u
+        let y0 = rect.midY - 12 * u
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x0 + x * u, y: y0 + y * u) }
+        var path = Path()
+        func line(_ a: CGPoint, _ b: CGPoint) {
+            path.move(to: a)
+            path.addLine(to: b)
+        }
+        switch glyph {
+        case .general:
+            // M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6
+            line(p(4, 21), p(4, 14)); line(p(4, 10), p(4, 3))
+            line(p(12, 21), p(12, 12)); line(p(12, 8), p(12, 3))
+            line(p(20, 21), p(20, 16)); line(p(20, 12), p(20, 3))
+            line(p(1, 14), p(7, 14)); line(p(9, 8), p(15, 8)); line(p(17, 16), p(23, 16))
+        case .logbook:
+            // M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z M9 9h6M9 13h6
+            path.move(to: p(5, 4))
+            path.addLine(to: p(16, 4))
+            path.addArc(tangent1End: p(19, 4), tangent2End: p(19, 7), radius: 3 * u)
+            path.addLine(to: p(19, 20))
+            path.addLine(to: p(8, 20))
+            path.addArc(tangent1End: p(5, 20), tangent2End: p(5, 17), radius: 3 * u)
+            path.closeSubpath()
+            line(p(9, 9), p(15, 9)); line(p(9, 13), p(15, 13))
+        case .statusLine:
+            // m5 8 4 4-4 4M12 16h7
+            path.move(to: p(5, 8))
+            path.addLine(to: p(9, 12))
+            path.addLine(to: p(5, 16))
+            line(p(12, 16), p(19, 16))
+        case .display:
+            // rect x=2 y=4 w=20 h=13 rx=2; M8 21h8M12 17v4
+            path.addRoundedRect(
+                in: CGRect(origin: p(2, 4), size: CGSize(width: 20 * u, height: 13 * u)),
+                cornerSize: CGSize(width: 2 * u, height: 2 * u)
+            )
+            line(p(8, 21), p(16, 21)); line(p(12, 17), p(12, 21))
+        }
+        return path
     }
 }
 

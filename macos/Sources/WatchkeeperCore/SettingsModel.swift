@@ -22,13 +22,28 @@ public enum SettingsSection: String, CaseIterable, Sendable, Equatable, Identifi
 
     public var systemImage: String {
         switch self {
-        case .general: "slider.horizontal.3"
+        case .general: "slider.vertical.3"
         case .notifications: "bell"
-        case .logbook: "book"
-        case .statusLine: "terminal"
+        case .logbook: "doc.text"
+        case .statusLine: "chevron.right"
         case .doctor: "checkmark"
         }
     }
+
+    /// The n1 sidebar draws these from the design's own paths.
+    public var glyph: SettingsGlyph? {
+        switch self {
+        case .general: .general
+        case .logbook: .logbook
+        case .statusLine: .statusLine
+        case .notifications, .doctor: nil
+        }
+    }
+}
+
+/// Line icons of the settings window, from the n1 design's 24-unit SVG paths.
+public enum SettingsGlyph: Sendable, Equatable {
+    case general, logbook, statusLine, display
 }
 
 public struct ReminderStepDraft: Identifiable, Equatable, Sendable {

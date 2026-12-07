@@ -240,7 +240,7 @@ No. Non-interactive runs (`claude -p` and the SDK) don't get the status line.
 About 25 output tokens per reply for the status line. Watchkeeper makes no other model calls, unless you turn on `logbook_summary=ai` (one small Haiku call per session).
 
 **I don't get Mac notifications.**
-Open Watchkeeper → sliders (Settings) → Notifications → *Send test*. If nothing appears, open **System Settings → Notifications**, find **Watchkeeper** and allow notifications. Without the app (or with `native_notifications=off`) the banners come from AppleScript: then find *Script Editor* there and allow it. Also check that Focus / Do Not Disturb is off: this build can't break through Focus (Time Sensitive banners need a Developer ID signed app).
+Open Watchkeeper → sliders (Settings) → Notifications → *Send test*. If nothing appears, open **System Settings → Notifications**, find **Watchkeeper** and allow notifications. Without the app (or with `native_notifications=off`) the banners come from AppleScript: then find *Script Editor* there and allow it. Also check that Focus / Do Not Disturb is off: this build can't break through Focus. A reminder step saved as Through Focus says "Marked Through Focus (needs a signed app)" in Settings: Time Sensitive banners need a Developer ID signed app.
 
 **My Mac was asleep. Do I get a flood of messages?**
 No. After waking up you get at most one message per waiting session, and never more than `notify_daily_max` a day.
