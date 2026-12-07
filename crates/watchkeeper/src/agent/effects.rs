@@ -213,32 +213,90 @@ pub struct EffectCtx<'a> {
 pub fn perform(cx: &EffectCtx, e: &Effect, now: i64) {
     match e {
         Effect::Ping { .. } => {
-            ping(cx, e, now);
+            if let Some(p) = ready(cx, e, now) {
+                let cfg = Config::load(cx.root);
+                let ok = send_channels(
+                    &send_ctx(cx),
+                    cx.native,
+                    &cfg,
+                    &p.channels,
+                    &p.msg,
+                    Some(&p.banner),
+                );
+                settle(cx, &p, &ok, now);
+            }
         }
         Effect::Logbook { sid, stamp, ended } => entry(cx, sid, *stamp, *ended, now),
     }
 }
 
-/// The pings one tick took, in order. When the Mac app showed two or more
-/// of them, a silent "several at once" banner follows (spec §2), through the
-/// app only: AppleScript and `notify-send` can't withdraw it later.
+/// The pings one tick took, in order. On a Mac, when two or more of them
+/// would show a banner for a waiting session, one "several at once" banner
+/// (spec §2) shows instead of theirs (RF-17); each ping still counts as sent,
+/// so steps, the daily cap and later reminders go on per session. Linux
+/// keeps one notification per session (spec §3 has no such row).
 pub fn perform_pings(cx: &EffectCtx, pings: &[Effect], now: i64) {
-    let shown: Vec<Sent> = pings
+    let list: Vec<Ready> = pings.iter().filter_map(|e| ready(cx, e, now)).collect();
+    let cfg = Config::load(cx.root);
+    let sc = send_ctx(cx);
+    let together: Vec<bool> = list
         .iter()
-        .filter_map(|e| ping(cx, e, now))
-        .filter(|s| s.desktop && s.state != "done")
+        .map(|p| {
+            cx.mac
+                && cx.native.is_some()
+                && p.state != "done"
+                && p.channels.contains(&Channel::Desktop)
+        })
         .collect();
-    let Some(native) = cx.native else {
-        return;
-    };
-    if !cx.mac || Config::load(cx.root).get("native_notifications") == Some("off") {
-        return;
+    let joined: Vec<&Ready> = list
+        .iter()
+        .zip(&together)
+        .filter_map(|(p, t)| t.then_some(p))
+        .collect();
+    let waits: Vec<(String, i64)> = joined
+        .iter()
+        .map(|p| (p.folder.clone(), now.saturating_sub(p.stamp)))
+        .collect();
+    let shown = notify::several_banner(&waits).map(|b| {
+        let sids = joined.iter().map(|p| p.sid.clone()).collect();
+        send_several(cx, &sc, &cfg, &b, sids)
+    });
+    for (p, t) in list.iter().zip(&together) {
+        let ok = match shown {
+            Some(desktop) if *t => p
+                .channels
+                .iter()
+                .copied()
+                .filter(|ch| match ch {
+                    Channel::Desktop => desktop,
+                    Channel::Slack => notify::slack(&sc, &p.msg.slack),
+                })
+                .collect(),
+            _ => send_channels(&sc, cx.native, &cfg, &p.channels, &p.msg, Some(&p.banner)),
+        };
+        settle(cx, p, &ok, now);
     }
-    let list: Vec<(String, i64)> = shown.iter().map(|s| (s.folder.clone(), s.wait)).collect();
-    if let Some(b) = notify::several_banner(&list) {
-        if native.post_and_wait(&b) {
-            native.set_several(shown.into_iter().map(|s| s.sid).collect());
+}
+
+/// The "several at once" banner: through the app when it acknowledges it,
+/// else AppleScript (title and body, no sound). Only the app's banner can be
+/// withdrawn later, so only then are its sessions kept.
+fn send_several(cx: &EffectCtx, sc: &SendCtx, cfg: &Config, b: &Banner, sids: Vec<String>) -> bool {
+    if let Some(native) = cx.native {
+        if cfg.get("native_notifications") != Some("off") && native.post_and_wait(b) {
+            native.set_several(sids);
+            return true;
         }
+    }
+    notify::desktop_banner_fallback(sc, b)
+}
+
+fn send_ctx<'a>(cx: &'a EffectCtx) -> SendCtx<'a> {
+    SendCtx {
+        run: cx.run,
+        root: cx.root,
+        mac: cx.mac,
+        keychain: cx.keychain,
     }
 }
 
@@ -246,16 +304,23 @@ fn session_file(root: &Path, sid: &str) -> PathBuf {
     root.join("sessions").join(format!("{sid}.json"))
 }
 
-/// A ping that went out: what "several at once" lists.
-struct Sent {
+/// A ping whose session is still where the tick saw it, with its words.
+struct Ready {
     sid: String,
+    stamp: i64,
+    key: Key,
+    level: u32,
+    minutes: u64,
+    channels: Vec<Channel>,
     folder: String,
     state: String,
-    wait: i64,
-    desktop: bool,
+    msg: Message,
+    banner: Banner,
 }
 
-fn ping(cx: &EffectCtx, e: &Effect, now: i64) -> Option<Sent> {
+/// Reads the ping's session. `None`, settled `skipped`, when it changed
+/// since the tick: the step is moot.
+fn ready(cx: &EffectCtx, e: &Effect, now: i64) -> Option<Ready> {
     let Effect::Ping {
         sid,
         stamp,
@@ -268,51 +333,57 @@ fn ping(cx: &EffectCtx, e: &Effect, now: i64) -> Option<Sent> {
     else {
         return None;
     };
-    let (stamp, key, level) = (*stamp, *key, *level);
     let file = read_session(&session_file(cx.root, sid));
     let current = file
         .as_ref()
         .and_then(|m| Watch::from_file(sid, m))
-        .filter(|w| w.stamp == stamp);
+        .filter(|w| w.stamp == *stamp);
     let (Some(file), Some(w)) = (file, current) else {
-        // The session changed since the tick: this step is moot.
-        let _ = ledger::settle(cx.root, sid, stamp, key, now, "skipped");
+        let _ = ledger::settle(cx.root, sid, *stamp, *key, now, "skipped");
         return None;
     };
     let cfg = Config::load(cx.root);
     let minimal = cfg.get("notify_detail") == Some("minimal");
-    let msg = notify::message(&file, now, minimal);
-    let banner = session_banner(cx.root, &cfg, sid, &file, now, level, minimal);
-    let sc = SendCtx {
-        run: cx.run,
-        root: cx.root,
-        mac: cx.mac,
-        keychain: cx.keychain,
-    };
-    let ok = send_channels(&sc, cx.native, &cfg, channels, &msg, Some(&banner));
-    let mut f = ping_fields(sid, &w.folder, stamp, level);
-    let catch_up = matches!(key, Key::CatchUp(_));
+    Some(Ready {
+        msg: notify::message(&file, now, minimal),
+        banner: session_banner(cx.root, &cfg, sid, &file, now, *level, minimal),
+        sid: sid.clone(),
+        stamp: *stamp,
+        key: *key,
+        level: *level,
+        minutes: *minutes,
+        channels: channels.clone(),
+        folder: w.folder.clone(),
+        state: w.state.clone(),
+    })
+}
+
+/// Settles the ping's claim and logs it: `sent:<channels>`, or `failed`
+/// when no channel took it.
+fn settle(cx: &EffectCtx, p: &Ready, ok: &[Channel], now: i64) {
+    let mut f = ping_fields(&p.sid, &p.folder, p.stamp, p.level);
+    let catch_up = matches!(p.key, Key::CatchUp(_));
     if ok.is_empty() {
-        let _ = ledger::settle(cx.root, sid, stamp, key, now, "failed");
+        let _ = ledger::settle(cx.root, &p.sid, p.stamp, p.key, now, "failed");
         f.insert("why".into(), "failed".into());
         if catch_up {
             f.insert("catch_up".into(), true.into());
         }
         let _ = events::append(cx.root, now, "ping_skipped", f);
-        return None;
+        return;
     }
     let _ = record_send(cx.root, now);
     let _ = ledger::settle(
         cx.root,
-        sid,
-        stamp,
-        key,
+        &p.sid,
+        p.stamp,
+        p.key,
         now,
-        &format!("sent:{}", steps::join(&ok)),
+        &format!("sent:{}", steps::join(ok)),
     );
-    f.insert("minutes".into(), (*minutes).into());
-    f.insert("state".into(), w.state.as_str().into());
-    f.insert("wait".into(), now.saturating_sub(stamp).into());
+    f.insert("minutes".into(), p.minutes.into());
+    f.insert("state".into(), p.state.as_str().into());
+    f.insert("wait".into(), now.saturating_sub(p.stamp).into());
     f.insert(
         "channels".into(),
         ok.iter().map(|c| Value::from(c.word())).collect(),
@@ -321,13 +392,6 @@ fn ping(cx: &EffectCtx, e: &Effect, now: i64) -> Option<Sent> {
         f.insert("catch_up".into(), true.into());
     }
     let _ = events::append(cx.root, now, "ping_sent", f);
-    Some(Sent {
-        sid: sid.clone(),
-        folder: w.folder.clone(),
-        state: w.state.clone(),
-        wait: now.saturating_sub(stamp),
-        desktop: ok.contains(&Channel::Desktop),
-    })
 }
 
 /// Sends `channels`, routing macOS `Desktop` pings through `post_notification` + 2s `ack`
@@ -768,6 +832,165 @@ mod tests {
         let mut want = vec![true; banners.len()];
         want[banners.len() - 2..].fill(false);
         assert_eq!(shown, want);
+    }
+
+    /// A second waiting session, `docs`, whose wait began 20 minutes before `S0 + 600`.
+    fn add_docs(d: &Path) {
+        std::fs::write(
+            d.join("sessions/s-2.json"),
+            json!({"session_id": "s-2", "cwd": "/home/u/docs", "state": "blocked",
+                   "mission": "other mission", "updated_at": S0 - 600, "turn_ended_at": S0 - 600,
+                   "transcript_path": d.join("s-1.jsonl")})
+            .to_string(),
+        )
+        .unwrap();
+    }
+
+    /// Runs `perform_pings` for `s-1` and `s-2`, both due now, on a Mac or
+    /// on Linux; the deliverer has the app as a subscriber when `app`.
+    fn two_due(
+        name: &str,
+        mac: bool,
+        app: bool,
+        docs_channels: Vec<Channel>,
+    ) -> (PathBuf, Vec<Vec<String>>, Vec<Value>) {
+        let d = tmp(name);
+        add_docs(&d);
+        ledger::claim(&d, "s-1", S0, Key::Step(1), S0 + 600).unwrap();
+        ledger::claim(&d, "s-2", S0 - 600, Key::Step(2), S0 + 600).unwrap();
+        let (nd, lines) = recording();
+        if !app {
+            nd.set_subscribers(&[]);
+        }
+        // The app: acks every banner it is sent, until the pings are done.
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let acker = {
+            let (nd, done) = (Arc::clone(&nd), Arc::clone(&done));
+            std::thread::spawn(move || {
+                while app && !done.load(std::sync::atomic::Ordering::Relaxed) {
+                    for id in [notify::SEVERAL_ID, "wk.s-1", "wk.s-2"] {
+                        nd.ack(id);
+                    }
+                    std::thread::yield_now();
+                }
+            })
+        };
+        let calls = RefCell::new(Vec::new());
+        let run = |s: &Spec, _t: Duration| -> Result<Vec<u8>, RunError> {
+            let mut c = vec![s.program.to_string()];
+            c.extend(s.args.iter().map(|a| a.to_string()));
+            calls.borrow_mut().push(c);
+            Ok(Vec::new())
+        };
+        let cx = EffectCtx {
+            root: &d,
+            run: &run,
+            mac,
+            keychain: false,
+            claude: "claude",
+            native: Some(&nd),
+        };
+        let docs = Effect::Ping {
+            sid: "s-2".into(),
+            stamp: S0 - 600,
+            key: Key::Step(2),
+            level: 2,
+            minutes: 30,
+            trigger: Trigger::Blocked,
+            channels: docs_channels,
+        };
+        perform_pings(&cx, &[ping_effect(Key::Step(1)), docs], S0 + 600);
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        acker.join().unwrap();
+        let posts = lines
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .collect();
+        (d, calls.into_inner(), posts)
+    }
+
+    fn outcome(d: &Path, sid: &str, stamp: i64) -> Option<String> {
+        ledger::records(d, sid, stamp, 0)[0].outcome.clone()
+    }
+
+    /// RF-17: on a Mac, pings that fall due together show one "several at
+    /// once" banner instead of one each, and each still counts as sent.
+    #[test]
+    fn pings_due_together_show_one_banner_on_a_mac() {
+        let (d, calls, posts) = two_due("several-app", true, true, vec![Channel::Desktop]);
+        assert_eq!(posts.len(), 1, "{posts:?}");
+        let n = &posts[0]["post_notification"];
+        assert_eq!(n["id"], "wk.several");
+        assert_eq!(n["title"], "2 sessions need you");
+        assert_eq!(n["body"], "docs 20m · api 10m");
+        assert_eq!(n["category"], "WK_INFO");
+        assert_eq!(n["sound"], Value::Null);
+        assert_eq!(n["level"], "active");
+        assert!(calls.is_empty(), "no AppleScript: {calls:?}");
+        assert_eq!(outcome(&d, "s-1", S0).as_deref(), Some("sent:desktop"));
+        assert_eq!(
+            outcome(&d, "s-2", S0 - 600).as_deref(),
+            Some("sent:desktop")
+        );
+        let sent: Vec<Value> = day_events(&d)
+            .into_iter()
+            .filter(|e| e["kind"] == "ping_sent")
+            .collect();
+        assert_eq!(sent.len(), 2, "{sent:?}");
+        assert_eq!(
+            std::fs::read_to_string(sent_path(&d, S0 + 600))
+                .unwrap()
+                .lines()
+                .count(),
+            2,
+            "both count toward the daily cap"
+        );
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// Without the app, the one banner comes from AppleScript: title and
+    /// body, no sound.
+    #[test]
+    fn pings_due_together_without_the_app_are_one_applescript_banner() {
+        let (d, calls, posts) = two_due("several-noapp", true, false, vec![Channel::Desktop]);
+        assert!(posts.is_empty());
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert_eq!(calls[0][0], "osascript");
+        assert!(
+            !calls[0].iter().any(|a| a.contains("sound name")),
+            "{calls:?}"
+        );
+        assert_eq!(
+            calls[0][calls[0].len() - 2..],
+            ["2 sessions need you", "docs 20m · api 10m"]
+        );
+        assert_eq!(outcome(&d, "s-1", S0).as_deref(), Some("sent:desktop"));
+        assert_eq!(
+            outcome(&d, "s-2", S0 - 600).as_deref(),
+            Some("sent:desktop")
+        );
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// Linux keeps one notification per session (§3 has no "several" row);
+    /// a ping that doesn't reach the Mac isn't part of one either.
+    #[test]
+    fn several_is_mac_only_and_needs_two_banners() {
+        let (d, calls, posts) = two_due("several-linux", false, true, vec![Channel::Desktop]);
+        assert!(posts.is_empty());
+        let titles: Vec<&str> = calls.iter().map(|c| c[c.len() - 2].as_str()).collect();
+        assert_eq!(titles, ["api needs you", "docs is still waiting · 20m"]);
+        std::fs::remove_dir_all(d).unwrap();
+
+        let (d, _, posts) = two_due("several-slack", true, true, vec![]);
+        let ids: Vec<&Value> = posts
+            .iter()
+            .map(|p| &p["post_notification"]["id"])
+            .collect();
+        assert_eq!(ids, [&json!("wk.s-1")], "one banner, its own");
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     #[test]

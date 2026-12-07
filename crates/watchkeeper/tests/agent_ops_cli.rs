@@ -1371,8 +1371,9 @@ fn pending_bash(f: &Fakes, name: &str, command: &str) -> PathBuf {
 }
 
 /// I2: the banners the agent composes for real pings carry the spec's words:
-/// a permission prompt's `{cmd}` from the transcript, a reminder's
-/// "Last reminder at {time}" (TZ=UTC), and "several at once" after both.
+/// a permission prompt's `{cmd}` from the transcript and a reminder's
+/// "Last reminder at {time}" (TZ=UTC). RF-17: two pings that fall due
+/// together show one "several at once" banner instead of one each.
 #[cfg(target_os = "macos")]
 #[test]
 fn real_pings_post_spec_words() {
@@ -1380,11 +1381,56 @@ fn real_pings_post_spec_words() {
     let mut sub = SubConn::subscribe(&a.data());
     assert_eq!(a.request(&json!({"op": "ack", "id": 0}))["ok"], true);
     let f = a.fakes();
+    let mut next_id = 100;
+    // The posts after one `changed`, each acked as the app does, until
+    // none comes for a second.
+    let mut posts_after = |sub: &mut SubConn, req: i64| {
+        assert_eq!(a.request(&json!({"op": "changed", "id": req}))["ok"], true);
+        let mut got = Vec::new();
+        let mut wait = Duration::from_secs(5);
+        while let Some(ev) = sub.read_until(wait, |v| {
+            v.get("event") == Some(&json!("post_notification"))
+        }) {
+            let n = ev["post_notification"].clone();
+            sub.send(&json!({"op": "ack", "id": next_id, "notification_id": n["id"]}));
+            next_id += 1;
+            got.push(n);
+            wait = Duration::from_secs(1);
+        }
+        got
+    };
+    let words = |n: &Value| {
+        (
+            n["title"].clone(),
+            n["subtitle"].clone(),
+            n["body"].clone(),
+            n["category"].clone(),
+            n["level"].clone(),
+            n["sound"].clone(),
+        )
+    };
+
     let t = pending_bash(f, "perm.jsonl", "npm run migrate -- --env=staging");
     let perm = json!({"session_id": "s-perm", "cwd": "/home/u/billing", "state": "needs-you",
         "reason": "permission", "mission": "upgrade Stripe SDK", "updated_at": NOW - 600,
         "notified_at": NOW - 600, "started_at": NOW - 900, "transcript_path": t});
     plant(f, "sessions/s-perm.json", &perm.to_string());
+    let posts = posts_after(&mut sub, 2);
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert_eq!(posts[0]["id"], "wk.s-perm");
+    assert_eq!(
+        words(&posts[0]),
+        (
+            json!("billing wants to run a command"),
+            json!("npm run migrate -- --env=staging"),
+            json!("upgrade Stripe SDK · waiting 10m"),
+            json!("WK_PERMISSION"),
+            json!("active"),
+            json!("Glass")
+        )
+    );
+    assert_eq!(posts[0]["state"], "needs-you");
+
     let rem_at = NOW - 1800;
     let rem = json!({"session_id": "s-rem", "cwd": "/home/u/docs", "state": "needs-you",
         "reason": "question", "mission": "update API reference",
@@ -1402,48 +1448,12 @@ fn real_pings_post_spec_words() {
         "sent:desktop",
     )
     .unwrap();
-    assert_eq!(a.request(&json!({"op": "changed", "id": 2}))["ok"], true);
-
-    let mut posts = std::collections::BTreeMap::new();
-    let mut next_id = 100;
-    while posts.len() < 3 {
-        let ev = sub
-            .read_until(Duration::from_secs(5), |v| {
-                v.get("event") == Some(&json!("post_notification"))
-            })
-            .unwrap_or_else(|| panic!("posts so far: {posts:?}"));
-        let n = ev["post_notification"].clone();
-        let id = n["id"].as_str().unwrap().to_string();
-        sub.send(&json!({"op": "ack", "id": next_id, "notification_id": id}));
-        next_id += 1;
-        posts.insert(id, n);
-    }
-    let words = |id: &str| {
-        let n = &posts[id];
-        (
-            n["title"].clone(),
-            n["subtitle"].clone(),
-            n["body"].clone(),
-            n["category"].clone(),
-            n["level"].clone(),
-            n["sound"].clone(),
-        )
-    };
-    assert_eq!(
-        words("wk.s-perm"),
-        (
-            json!("billing wants to run a command"),
-            json!("npm run migrate -- --env=staging"),
-            json!("upgrade Stripe SDK · waiting 10m"),
-            json!("WK_PERMISSION"),
-            json!("active"),
-            json!("Glass")
-        )
-    );
-    assert_eq!(posts["wk.s-perm"]["state"], "needs-you");
+    let posts = posts_after(&mut sub, 3);
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert_eq!(posts[0]["id"], "wk.s-rem");
     // Wait began 11:02 UTC; the last step (90m) falls due at 12:32.
     assert_eq!(
-        words("wk.s-rem"),
+        words(&posts[0]),
         (
             json!("docs is still waiting · 30m"),
             json!("update API reference"),
@@ -1453,25 +1463,44 @@ fn real_pings_post_spec_words() {
             Value::Null
         )
     );
+
+    // Two sessions fall due in the same tick: one banner, not three.
+    let infra = json!({"session_id": "s-infra", "cwd": "/home/u/infra", "state": "blocked",
+        "mission": "rotate keys", "updated_at": NOW - 900, "turn_ended_at": NOW - 900,
+        "started_at": NOW - 1200, "transcript_path": "/nonexistent"});
+    let site = json!({"session_id": "s-site", "cwd": "/home/u/site", "state": "needs-you",
+        "reason": "question", "mission": "fix the footer", "updated_at": NOW - 600,
+        "turn_ended_at": NOW - 600, "started_at": NOW - 900, "transcript_path": "/nonexistent"});
+    plant(f, "sessions/s-infra.json", &infra.to_string());
+    plant(f, "sessions/s-site.json", &site.to_string());
+    let posts = posts_after(&mut sub, 4);
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert_eq!(posts[0]["id"], "wk.several");
+    assert_eq!(posts[0]["sid"], Value::Null);
     assert_eq!(
-        words("wk.several"),
+        words(&posts[0]),
         (
             json!("2 sessions need you"),
             Value::Null,
-            json!("docs 30m · billing 10m"),
+            json!("infra 15m · site 10m"),
             json!("WK_INFO"),
             json!("active"),
             Value::Null
         )
     );
+    // Each ping still counts as sent.
+    for (sid, stamp) in [("s-infra", NOW - 900), ("s-site", NOW - 600)] {
+        let r = ledger::records(&a.data(), sid, stamp, 0);
+        assert_eq!(r[0].outcome.as_deref(), Some("sent:desktop"), "{sid}");
+    }
     assert!(a.fakes().calls_of("osascript").is_empty());
 
     // Answering one of them withdraws its banner and the out-of-date summary.
-    let mut answered = rem.clone();
+    let mut answered = site.clone();
     answered["state"] = json!("working");
     answered["updated_at"] = json!(NOW);
-    plant(f, "sessions/s-rem.json", &answered.to_string());
-    assert_eq!(a.request(&json!({"op": "changed", "id": 3}))["ok"], true);
+    plant(f, "sessions/s-site.json", &answered.to_string());
+    assert_eq!(a.request(&json!({"op": "changed", "id": 5}))["ok"], true);
     let mut gone = Vec::new();
     while gone.len() < 2 {
         let ev = sub
@@ -1487,7 +1516,7 @@ fn real_pings_post_spec_words() {
         );
     }
     gone.sort();
-    assert_eq!(gone, ["wk.s-rem", "wk.several"]);
+    assert_eq!(gone, ["wk.s-site", "wk.several"]);
 }
 
 #[test]

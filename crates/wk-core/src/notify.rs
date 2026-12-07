@@ -756,7 +756,13 @@ pub fn desktop_banner_fallback(cx: &SendCtx, banner: &Banner) -> bool {
         (Some(sub), _) if !sub.is_empty() => sub.clone(),
         (_, b) => b.to_string(),
     };
-    desktop_with_sound(cx, &banner.title, &body, banner.sound.as_deref())
+    // `banner.sound` is already the sound to play; `None` means silence.
+    desktop_with_sound(
+        cx,
+        &banner.title,
+        &body,
+        Some(banner.sound.as_deref().unwrap_or("none")),
+    )
 }
 
 /// The stored Slack link when it is a valid webhook URL. Never log it or
@@ -909,6 +915,26 @@ mod tests {
         std::fs::create_dir_all(d.path().join("secrets")).unwrap();
         std::fs::write(d.path().join("secrets/slack-webhook"), format!("{url}\n")).unwrap();
         d
+    }
+
+    /// The AppleScript fallback keeps a banner's sound, and its silence:
+    /// a reminder or "several at once" (sound none) plays nothing.
+    #[test]
+    fn applescript_fallback_keeps_a_silent_banner_silent() {
+        let rec = Rec::by_program(|_| Ok(vec![]));
+        let run = |s: &Spec, t| rec.run(s, t);
+        let d = tempdir();
+        let cx = ctx(&run, d.path(), true, false);
+        let several = several_banner(&[("api".into(), 600), ("docs".into(), 1200)]).unwrap();
+        assert!(desktop_banner_fallback(&cx, &several));
+        assert!(desktop_banner_fallback(&cx, &test_banner(Some("Ping"))));
+        let c = rec.calls.borrow();
+        assert_eq!(
+            c[0].1[3],
+            "display notification (item 2 of argv) with title (item 1 of argv)"
+        );
+        assert_eq!(c[0].1[6..], ["2 sessions need you", "docs 20m · api 10m"]);
+        assert!(c[1].1[3].ends_with("sound name \"Ping\""), "{:?}", c[1].1);
     }
 
     #[test]
