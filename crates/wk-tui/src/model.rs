@@ -408,6 +408,43 @@ pub fn compact_home_path(cwd: &str, home: Option<&str>) -> String {
     cwd.to_string()
 }
 
+/// A session folder as the screens show it (rule 10): `~/code/docs` under the
+/// home folder, otherwise `…/docs`. Never the full path.
+pub fn display_dir(cwd: &str, home: Option<&str>) -> String {
+    let short = compact_home_path(cwd, home);
+    if short.starts_with('~') {
+        return short;
+    }
+    match sessions::folder_name(cwd) {
+        Some(f) => format!("…/{f}"),
+        None => short,
+    }
+}
+
+/// The resume command as the screens show it: `cd ~/code/docs && claude -r <id>`.
+/// Copying (M7) uses the real command, with the full path.
+pub fn display_resume(cwd: &str, sid: &str, home: Option<&str>) -> String {
+    let plain = |s: &str| {
+        s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-/~…".contains(c))
+    };
+    let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+    let dir = display_dir(cwd, home);
+    let dir = if plain(&dir) {
+        dir
+    } else if let Some(rest) = dir.strip_prefix("~/") {
+        format!("~/{}", quote(rest))
+    } else {
+        quote(&dir)
+    };
+    let sid = if logbook::safe_id(sid) {
+        sid.to_string()
+    } else {
+        quote(sid)
+    };
+    format!("cd {dir} && claude -r {sid}")
+}
+
 pub fn channel_word(ch: &str) -> &str {
     match ch {
         "desktop" => "Mac",
@@ -946,6 +983,21 @@ pub fn load_logbook_from_files(
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn folders_and_resume_lines_show_no_full_path() {
+        let home = Some("/home/you");
+        assert_eq!(display_dir("/home/you/code/docs", home), "~/code/docs");
+        assert_eq!(display_dir("/srv/build/docs", home), "…/docs");
+        assert_eq!(
+            display_resume("/home/you/code/docs", "7c2e91f0", home),
+            "cd ~/code/docs && claude -r 7c2e91f0"
+        );
+        assert_eq!(
+            display_resume("/home/you/my docs", "7c2e91f0", home),
+            "cd ~/'my docs' && claude -r 7c2e91f0"
+        );
+    }
 
     #[test]
     fn loads_design_fixture_directly_without_agent() {

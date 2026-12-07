@@ -335,11 +335,18 @@ fn design_transcript() -> Vec<TranscriptTurnItem> {
         "⟦mission: update API reference⟧ ⟦state: needs-you⟧ ⟦next: approve the new endpoint table⟧"
             .into(),
     );
+    // Every reply so far carries the footer (tui/02: "✓ in every reply so far").
+    let replied = |text: &str, next: &str| TranscriptTurnItem {
+        footer: Some(format!(
+            "⟦mission: update API reference⟧ ⟦state: done⟧ ⟦next: {next}⟧"
+        )),
+        ..turn("assistant", at(13, 58), text)
+    };
     vec![
         turn("user", at(13, 58), "check the docs build first"),
-        turn("assistant", at(13, 58), "The docs build passes."),
+        replied("The docs build passes.", "update the reference"),
         turn("user", at(13, 58), "good, keep the old URLs"),
-        turn("assistant", at(13, 58), "Noted."),
+        replied("Noted.", "update the reference"),
         turn(
             "user",
             at(13, 58),
@@ -874,4 +881,129 @@ fn compact_screen_follows_the_template() {
     assert!(lines[last + 3].starts_with("Should I mark the old ones deprecated"));
     // Before M7 only open and quit work, so only they get a chip.
     assert_eq!(lines[23], " o  open   q  quit");
+}
+
+fn session_state() -> AppState {
+    let mut st = design_state();
+    st.open_sid = Some(st.data.sessions[0].sid.clone());
+    st.detail_sid = st.data.sessions[0].sid.clone();
+    st
+}
+
+/// The line on screen that holds `needle`, and the column it starts at.
+fn line_with<'a>(text: &'a str, needle: &str) -> (usize, &'a str, usize) {
+    let (y, line) = text
+        .lines()
+        .enumerate()
+        .find(|(_, l)| l.contains(needle))
+        .unwrap_or_else(|| panic!("{needle:?} missing:\n{text}"));
+    (y, line, col_on_row(text, y, needle).unwrap())
+}
+
+#[test]
+fn session_screen_follows_the_template() {
+    let text = screen_text(&session_state(), 164, 34);
+    let lines: Vec<&str> = text.lines().collect();
+
+    // Breadcrumb, then one blank row, then the boxes.
+    assert!(
+        lines[1].starts_with("  ‹ Watch  /  docs · update API reference"),
+        "{text}"
+    );
+    assert!(
+        lines[1].ends_with("▲ NEEDS YOU · asked a question 12m ago"),
+        "{text}"
+    );
+    assert_eq!(lines[1].chars().count(), 162);
+    assert_eq!(lines[2], "");
+    assert_eq!(col_on_row(&text, 3, "┌ transcript ─"), Some(2));
+    assert_eq!(col_on_row(&text, 3, "┌ session ─"), Some(105));
+    assert!(lines[3].contains("─ last 6 turns of 10 ┐"), "{text}");
+
+    // The transcript: the current exchange, tool rows and the footer line.
+    assert_eq!(
+        col_on_row(&text, 4, "··· 4 earlier turns · k to scroll up"),
+        Some(4)
+    );
+    // A blank row between the hint and the first turn.
+    let row5: Vec<char> = lines[5].chars().collect();
+    assert_eq!((row5[2], row5[102]), ('│', '│'), "{text}");
+    assert!(row5[3..102].iter().all(|c| *c == ' '), "{text}");
+    for (needle, col) in [
+        ("13:58  you     update the API reference for the v2 billing endpoints", 4),
+        ("13:58  claude  ● Read  openapi.yaml", 4),
+        ("● Read  docs/reference/billing.md", 19),
+        ("14:04          ● Grep  \"/v2/\" in docs/", 4),
+        ("23 matches", 54),
+        ("14:06          ● Edit  docs/reference/billing.md  +84 −31", 4),
+        ("14:12          ● Bash  npm run docs:build", 4),
+        ("✓ built in 9.2s", 54),
+        ("14:20  claude  I've regenerated the endpoint table from openapi.yaml. Two endpoints changed", 4),
+        ("shape, /v2/invoices and /v2/refunds. Should I mark the old ones deprecated, or", 19),
+        ("⟦mission: update API reference⟧ ⟦state: needs-you⟧ ⟦next: approve the new endpoint", 19),
+        ("table⟧", 19),
+    ] {
+        assert_eq!(line_with(&text, needle).2, col, "{needle:?}\n{text}");
+    }
+    assert_eq!(line_with(&text, "13:58  you").0, 6);
+
+    // The sidebar boxes, one blank row apart, sized to what they hold.
+    for (needle, col) in [
+        ("folder    ~/code/docs", 107),
+        ("session   7c2e91f0-4b1d-4e8a-9c3f-2d61b0a7e5c4", 107),
+        ("terminal  iTerm2 · tab 3", 107),
+        ("started   13:58 · 34m ago", 107),
+        ("footer    ✓ in every reply so far", 107),
+        ("13:58  ● working     22m", 107),
+        ("14:20  ▲ needs you   12m ← now", 107),
+        ("✓  10m    14:30  sent to Mac, Slack", 107),
+        ("·  1h 30m 15:50  reminder", 107),
+        ("replying cancels the rest", 107),
+        ("attach   claude attach 7c2e", 107),
+        ("resume   cd ~/code/docs && claude -r 7c2e91f0…", 107),
+        ("logbook  entry when it ends or sits idle 1h", 107),
+    ] {
+        assert_eq!(line_with(&text, needle).2, col, "{needle:?}\n{text}");
+    }
+    let (y, _, _) = line_with(&text, "footer    ✓");
+    assert!(lines[y + 1].contains("└"));
+    let gap: String = lines[y + 2].chars().skip(105).collect();
+    assert!(gap.trim().is_empty(), "{text}");
+    assert!(lines[y + 3].contains("┌ state history ─"));
+
+    // Rule 10: the folder form, never a full path.
+    assert!(!text.contains("/Users/"), "full path on screen:\n{text}");
+}
+
+#[test]
+fn session_transcript_scrolls_up_by_turn() {
+    let mut st = session_state();
+    st.detail_scroll = 2;
+    let text = screen_text(&st, 164, 34);
+    assert!(text.contains("─ turns 3–10 of 10 ┐"), "{text}");
+    assert!(
+        text.contains("··· 2 earlier turns · k to scroll up"),
+        "{text}"
+    );
+    assert!(
+        text.contains("13:58  you     good, keep the old URLs"),
+        "{text}"
+    );
+
+    st.detail_scroll = 4;
+    let text = screen_text(&st, 164, 34);
+    assert!(!text.contains("earlier turn"), "{text}");
+    assert!(
+        text.contains("13:58  you     check the docs build first"),
+        "{text}"
+    );
+}
+
+#[test]
+fn session_screen_fits_80_columns() {
+    let text = screen_text(&session_state(), 80, 24);
+    assert!(text.contains("‹ Watch  /  docs"), "{text}");
+    assert!(text.contains("┌ transcript"), "{text}");
+    assert!(text.contains("┌ session"), "{text}");
+    assert!(!text.contains("/Users/"), "full path on screen:\n{text}");
 }

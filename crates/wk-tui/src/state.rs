@@ -412,8 +412,11 @@ impl AppState {
                     self.open_sid = None;
                     self.detail_scroll = 0;
                 }
+                // The transcript scrolls by turn, up to the first one loaded.
                 KeyCode::Up | KeyCode::Char('k') => {
-                    self.detail_scroll = self.detail_scroll.saturating_add(1);
+                    if self.detail_scroll < self.detail_turns.len() {
+                        self.detail_scroll += 1;
+                    }
                 }
                 KeyCode::Down | KeyCode::Char('j') => {
                     self.detail_scroll = self.detail_scroll.saturating_sub(1);
@@ -659,6 +662,19 @@ mod tests {
             summary: None,
             summary_model: None,
         };
+    }
+
+    #[test]
+    fn transcript_scrolls_by_turn_and_stops_at_the_first() {
+        let mut st = sample_state();
+        st.handle_key(key(KeyCode::Char('o')));
+        st.detail_turns = vec![TranscriptTurnItem::default(); 3];
+        for _ in 0..5 {
+            st.handle_key(key(KeyCode::Char('k')));
+        }
+        assert_eq!(st.detail_scroll, 3);
+        st.handle_key(key(KeyCode::Char('j')));
+        assert_eq!(st.detail_scroll, 2);
     }
 
     #[test]
