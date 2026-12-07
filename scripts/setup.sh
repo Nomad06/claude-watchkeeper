@@ -90,7 +90,9 @@ ask_slack_app() {  # reads bot token (xoxb-), app token (xapp-) and channel ID, 
   ${B}Connect Slack app${N} (threads, Mute button, daily digest — about 3 minutes, done once)
   Watchkeeper runs Socket Mode on your computer, so no public server is needed.
     1. Open https://api.slack.com/apps and click  Create New App → From a manifest.
-    2. Paste the manifest from  docs/build/spec/slack-app-manifest.yml  and install the app.
+    2. Paste the manifest from
+       https://github.com/Nomad06/claude-watchkeeper/blob/main/docs/build/spec/slack-app-manifest.yml
+       and install the app. Use one app per computer: each click goes to one computer.
     3. Copy Bot User OAuth Token (starts with xoxb-) from  OAuth & Permissions .
     4. Copy App-Level Token (starts with xapp-, scope connections:write) from  Basic Information .
     5. Invite @Watchkeeper into one channel and note its Channel ID (e.g. C0123456789).
@@ -124,6 +126,12 @@ EOF
       clear_slack_app_secrets
       warn "Could not save the Slack app tokens."
       return 1
+    fi
+    printf '  Checking the app-level token…\n'
+    if ! slack_app_token_ok; then
+      clear_slack_app_secrets
+      warn "Slack did not accept the app-level token (it needs the connections:write scope)."
+      continue
     fi
     printf '  Sending a test message…\n'
     if notify_slack_app "⚓ *Watchkeeper* is connected. You will get a message here when a Claude Code session waits for you."; then
@@ -169,7 +177,7 @@ EOF
     *slack*)
       if [ "$mode" = app ]; then
         if ask_slack_app; then
-          secret_del slack-webhook
+          # A webhook link stays: the bash timers send through it while the agent is down.
           conf_set slack_mode app
         else
           warn "Slack app is not set up. Using $DESK for now; run this setup again any time."
