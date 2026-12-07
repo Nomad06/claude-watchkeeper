@@ -16,25 +16,24 @@ pub const OSASCRIPT_TIMEOUT: Duration = Duration::from_secs(10);
 pub const COPY_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// The loop variables are index references that AppleScript resolves again
-/// on every use, so a select that brings a window forward would make them
-/// name another window. The match takes the window id, the tab index and the
-/// session index first; every select then names `window id wid`.
-pub const ITERM_SCRIPT: [&str; 30] = [
+/// on every use, so a window that moves between two Apple events would make
+/// them name another window. Each window is taken by id first, and every
+/// select names `window id wid`; the session is selected by its unique id, so
+/// a move gives an error (`failed`), never another session.
+pub const ITERM_SCRIPT: [&str; 28] = [
     "on run argv",
     "set want to item 1 of argv",
     "if application id \"com.googlecode.iterm2\" is not running then return \"gone\"",
     "try",
     "tell application id \"com.googlecode.iterm2\"",
     "repeat with w in windows",
-    "set ti to 0",
-    "repeat with t in tabs of w",
-    "set ti to ti + 1",
-    "set si to 0",
-    "repeat with s in sessions of t",
-    "set si to si + 1",
-    "if (unique id of s) is want then",
     "set wid to id of w",
-    "tell session si of tab ti of window id wid to select",
+    "set ti to 0",
+    "repeat with t in tabs of window id wid",
+    "set ti to ti + 1",
+    "repeat with s in sessions of t",
+    "if (unique id of s) is want then",
+    "tell (first session of tab ti of window id wid whose unique id is want) to select",
     "tell tab ti of window id wid to select",
     "select window id wid",
     "activate",
@@ -52,7 +51,9 @@ pub const ITERM_SCRIPT: [&str; 30] = [
     "end run",
 ];
 
-pub const TERMINAL_SCRIPT: [&str; 28] = [
+/// The same hardening as `ITERM_SCRIPT`: the window by id, the tab by its tty.
+/// A window without tabs, such as Settings, is skipped.
+pub const TERMINAL_SCRIPT: [&str; 29] = [
     "on run argv",
     "set want to item 1 of argv",
     "if application id \"com.apple.Terminal\" is not running then return \"gone\"",
@@ -61,14 +62,15 @@ pub const TERMINAL_SCRIPT: [&str; 28] = [
     "repeat with w in windows",
     "set ts to {}",
     "try",
-    "set ts to tabs of w",
+    "set wid to id of w",
+    "set ts to tabs of window id wid",
     "on error number n",
     "if n is -1743 then error number n",
     "end try",
     "repeat with t in ts",
     "if (tty of t) is want then",
-    "set selected of t to true",
-    "set index of w to 1",
+    "set selected of (first tab of window id wid whose tty is want) to true",
+    "set index of window id wid to 1",
     "activate",
     "return \"ok\"",
     "end if",
@@ -1332,12 +1334,13 @@ mod tests {
         );
     }
 
-    /// I-2: `repeat with w in windows` binds `w`, `t` and `s` to index
-    /// references (`item k of windows`), which AppleScript resolves again on
-    /// every use. Once a select brings a window forward, they can name another
-    /// window's tab and session. So the script finds the window id, the tab
-    /// index and the session index first, and every select names
-    /// `window id wid`, which no select can move.
+    /// I-2 and fix round 1: `repeat with w in windows` binds `w`, `t` and `s`
+    /// to index references (`item k of windows`) that AppleScript resolves
+    /// again on every use, so a window that moves between two Apple events
+    /// could make them name another window's tab and session. Each window is
+    /// taken by id first, its tabs are read through `window id wid`, and the
+    /// session is selected by its unique id, so a move gives an error
+    /// (`failed`), never another session.
     #[test]
     fn iterm_script_text() {
         let want = "\
@@ -1347,15 +1350,13 @@ if application id \"com.googlecode.iterm2\" is not running then return \"gone\"
 try
 tell application id \"com.googlecode.iterm2\"
 repeat with w in windows
-set ti to 0
-repeat with t in tabs of w
-set ti to ti + 1
-set si to 0
-repeat with s in sessions of t
-set si to si + 1
-if (unique id of s) is want then
 set wid to id of w
-tell session si of tab ti of window id wid to select
+set ti to 0
+repeat with t in tabs of window id wid
+set ti to ti + 1
+repeat with s in sessions of t
+if (unique id of s) is want then
+tell (first session of tab ti of window id wid whose unique id is want) to select
 tell tab ti of window id wid to select
 select window id wid
 activate
@@ -1372,17 +1373,58 @@ end try
 return \"gone\"
 end run";
         assert_eq!(ITERM_SCRIPT.join("\n"), want);
-        // No select acts on a loop variable, and the id is taken first.
-        let first_select = ITERM_SCRIPT
-            .iter()
-            .position(|l| l.contains("select"))
-            .unwrap();
-        let wid = ITERM_SCRIPT
-            .iter()
-            .position(|l| *l == "set wid to id of w")
-            .unwrap();
-        assert!(wid < first_select);
+        let at = |line: &str| ITERM_SCRIPT.iter().position(|l| *l == line).unwrap();
+        // The id is the first thing taken from each window.
+        assert_eq!(at("set wid to id of w"), at("repeat with w in windows") + 1);
+        // Every select names the window by id; the session also by its id.
         for l in ITERM_SCRIPT.iter().filter(|l| l.contains("select")) {
+            assert!(l.contains("window id wid"), "{l}");
+        }
+        assert!(ITERM_SCRIPT
+            .iter()
+            .any(|l| l.starts_with("tell (first session of")
+                && l.contains("whose unique id is want")));
+    }
+
+    /// Fix round 1: Terminal.app is hardened the same way. The tab list comes
+    /// from `window id wid`, and the tab is selected by its tty.
+    #[test]
+    fn terminal_script_text() {
+        let want = "\
+on run argv
+set want to item 1 of argv
+if application id \"com.apple.Terminal\" is not running then return \"gone\"
+try
+tell application id \"com.apple.Terminal\"
+repeat with w in windows
+set ts to {}
+try
+set wid to id of w
+set ts to tabs of window id wid
+on error number n
+if n is -1743 then error number n
+end try
+repeat with t in ts
+if (tty of t) is want then
+set selected of (first tab of window id wid whose tty is want) to true
+set index of window id wid to 1
+activate
+return \"ok\"
+end if
+end repeat
+end repeat
+end tell
+on error number n
+if n is -1743 then return \"denied\"
+return \"failed\"
+end try
+return \"gone\"
+end run";
+        assert_eq!(TERMINAL_SCRIPT.join("\n"), want);
+        for l in TERMINAL_SCRIPT
+            .iter()
+            .filter(|l| l.contains("selected") || l.contains("index"))
+        {
             assert!(l.contains("window id wid"), "{l}");
         }
     }
