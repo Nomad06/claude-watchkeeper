@@ -499,10 +499,15 @@ mod tests {
         let d = std::env::temp_dir().join(format!("wk-agent-fx-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("sessions")).unwrap();
+        // A recorded transcript inside the temp dir: the lookup never
+        // scans the real `$HOME/.claude`.
+        let transcript = d.join("s-1.jsonl");
+        std::fs::write(&transcript, "").unwrap();
         std::fs::write(
             d.join("sessions/s-1.json"),
             json!({"session_id": "s-1", "cwd": "/home/u/api", "state": "needs-you",
-                   "mission": "secret mission", "updated_at": S0, "turn_ended_at": S0})
+                   "mission": "secret mission", "updated_at": S0, "turn_ended_at": S0,
+                   "transcript_path": transcript})
             .to_string(),
         )
         .unwrap();
@@ -758,6 +763,33 @@ mod tests {
         let only_a: HashSet<String> = ["a"].iter().map(|s| s.to_string()).collect();
         assert!(nd.several_ended(&only_a));
         assert!(!nd.several_ended(&only_a), "withdrawn once");
+    }
+
+    /// Through Focus comes from the folder's own steps: a `now` rule is one
+    /// step without focus, even when the global first step has it.
+    #[test]
+    fn focus_follows_the_folders_rule() {
+        let d = tmp("focus-rule");
+        std::fs::write(
+            d.join("config"),
+            "notify_steps=10:desktop+focus,30:desktop\n",
+        )
+        .unwrap();
+        let file: Map<String, Value> =
+            serde_json::from_str(&std::fs::read_to_string(d.join("sessions/s-1.json")).unwrap())
+                .unwrap();
+        let banner = |d: &Path| {
+            let cfg = Config::load(d);
+            session_banner(d, &cfg, "s-1", &file, S0 + 600, 1, false)
+        };
+        let global = banner(&d);
+        assert_eq!(global.title, "api has waited 10m");
+        assert_eq!(global.level, "time-sensitive");
+        std::fs::write(d.join("rules"), "api now desktop\n").unwrap();
+        let ruled = banner(&d);
+        assert_eq!(ruled.title, "api needs you");
+        assert_eq!(ruled.level, "active");
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     #[test]
