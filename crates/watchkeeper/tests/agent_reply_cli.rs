@@ -110,6 +110,10 @@ fn reply_is_gated_behind_setting_and_supported_terminal() {
         std::fs::create_dir_all(&work).unwrap();
         plant_tmux_session(f, "s-tmux", &work, true);
         plant_ghostty_session(f, "s-ghostty", &work);
+        f.set_agents(&json!([
+            {"sessionId": "s-tmux", "id": "stmx", "name": "proj-a", "cwd": work.to_string_lossy(), "status": "waiting"},
+            {"sessionId": "s-ghostty", "id": "sgho", "name": "proj-a", "cwd": work.to_string_lossy(), "status": "waiting"}
+        ]));
     });
 
     // Default reply=0: capabilities false, ops return unsupported, tmux not called.
@@ -200,6 +204,10 @@ fn reply_and_answer_inject_literal_tmux_write_rules_dismiss_and_redact_text() {
         .unwrap();
         plant_tmux_session(f, "s-perm", &proj, true);
         plant_tmux_session(f, "s-wait", &proj, false);
+        f.set_agents(&json!([
+            {"sessionId": "s-perm", "id": "sprm", "name": "proj-b", "cwd": proj.to_string_lossy(), "status": "waiting"},
+            {"sessionId": "s-wait", "id": "swat", "name": "proj-b", "cwd": proj.to_string_lossy(), "status": "waiting"}
+        ]));
     });
 
     // Subscribe so we observe automatic dismiss_notification broadcasts.
