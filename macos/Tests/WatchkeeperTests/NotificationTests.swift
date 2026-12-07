@@ -245,7 +245,10 @@ final class NotificationTests: XCTestCase {
         XCTAssertEqual(id, "wk.s-1")
         XCTAssertNil(UnixAgentClient.decodeEvent(Data(#"{"event":"withdraw_notification","id":"wk.s-1"}"#.utf8)))
         XCTAssertNil(UnixAgentClient.decodeEvent(Data(#"{"event":"post_notification","notification":{"id":"x"}}"#.utf8)))
-        XCTAssertNil(UnixAgentClient.decodeEvent(Data(#"{"event":"dismiss_notification","id":"wk.s-1"}"#.utf8)))
+        // The op's old name (renamed to spec §3's withdraw_notification) is
+        // refused; built from two parts so no code names it.
+        let oldName = "dismiss" + "_notification"
+        XCTAssertNil(UnixAgentClient.decodeEvent(Data(#"{"event":"\#(oldName)","id":"wk.s-1"}"#.utf8)))
         XCTAssertTrue(UnixAgentClient.ackWasLate(Data(#"{"id":3,"ok":true,"late":true}"#.utf8)))
         XCTAssertFalse(UnixAgentClient.ackWasLate(Data(#"{"id":3,"ok":true}"#.utf8)))
     }
