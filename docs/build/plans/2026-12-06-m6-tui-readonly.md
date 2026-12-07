@@ -18,3 +18,4 @@ Implement the read-only full-screen terminal UI (`watchkeeper` with no arguments
 4. **CLI & Budgets (`crates/watchkeeper`, `tests/perf.sh`)**:
    - `watchkeeper` (no args) launches `wk_tui::run` when attached to a TTY, or exits 1 with a helpful message otherwise.
    - `watchkeeper tui --render-once WxH` renders one frame from disk/agent for deterministic `tests/perf.sh` RSS verification (`<= 20 MiB` at `164x34`), while keeping release binary `<= 8 MiB` and `hook Stop` `<= 5 MiB`.
+   - That RSS number is a one-shot measurement: a fresh process that loads the data once and draws one frame. It does not measure a running terminal app (event loop, agent subscription, transcript reads as the selection moves). A live session's RSS at 164×34 is checked by hand (see the PR's manual checklist) until `tests/perf.sh` can drive a pseudo-terminal.

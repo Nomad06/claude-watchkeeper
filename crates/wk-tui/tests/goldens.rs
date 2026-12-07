@@ -1107,3 +1107,32 @@ fn logbook_screen_follows_the_template() {
     );
     assert!(!text.contains("/Users/"), "full path on screen:\n{text}");
 }
+
+#[test]
+fn truecolor_session_and_logbook_cells_use_the_design_palette() {
+    let buf = render_to_buffer(&session_state(), 164, 34, ColorMode::TrueColor);
+    assert_eq!(fg_at(&buf, "you     update"), design_rgb("accent"));
+    assert_eq!(fg_at(&buf, "claude  ●"), design_rgb("working"));
+    assert_eq!(fg_at(&buf, "● Read"), design_rgb("working"));
+    assert_eq!(fg_at(&buf, "+84"), design_rgb("done"));
+    assert_eq!(fg_at(&buf, "−31"), design_rgb("blocked"));
+    assert_eq!(fg_at(&buf, "23 matches"), design_rgb("text_dim"));
+    assert_eq!(
+        fg_at(&buf, "⟦mission: update API reference⟧ ⟦state: needs"),
+        design_rgb("text_dim")
+    );
+    assert_eq!(fg_at(&buf, "··· 4 earlier"), design_rgb("text_faint"));
+    assert_eq!(fg_at(&buf, "✓ in every reply"), design_rgb("done"));
+    assert_eq!(fg_at(&buf, "reminder"), design_rgb("text_muted"));
+
+    let mut st = design_state();
+    st.tab = Tab::Logbook;
+    let buf = render_to_buffer(&st, 164, 34, ColorMode::TrueColor);
+    assert_eq!(fg_at(&buf, "idle, still open"), design_rgb("stale"));
+    assert_eq!(fg_at(&buf, "ended"), design_rgb("text_dim"));
+    assert_eq!(bg_at(&buf, "09:05 → 10:40    api"), design_rgb("selection"));
+    assert_eq!(fg_at(&buf, "## 09:05"), design_rgb("accent"));
+    assert_eq!(fg_at(&buf, "Goal "), design_rgb("text_muted"));
+    assert_eq!(fg_at(&buf, "Fri 4 Dec · today"), design_rgb("accent"));
+    assert_eq!(fg_at(&buf, "   ▶"), design_rgb("text_faint"));
+}
