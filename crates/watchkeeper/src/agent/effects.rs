@@ -105,10 +105,13 @@ impl NativeDeliverer {
     /// their acks: which ones the app acknowledged in time. Each post
     /// carries `deadline_ms`, after which the app must not show it.
     pub fn post_all_and_wait(&self, banners: &[&Banner]) -> Vec<bool> {
+        self.post_all_within(banners, ack_timeout())
+    }
+
+    fn post_all_within(&self, banners: &[&Banner], timeout: Duration) -> Vec<bool> {
         if banners.is_empty() || !self.has_subscribers() {
             return vec![false; banners.len()];
         }
-        let timeout = ack_timeout();
         let deadline = Instant::now() + timeout;
         let deadline_ms = epoch_ms() + timeout.as_millis();
         {
@@ -143,6 +146,11 @@ impl NativeDeliverer {
             g.pending.remove(&b.id);
         }
         out
+    }
+
+    #[cfg(test)]
+    fn acks_pending(&self) -> usize {
+        lock(&self.acks).pending.len()
     }
 
     fn linux_id(&self, id: &str) -> Option<u32> {
@@ -696,13 +704,48 @@ mod tests {
     fn a_late_ack_is_reported_and_posts_carry_a_deadline() {
         let (nd, lines) = recording();
         assert!(!nd.ack("wk.x"), "nothing posted: late");
-        std::env::set_var("WATCHKEEPER_ACK_TIMEOUT_MS", "20");
         let b = notify::test_banner(None);
-        assert!(!nd.post_and_wait(&b), "no ack in time");
+        let shown = nd.post_all_within(&[&b], Duration::from_millis(20));
+        assert_eq!(shown, [false], "no ack in time");
         assert!(!nd.ack("wk.test"), "after the fallback: late");
         let posted: Value = serde_json::from_str(&lines.lock().unwrap()[0]).unwrap();
         assert_eq!(posted["event"], "post_notification");
         assert!(posted["notification"]["deadline_ms"].as_u64().unwrap() > 0);
+    }
+
+    /// `--demo all`: every banner is posted first, then one wait covers
+    /// them all, so only the unacknowledged ones fall back.
+    #[test]
+    fn several_posts_wait_once_and_report_each_ack() {
+        let (nd, lines) = recording();
+        let banners = notify::demo_banners("all", Some("Glass"), S0).unwrap();
+        let refs: Vec<&Banner> = banners.iter().collect();
+        let ids: Vec<String> = banners.iter().map(|b| b.id.clone()).collect();
+        let nd2 = Arc::clone(&nd);
+        let acker = std::thread::spawn(move || {
+            // Ack all but the last once every post is out.
+            while nd2.acks_pending() < ids.len() {
+                std::thread::yield_now();
+            }
+            for id in &ids[..ids.len() - 1] {
+                assert!(nd2.ack(id));
+            }
+        });
+        let t0 = Instant::now();
+        let shown = nd.post_all_within(&refs, Duration::from_millis(300));
+        acker.join().unwrap();
+        assert!(
+            t0.elapsed() < Duration::from_millis(600),
+            "one wait for all"
+        );
+        assert_eq!(
+            lines.lock().unwrap().len(),
+            banners.len(),
+            "each posted once"
+        );
+        let mut want = vec![true; banners.len()];
+        *want.last_mut().unwrap() = false;
+        assert_eq!(shown, want);
     }
 
     #[test]
