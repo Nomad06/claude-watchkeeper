@@ -1100,7 +1100,8 @@ fn jump_never_blocks_the_loop() {
             "cwd": "/home/u/s",
             "state": "needs-you",
             "updated_at": NOW,
-            "terminal": {"program": "tmux", "tmux_pane": "%3"}
+            // A recorded tty: with no poll, tmux needs one (RF-15b).
+            "terminal": {"program": "tmux", "tmux_pane": "%3", "tty": "/dev/ttys012"}
         });
         plant(f, "sessions/s-1.json", &s.to_string());
         f.script("tmux", "sleep 5");
@@ -1232,4 +1233,110 @@ fn open_in_new_tab_ops() {
         json!({"id": 7, "ok": false, "error": "unsupported"})
     );
     assert_eq!(a.fakes().calls_of("tmux").len(), 1);
+}
+
+/// I-3: tmux expands `new-window -c` as a format, so a `#` in the folder
+/// goes to tmux as `##`, its literal `#`.
+#[test]
+fn open_in_new_tab_tmux_folder_is_literal() {
+    let folders = ["C#Tools", "#(x)"];
+    let a = AgentProc::start_with(Some(NOW), true, |f| {
+        let tmp = f.data().parent().unwrap().to_path_buf();
+        for (i, name) in folders.iter().enumerate() {
+            let dir = tmp.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            plant(
+                f,
+                &format!("sessions/h-{i}.json"),
+                &json!({
+                    "session_id": format!("h-{i}"),
+                    "cwd": dir,
+                    "state": "ended",
+                    "started_at": NOW - 7200
+                })
+                .to_string(),
+            );
+        }
+        plant(
+            f,
+            "sessions/n-1.json",
+            &json!({
+                "session_id": "n-1",
+                "cwd": "/home/u/n",
+                "state": "working",
+                "started_at": NOW - 60,
+                "terminal": {"program": "tmux", "tmux_pane": "%5"}
+            })
+            .to_string(),
+        );
+    });
+    let tmp = a.data().parent().unwrap().to_path_buf();
+    let claude = a.fakes().fakebin().join("claude");
+    for i in 0..folders.len() {
+        assert_eq!(
+            a.request(&json!({"op": "open_in_new_tab", "id": i, "sid": format!("h-{i}")})),
+            json!({"id": i, "ok": true, "method": "tmux"})
+        );
+    }
+    let (tmp, claude) = (tmp.display(), claude.display());
+    assert_eq!(
+        a.fakes().calls_of("tmux"),
+        [
+            format!("new-window -c {tmp}/C##Tools -- {claude} -r h-0"),
+            format!("new-window -c {tmp}/##(x) -- {claude} -r h-1"),
+        ]
+    );
+}
+
+/// RF-7b: tmux keeps a `#` run before `[` as it is, and splits commands at an
+/// argument that ends in `;`. Such a folder can't reach tmux literally, so the
+/// op answers `unsupported`, with `check` too, and runs nothing.
+#[test]
+fn open_in_new_tab_tmux_refuses_unsafe_folders() {
+    let folders = ["a#[b]", "x;"];
+    let a = AgentProc::start_with(Some(NOW), true, |f| {
+        let tmp = f.data().parent().unwrap().to_path_buf();
+        for (i, name) in folders.iter().enumerate() {
+            let dir = tmp.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            plant(
+                f,
+                &format!("sessions/h-{i}.json"),
+                &json!({
+                    "session_id": format!("h-{i}"),
+                    "cwd": dir,
+                    "state": "ended",
+                    "started_at": NOW - 7200
+                })
+                .to_string(),
+            );
+        }
+        plant(
+            f,
+            "sessions/n-1.json",
+            &json!({
+                "session_id": "n-1",
+                "cwd": "/home/u/n",
+                "state": "working",
+                "started_at": NOW - 60,
+                "terminal": {"program": "tmux", "tmux_pane": "%5"}
+            })
+            .to_string(),
+        );
+    });
+    for (i, name) in folders.iter().enumerate() {
+        for check in [true, false] {
+            assert_eq!(
+                a.request(&json!({
+                    "op": "open_in_new_tab",
+                    "id": i,
+                    "sid": format!("h-{i}"),
+                    "check": check
+                })),
+                json!({"id": i, "ok": false, "error": "unsupported"}),
+                "{name} check={check}"
+            );
+        }
+    }
+    assert!(a.fakes().calls_of("tmux").is_empty());
 }

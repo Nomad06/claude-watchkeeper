@@ -120,12 +120,17 @@ What `watchkeeper jump` and `next` do depends on the terminal where the session 
 | Terminal | `jump` / `next` |
 |----------|-----------------|
 | tmux | switches the client, window and pane to the session |
-| iTerm2, Terminal (macOS) | selects the session's tab and brings the app forward |
+| iTerm2 (macOS) | selects the session's tab and brings the app forward |
+| Terminal (macOS) | selects the session's tab and brings the app forward, only while Claude Code's session list (`claude agents`) shows the session (a reused tty could be someone else's tab); otherwise brings Terminal forward and copies `claude attach …` |
 | WezTerm, kitty | activates the pane or window (`listen_on` socket needed for kitty) |
 | Ghostty, Warp (macOS) | brings the app forward and copies `claude attach …` |
 | VS Code, others, Linux without display | copies `claude attach …` (or prints it when no display is set) |
 
-Note: for kitty, enable remote control with `listen_on` (`allow_remote_control yes` and e.g. `listen_on unix:/tmp/kitty`). From the background agent service, `tmux`, `wezterm` and `kitty` are found on the service `PATH` (`~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`); tools elsewhere still work from the `watchkeeper jump` CLI. The agent also serves `jump` and `open_in_new_tab` over `agent.sock` for the menu and other clients: resuming a closed session in a new tab works in tmux, WezTerm and kitty, and elsewhere offers the resume command.
+tmux and WezTerm check that the pane still has the tty recorded when the session started, so a restarted server can't send you to someone else's pane. A session with no recorded tty jumps there only while `claude agents` shows it; otherwise you get the fallback.
+
+Note: for kitty, enable remote control with `listen_on` (`allow_remote_control yes` and e.g. `listen_on unix:/tmp/kitty`). From the background agent service, `tmux`, `wezterm` and `kitty` are found on the service `PATH` (`~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`); tools elsewhere still work from the `watchkeeper jump` CLI. The agent also serves `jump` and `open_in_new_tab` over `agent.sock` for the menu and other clients: resuming a closed session in a new tab works in tmux, WezTerm and kitty. Elsewhere `open_in_new_tab` answers `unsupported`, and `resume_command` gives the command to run yourself.
+
+The first jump into iTerm2 or Terminal makes macOS ask, once, whether it may control that app (Automation). If you refuse, `jump` says so and where to allow it: System Settings › Privacy & Security › Automation.
 
 Counts for a status bar or a prompt come from a cache that is at most 10 s old, so they never wait for Claude Code:
 
