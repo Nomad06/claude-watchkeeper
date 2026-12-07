@@ -502,7 +502,7 @@ do_notifications() {
 # ------------------------------------------------------------------ uninstall
 do_uninstall() {
   step "Removing Claude Watchkeeper"
-  local c pd d
+  local c pd d bin
   # Pending reminders: stop them now, and make any that survive stay quiet.
   pkill -f "dispatch.sh watchkeeper-timer" >/dev/null 2>&1 || true
   if [ -d "$WK_HOME" ]; then : >"$WK_HOME/disabled"; fi
@@ -530,8 +530,13 @@ do_uninstall() {
         warn "$d is not Watchkeeper's app; left alone."
         continue
       fi
-      # Take it out of Login Items first; the app does that itself and quits.
-      "$d/Contents/MacOS/Watchkeeper" --unregister-login-item </dev/null >/dev/null 2>&1 || true
+      # Take it out of Login Items first; the app does that itself and quits. An app from
+      # before that option would start for real and keep the uninstaller waiting, so only
+      # an app that knows it is asked.
+      bin="$d/Contents/MacOS/Watchkeeper"
+      if grep -qs -- "--unregister-login-item" "$bin"; then
+        "$bin" --unregister-login-item </dev/null >/dev/null 2>&1 || true
+      fi
       if rm -rf "$d" 2>/dev/null && [ ! -e "$d" ]; then
         ok "$APP_NAME removed from ${d%/*}"
       else

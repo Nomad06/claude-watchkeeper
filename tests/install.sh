@@ -141,7 +141,7 @@ make_fake_app_zip() {
   printf '<plist><dict><key>CFBundleIdentifier</key><string>io.watchkeeper.app</string></dict></plist>\n' \
     > "$stage/Watchkeeper.app/Contents/Info.plist"
   # Records how the installer runs it (uninstall: --unregister-login-item).
-  printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/calls/watchkeeper-app"\nexit 0\n' "$T" \
+  printf '#!/bin/sh\n# knows --unregister-login-item\nprintf "%%s\\n" "$*" >> "%s/calls/watchkeeper-app"\nexit 0\n' "$T" \
     > "$stage/Watchkeeper.app/Contents/MacOS/Watchkeeper"
   chmod 755 "$stage/Watchkeeper.app/Contents/MacOS/Watchkeeper"
   if command -v ditto >/dev/null 2>&1; then
@@ -746,6 +746,18 @@ XEOF5
   check "macOS uninstall: someone else's app kept" "$(has "$WATCHKEEPER_SYSTEM_APPS/Watchkeeper.app")" "yes"
   contains "macOS uninstall: says so" "$OUT" "is not Watchkeeper's app; left alone"
   rm -rf "${WATCHKEEPER_SYSTEM_APPS:?}/Watchkeeper.app"
+
+  # An app from before --unregister-login-item would start for real and the uninstaller would
+  # wait on it: it is removed without being started.
+  OLD_APP="$WATCHKEEPER_SYSTEM_APPS/Watchkeeper.app"
+  mkdir -p "$OLD_APP/Contents/MacOS"
+  printf '<string>io.watchkeeper.app</string>\n' > "$OLD_APP/Contents/Info.plist"
+  printf '#!/bin/sh\nprintf "started\\n" >> "%s/calls/watchkeeper-app"\nexit 0\n' "$T" > "$OLD_APP/Contents/MacOS/Watchkeeper"
+  chmod 755 "$OLD_APP/Contents/MacOS/Watchkeeper"
+  rm -f "$T/calls/watchkeeper-app"
+  run_install "$REL" --uninstall
+  check "macOS uninstall, older app: not started" "$(has "$T/calls/watchkeeper-app")" "no"
+  check "macOS uninstall, older app: removed" "$(has "$OLD_APP")" "no"
   rm -f "$T/fakebin/defaults"
 fi
 
