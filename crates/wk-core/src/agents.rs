@@ -93,6 +93,8 @@ mod tests {
             ])
             .arg(format!("#!/bin/sh\n{body}"))
             .arg(&p)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
             .status()
             .unwrap()
             .success();
