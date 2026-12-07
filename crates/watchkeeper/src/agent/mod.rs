@@ -119,6 +119,7 @@ fn once() -> i32 {
         keychain: notify::use_keychain(mac, &|k| std::env::var(k).ok()),
         claude: &claude,
         native: None,
+        socket: None,
     };
     for e in &tick.effects {
         effects::perform(&cx, e, now);
@@ -173,9 +174,10 @@ pub(crate) enum Msg {
     Closed(u64),
     /// A worker finished a deferred op: the reply line for `conn`.
     Reply { conn: u64, line: String },
-    /// A `Mute this session` click arrived over Slack Socket Mode.
+    /// A `Mute this session` click arrived over Slack Socket Mode: the
+    /// button's token, which a `slack_posted` event maps to its session.
     SlackMute {
-        sid: String,
+        token: String,
         channel: Option<String>,
         ts: Option<String>,
         original_text: Option<String>,
@@ -214,7 +216,10 @@ pub(crate) struct AgentState {
     logbook_tx: Sender<Work>,
     terminal_tx: Sender<Work>,
     socket_mode: Option<slack::SocketModeHandle>,
-    last_socket_sync: Option<Instant>,
+    /// Whether the Socket Mode connection is live, for the sender (I4).
+    socket_live: slack::SocketLive,
+    /// The config file's last modification the socket thread was told about.
+    config_seen: Option<std::time::SystemTime>,
     watching: Arc<AtomicBool>,
     plan: Plan,
     watches: Vec<Watch>,
@@ -244,6 +249,7 @@ pub(crate) fn serve_loop(root: PathBuf, listener: std::os::unix::net::UnixListen
         let out = server::listen(listener, tx.clone(), started)?;
         let native = Arc::new(NativeDeliverer::new(Arc::clone(&out)));
         let watching = watch::spawn(&root, tx.clone());
+        let socket_live = slack::SocketLive::default();
         Ok(AgentState {
             out,
             native: Arc::clone(&native),
@@ -256,11 +262,13 @@ pub(crate) fn serve_loop(root: PathBuf, listener: std::os::unix::net::UnixListen
                 root.clone(),
                 tx.clone(),
                 Some(Arc::clone(&native)),
+                Some(socket_live.clone()),
             )?,
             logbook_tx: worker("logbook", root.clone(), tx.clone(), None)?,
             terminal_tx: worker("terminal", root.clone(), tx.clone(), None)?,
             socket_mode: None,
-            last_socket_sync: None,
+            socket_live,
+            config_seen: None,
             core: Core::new(root.clone()),
             root: root.clone(),
             plan: Plan::default(),
@@ -298,7 +306,7 @@ fn worker(
     tx: Sender<Msg>,
     native: Option<Arc<NativeDeliverer>>,
 ) -> std::io::Result<Sender<Work>> {
-    worker_with_stack(name, STACK, root, tx, native)
+    worker_with_stack(name, STACK, root, tx, native, None)
 }
 
 fn worker_with_stack(
@@ -307,6 +315,7 @@ fn worker_with_stack(
     root: PathBuf,
     tx: Sender<Msg>,
     native: Option<Arc<NativeDeliverer>>,
+    socket: Option<slack::SocketLive>,
 ) -> std::io::Result<Sender<Work>> {
     let (wtx, wrx) = mpsc::channel::<Work>();
     std::thread::Builder::new()
@@ -324,6 +333,7 @@ fn worker_with_stack(
                     keychain: notify::use_keychain(mac, &|k| std::env::var(k).ok()),
                     claude: &claude,
                     native: native.as_deref(),
+                    socket: socket.as_ref(),
                 };
                 match work {
                     Work::Effect(e, now) => effects::perform(&cx, &e, now),
@@ -413,27 +423,24 @@ impl AgentState {
                 Msg::Closed(conn) => closed.push(conn),
                 Msg::Reply { conn, line } => self.out.send(conn, line, true),
                 Msg::SlackMute {
-                    sid,
+                    token,
                     channel,
                     ts,
                     original_text,
-                } => slack_mutes.push((sid, channel, ts, original_text)),
+                } => slack_mutes.push((token, channel, ts, original_text)),
             }
         }
 
         let now = wk_core::now();
-        let mut config_touched = changed_at.is_some();
         // Before the tick, so a `mute` or a `pause` counts at once.
         for (conn, req) in calls {
-            if matches!(
-                req.get("op").and_then(Value::as_str),
-                Some("config_set" | "config_reset")
-            ) {
-                config_touched = true;
-            }
             self.call(conn, &req, now);
         }
-        for (sid, channel, ts, original_text) in slack_mutes {
+        for (token, channel, ts, original_text) in slack_mutes {
+            // Only a token this computer posted names a session.
+            let Some(sid) = self::core::sid_for_mute_token(&self.root, &token, now) else {
+                continue;
+            };
             if ops::mute_session(&self.root, &sid, true, now).is_ok() {
                 if let (Some(ch), Some(msg_ts)) = (channel, ts) {
                     let _ = self.sender_tx.send(Work::Effect(
@@ -448,7 +455,7 @@ impl AgentState {
                 }
             }
         }
-        self.sync_socket_mode(config_touched);
+        self.sync_socket_mode();
         let tick = self.core.tick(now);
         for e in tick.effects {
             let to = match e {
@@ -521,50 +528,48 @@ impl AgentState {
         }
     }
 
-    fn sync_socket_mode(&mut self, force: bool) {
+    /// Starts or stops the Socket Mode thread to match the config. Only the
+    /// config file is read here: the thread loads the tokens itself (on macOS
+    /// through `security`), and stopping it never waits (M1). A change to the
+    /// config file (setup writes it after the tokens) asks the thread to
+    /// read the tokens again.
+    fn sync_socket_mode(&mut self) {
         let cfg = Config::load(&self.root);
         let enabled = !self.root.join("disabled").exists()
             && cfg.get("slack_mode") == Some("app")
             && steps::channels(&cfg).contains(&Channel::Slack);
         if !enabled {
-            if let Some(h) = self.socket_mode.take() {
-                h.stop();
+            self.socket_mode = None;
+            return;
+        }
+        let mtime = std::fs::metadata(self.root.join("config"))
+            .and_then(|m| m.modified())
+            .ok();
+        let config_changed = mtime != self.config_seen;
+        self.config_seen = mtime;
+        if let Some(h) = &self.socket_mode {
+            if config_changed {
+                h.recheck();
             }
-            self.last_socket_sync = None;
             return;
         }
-        if !force
-            && self
-                .last_socket_sync
-                .is_some_and(|t| t.elapsed() < Duration::from_secs(30))
-        {
+        let Ok(api) = slack::Api::from_env() else {
             return;
-        }
-        self.last_socket_sync = Some(Instant::now());
-        let run = proc::real_runner();
-        let mac = cfg!(target_os = "macos");
-        let sc = notify::SendCtx {
-            run: &run,
-            root: &self.root,
-            mac,
-            keychain: notify::use_keychain(mac, &|k| std::env::var(k).ok()),
         };
-        match notify::slack_app_creds(&sc) {
-            Some(creds) => {
-                if self.socket_mode.as_ref().is_some_and(|h| h.matches(&creds)) {
-                    return;
-                }
-                if let Some(h) = self.socket_mode.take() {
-                    h.stop();
-                }
-                self.socket_mode = slack::SocketModeHandle::spawn(creds, self.tx.clone());
-            }
-            None => {
-                if let Some(h) = self.socket_mode.take() {
-                    h.stop();
-                }
-            }
-        }
+        let root = self.root.clone();
+        let load: slack::CredsLoader = Arc::new(move || {
+            let run = proc::real_runner();
+            let mac = cfg!(target_os = "macos");
+            let sc = notify::SendCtx {
+                run: &run,
+                root: &root,
+                mac,
+                keychain: notify::use_keychain(mac, &|k| std::env::var(k).ok()),
+            };
+            notify::slack_app_creds(&sc)
+        });
+        self.socket_mode =
+            slack::SocketModeHandle::spawn(api, load, &self.socket_live, self.tx.clone());
     }
 
     fn refresh(&mut self, w: Waiting, answer_now: &mut Vec<Waiting>) {

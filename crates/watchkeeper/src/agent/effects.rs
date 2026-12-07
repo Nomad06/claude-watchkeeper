@@ -119,6 +119,16 @@ pub struct EffectCtx<'a> {
     /// The program for `claude -p` (the AI logbook summary).
     pub claude: &'a str,
     pub native: Option<&'a NativeDeliverer>,
+    /// The agent's Socket Mode state; `None` in `agent --once`, which has no socket.
+    pub socket: Option<&'a slack::SocketLive>,
+}
+
+impl EffectCtx<'_> {
+    /// Whether a Mute button would work right now (rule 3): Slack accepted the
+    /// app-level token and the socket that receives the click is connected.
+    pub fn socket_live(&self) -> bool {
+        self.socket.is_some_and(slack::SocketLive::is_live)
+    }
 }
 
 pub fn perform(cx: &EffectCtx, e: &Effect, now: i64) {
@@ -133,8 +143,12 @@ pub fn perform(cx: &EffectCtx, e: &Effect, now: i64) {
             ..
         } => ping(cx, sid, *stamp, *key, *level, *minutes, channels, now),
         Effect::Logbook { sid, stamp, ended } => entry(cx, sid, *stamp, *ended, now),
-        Effect::SlackAnswered { thread } => slack_answered(cx, thread, now),
-        Effect::SlackDigest { date, digest_time } => slack_digest(cx, date, digest_time, now),
+        Effect::SlackAnswered { thread, attempt } => slack_answered(cx, thread, *attempt, now),
+        Effect::SlackDigest {
+            date,
+            digest_time,
+            attempt,
+        } => slack_digest(cx, date, digest_time, *attempt, now),
         Effect::SlackMuted {
             sid,
             channel,
@@ -189,6 +203,7 @@ fn ping(
         state: &w.state,
         reason: &w.reason,
         legacy_text: &msg.slack,
+        socket_live: cx.socket_live(),
     };
     let ok = send_channels(
         &sc,
@@ -242,6 +257,8 @@ pub(crate) struct SlackPing<'a> {
     pub state: &'a str,
     pub reason: &'a str,
     pub legacy_text: &'a str,
+    /// `EffectCtx::socket_live` when the ping was built.
+    pub socket_live: bool,
 }
 
 /// Sends `channels`, routing macOS `Desktop` pings through `post_notification` + 2s `ack`
@@ -306,7 +323,13 @@ pub(crate) fn send_slack(sc: &SendCtx, cfg: &Config, sp: &SlackPing<'_>) -> bool
         }
     }
 
-    let payload = slack_app::first_ping_payload(&channel, sp.sid, sp.file, sp.now, minimal);
+    // The Mute button only while it can work (rule 3); its value is a random
+    // token, never the session id (rule 4).
+    let token = (sp.socket_live && slack_app::takes_mute_button(sp.file))
+        .then(slack::mute_token)
+        .flatten();
+    let payload =
+        slack_app::first_ping_payload(&channel, token.as_deref(), sp.file, sp.now, minimal);
     match slack::chat_post_message(&bot_token, &payload) {
         Ok(ts) => {
             let mut f = Map::new();
@@ -319,6 +342,9 @@ pub(crate) fn send_slack(sc: &SendCtx, cfg: &Config, sp: &SlackPing<'_>) -> bool
             f.insert("state".into(), sp.state.into());
             f.insert("reason".into(), sp.reason.into());
             f.insert("first_wait".into(), sp.now.saturating_sub(sp.stamp).into());
+            if let Some(t) = token {
+                f.insert("token".into(), t.into());
+            }
             let _ = events::append(sc.root, sp.now, "slack_posted", f);
             true
         }
@@ -335,17 +361,22 @@ fn effect_send_ctx<'a>(cx: &'a EffectCtx) -> SendCtx<'a> {
     }
 }
 
-fn slack_answered(cx: &EffectCtx, thread: &SlackThread, now: i64) {
-    let sc = effect_send_ctx(cx);
-    let Some((bot_token, default_channel)) = notify::slack_app_post_creds(&sc) else {
+/// Edits the first message and replies in its thread. A failure settles
+/// `failed:<attempt>`; the tick tries again later (`core::retry`).
+fn slack_answered(cx: &EffectCtx, thread: &SlackThread, attempt: u32, now: i64) {
+    let failed = || {
         let _ = ledger::settle(
             cx.root,
             &thread.sid,
             thread.stamp,
             Key::SlackAnswered,
             now,
-            "failed",
+            &format!("failed:{attempt}"),
         );
+    };
+    let sc = effect_send_ctx(cx);
+    let Some((bot_token, default_channel)) = notify::slack_app_post_creds(&sc) else {
+        failed();
         return;
     };
     let channel = if thread.channel.is_empty() {
@@ -388,14 +419,7 @@ fn slack_answered(cx: &EffectCtx, thread: &SlackThread, now: i64) {
         f.insert("ts".into(), thread.ts.as_str().into());
         let _ = events::append(cx.root, now, "slack_answered", f);
     } else {
-        let _ = ledger::settle(
-            cx.root,
-            &thread.sid,
-            thread.stamp,
-            Key::SlackAnswered,
-            now,
-            "failed",
-        );
+        failed();
     }
 }
 
@@ -431,7 +455,25 @@ fn slack_muted(
     let _ = slack::chat_update(&bot_token, &upd);
 }
 
+/// Whether a folder's rule lets Slack hear of it: not `never`, and a `now`
+/// rule with its own channels must list Slack (I5).
+fn slack_allowed(folder_rules: &[rules::FolderRule], folder: &str) -> bool {
+    match rules::find(folder_rules, folder) {
+        Some(r) if r.when == rules::When::Never => false,
+        Some(r) => r
+            .channels
+            .as_ref()
+            .is_none_or(|chs| chs.contains(&Channel::Slack)),
+        None => true,
+    }
+}
+
+/// A day's digest lines: the logbook entries, then the live sessions with no
+/// entry yet. An entry is done when the session ended (`reason: ended`) or
+/// finished (`state: done`); an idle entry for a session still waiting or
+/// working is still open (I2).
 fn digest_entries(root: &Path, date: &str) -> Vec<DigestEntry> {
+    let folder_rules = rules::load(root);
     let mut entries = Vec::new();
     let mut seen_sids = HashSet::new();
     let data_dir = root.join("logbook/data").join(date);
@@ -448,6 +490,7 @@ fn digest_entries(root: &Path, date: &str) -> Vec<DigestEntry> {
             else {
                 continue;
             };
+            seen_sids.insert(sid.to_string());
             let folder = m
                 .get("folder")
                 .and_then(Value::as_str)
@@ -459,13 +502,16 @@ fn digest_entries(root: &Path, date: &str) -> Vec<DigestEntry> {
                         .map(String::from)
                 })
                 .unwrap_or_else(|| "session".into());
+            if !slack_allowed(&folder_rules, &folder) {
+                continue;
+            }
             let state = m
                 .get("state")
                 .and_then(Value::as_str)
                 .unwrap_or("done")
                 .to_string();
             let reason = m.get("reason").and_then(Value::as_str).unwrap_or("");
-            let still_open = reason == "idle" || state != "done";
+            let still_open = reason == "idle" && state != "done";
             // Privacy: only read status-line `mission`, never `mission_guess`.
             let mission = m
                 .get("mission")
@@ -478,7 +524,6 @@ fn digest_entries(root: &Path, date: &str) -> Vec<DigestEntry> {
                 .filter(|s| !s.is_empty())
                 .map(String::from);
             let started = m.get("started_at").and_then(Value::as_i64).unwrap_or(0);
-            seen_sids.insert(sid.to_string());
             items.push((
                 started,
                 sid.to_string(),
@@ -527,6 +572,9 @@ fn digest_entries(root: &Path, date: &str) -> Vec<DigestEntry> {
                 .and_then(sessions::folder_name)
                 .unwrap_or("session")
                 .to_string();
+            if !slack_allowed(&folder_rules, &folder) {
+                continue;
+            }
             let mission = m
                 .get("mission")
                 .and_then(Value::as_str)
@@ -555,13 +603,20 @@ fn digest_entries(root: &Path, date: &str) -> Vec<DigestEntry> {
     entries
 }
 
-fn slack_digest(cx: &EffectCtx, date: &str, digest_time: &str, now: i64) {
+/// How today's digest claim ended: `sent`, `empty` or `failed:<attempt>`.
+fn settle_digest(root: &Path, now: i64, outcome: &str) {
+    let _ = std::fs::write(core::digest_path(root, now), format!("{now} {outcome}\n"));
+}
+
+fn slack_digest(cx: &EffectCtx, date: &str, digest_time: &str, attempt: u32, now: i64) {
     let entries = digest_entries(cx.root, date);
     if entries.is_empty() {
+        settle_digest(cx.root, now, "empty");
         return;
     }
     let sc = effect_send_ctx(cx);
     let Some((bot_token, channel)) = notify::slack_app_post_creds(&sc) else {
+        settle_digest(cx.root, now, &format!("failed:{attempt}"));
         return;
     };
     let cfg = Config::load(cx.root);
@@ -569,6 +624,12 @@ fn slack_digest(cx: &EffectCtx, date: &str, digest_time: &str, now: i64) {
     let tm = core::local(now);
     let payload = slack_app::digest_payload(&channel, &tm, digest_time, &entries, minimal);
     let ok = slack::chat_post_message(&bot_token, &payload).is_ok();
+    let outcome = if ok {
+        "sent".to_string()
+    } else {
+        format!("failed:{attempt}")
+    };
+    settle_digest(cx.root, now, &outcome);
     let mut f = Map::new();
     f.insert("date".into(), date.into());
     f.insert("count".into(), (entries.len() as u64).into());
@@ -751,6 +812,7 @@ mod tests {
             keychain: false,
             claude: "claude",
             native: None,
+            socket: None,
         };
         let r = f(&cx);
         (r, calls.into_inner())
@@ -841,6 +903,35 @@ mod tests {
             ]
         );
         assert!(d.join("logbook/data").is_dir());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn the_digest_counts_ended_as_done_and_keeps_folder_rules() {
+        let d = tmp("digest");
+        // Ended sessions, written the way the hook and the agent write them.
+        for (sid, folder) in [("s-2", "infra"), ("s-3", "billing"), ("s-4", "web")] {
+            std::fs::write(
+                d.join("sessions").join(format!("{sid}.json")),
+                json!({"session_id": sid, "cwd": format!("/home/u/{folder}"), "state": "ended",
+                       "mission": format!("{folder} work"), "next": "ship it",
+                       "started_at": S0 - 600, "updated_at": S0, "turn_ended_at": S0 - 60})
+                .to_string(),
+            )
+            .unwrap();
+            logbook::write(&d, sid, "ended", S0 + 60, None).unwrap();
+        }
+        std::fs::write(d.join("rules"), "billing never\nweb now desktop\n").unwrap();
+        let got = digest_entries(&d, &core::day(S0 + 60));
+        let lines: Vec<(&str, &str, bool)> = got
+            .iter()
+            .map(|e| (e.folder.as_str(), e.state.as_str(), e.still_open))
+            .collect();
+        assert_eq!(
+            lines,
+            [("infra", "ended", false), ("api", "needs-you", true)],
+            "{got:?}"
+        );
         std::fs::remove_dir_all(d).unwrap();
     }
 }

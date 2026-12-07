@@ -136,10 +136,10 @@ fn handle_conn(
         let _ = ws
             .get_mut()
             .set_read_timeout(Some(Duration::from_millis(30)));
-        ws_connected.store(true, Ordering::Relaxed);
         let _ = ws.send(tungstenite::Message::Text(
             json!({ "type": "hello", "num_connections": 1 }).to_string(),
         ));
+        ws_connected.store(true, Ordering::Relaxed);
         let rx = push_rx.lock().unwrap().take();
         while !stop.load(Ordering::Relaxed) {
             if let Some(rx) = &rx {
@@ -254,6 +254,24 @@ fn write_secret(dir: &Path, name: &str, val: &str) {
     std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600)).unwrap();
 }
 
+/// Session ids are UUIDs, as Claude Code's are; Slack must never see them.
+const SID_DOCS: &str = "5e1f0c2a-7b3d-4e8f-9a1b-2c3d4e5f6a7b";
+const SID_API: &str = "9c8b7a65-4321-4fed-8cba-0987654321ab";
+const SID_INFRA: &str = "1a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d";
+
+fn assert_no_sid(calls: &[RecordedCall]) {
+    for c in calls {
+        let body = c.body.to_string();
+        for sid in [SID_DOCS, SID_API, SID_INFRA] {
+            assert!(
+                !body.contains(sid),
+                "{} carried a session id: {body}",
+                c.method
+            );
+        }
+    }
+}
+
 fn seed_app_secrets(data: &Path) {
     write_secret(data, "slack-bot-token", "xoxb-111-222-test-bot-token");
     write_secret(data, "slack-app-token", "xapp-1-A111-222-test-app-token");
@@ -279,10 +297,11 @@ fn full_session_lifecycle_first_ping_two_reminders_answered_and_digest() {
     // Thursday 2025-12-04 00:00:00 UTC; S0 = 14:20:00 UTC.
     let day0 = 1_764_806_400_i64;
     let s0 = day0 + 14 * 3600 + 20 * 60;
+    let docs_file = data.join(format!("sessions/{SID_DOCS}.json"));
     std::fs::write(
-        data.join("sessions/s-docs.json"),
+        &docs_file,
         json!({
-            "session_id": "s-docs",
+            "session_id": SID_DOCS,
             "cwd": "/private/secret/workspace/docs",
             "state": "needs-you",
             "reason": "question",
@@ -321,9 +340,9 @@ fn full_session_lifecycle_first_ping_two_reminders_answered_and_digest() {
 
     // 4. User answers session (+98m at 15:58 -> working)
     std::fs::write(
-        data.join("sessions/s-docs.json"),
+        &docs_file,
         json!({
-            "session_id": "s-docs",
+            "session_id": SID_DOCS,
             "cwd": "/private/secret/workspace/docs",
             "state": "working",
             "mission": "update API reference",
@@ -339,25 +358,37 @@ fn full_session_lifecycle_first_ping_two_reminders_answered_and_digest() {
     .unwrap();
     run_once(s0 + 98 * 60);
 
-    // 5. Daily digest at 18:00 with a finished logbook entry + live open session
-    let lb_dir = data.join("logbook/data/2025-12-04");
-    std::fs::create_dir_all(&lb_dir).unwrap();
+    // 5. Another session ends at 16:00: the hook's SessionEnd sets `ended`,
+    // and the agent writes its logbook entry (the real shape, I2).
     std::fs::write(
-        lb_dir.join("s-api.json"),
+        data.join(format!("sessions/{SID_API}.json")),
         json!({
-            "sid": "s-api",
-            "folder": "api",
+            "session_id": SID_API,
             "cwd": "/private/secret/workspace/api",
+            "state": "ended",
+            "ended_reason": "exit",
             "mission": "fix flaky test",
             "mission_guess": "SECRET_API_PROMPT",
             "next": "open the PR",
-            "state": "done",
-            "reason": "ended",
             "started_at": day0 + 3600,
+            "updated_at": day0 + 16 * 3600,
+            "turn_ended_at": day0 + 15 * 3600,
         })
         .to_string(),
     )
     .unwrap();
+    run_once(day0 + 16 * 3600);
+    let entry: Value = serde_json::from_str(
+        &std::fs::read_to_string(data.join(format!("logbook/data/2025-12-04/{SID_API}.json")))
+            .expect("the agent wrote no ended entry"),
+    )
+    .unwrap();
+    assert_eq!(
+        (&entry["state"], &entry["reason"]),
+        (&json!("ended"), &json!("ended"))
+    );
+
+    // 6. Daily digest at 18:00.
     run_once(day0 + 18 * 3600);
     // Running again at 18:05 must NOT send a second digest for the same day.
     run_once(day0 + 18 * 3600 + 300);
@@ -382,6 +413,7 @@ fn full_session_lifecycle_first_ping_two_reminders_answered_and_digest() {
         assert!(!serialized.contains("SECRET_API_PROMPT"));
         assert!(!serialized.contains("/private/secret"));
     }
+    assert_no_sid(&calls);
 
     let first_ts = "1764850000.0001";
     assert_eq!(calls[0].body["channel"], "C0123456789");
@@ -393,10 +425,9 @@ fn full_session_lifecycle_first_ping_two_reminders_answered_and_digest() {
         calls[0].body["blocks"][1]["elements"][0]["text"],
         "In iTerm2 · tab 3"
     );
-    assert_eq!(
-        calls[0].body["blocks"][2]["elements"][0]["text"]["text"],
-        "Mute this session"
-    );
+    // `agent --once` has no Socket Mode connection, so no Mute button (rule 3).
+    assert_eq!(calls[0].body["blocks"].as_array().unwrap().len(), 2);
+    assert!(!calls[0].body.to_string().contains("mute_session"));
 
     assert_eq!(calls[1].body["thread_ts"], first_ts);
     assert_eq!(
@@ -444,9 +475,10 @@ fn full_session_lifecycle_first_ping_two_reminders_answered_and_digest() {
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
         .find(|v| v["kind"] == "slack_posted")
         .expect("slack_posted event");
-    assert_eq!(posted["sid"], "s-docs");
+    assert_eq!(posted["sid"], SID_DOCS);
     assert_eq!(posted["ts"], first_ts);
     assert_eq!(posted["thread_ts"], first_ts);
+    assert!(posted.get("token").is_none(), "no button, no token");
 }
 
 #[test]
@@ -467,10 +499,28 @@ fn socket_mode_mute_button_mutes_session_and_updates_message() {
 
     let now = 1_764_850_000_i64;
     let s0 = now - 600;
+    let mut c = fakes.cmd(&["agent"]);
+    c.env("WATCHKEEPER_NOW", now.to_string())
+        .env("WATCHKEEPER_SLACK_API_BASE", srv.base_url())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let _guard = KillOnDrop(c.spawn().unwrap());
+
+    // The button goes out only once Socket Mode is up: connect first, then
+    // the session starts waiting.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline && !srv.ws_connected.load(Ordering::Relaxed) {
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        srv.ws_connected.load(Ordering::Relaxed),
+        "Socket Mode never connected"
+    );
     std::fs::write(
-        data.join("sessions/s-infra.json"),
+        data.join(format!("sessions/{SID_INFRA}.json")),
         json!({
-            "session_id": "s-infra",
+            "session_id": SID_INFRA,
             "cwd": "/tmp/infra",
             "state": "blocked",
             "mission": "nightly backup",
@@ -482,39 +532,20 @@ fn socket_mode_mute_button_mutes_session_and_updates_message() {
         .to_string(),
     )
     .unwrap();
-
-    let mut c = fakes.cmd(&["agent"]);
-    c.env("WATCHKEEPER_NOW", now.to_string())
-        .env("WATCHKEEPER_SLACK_API_BASE", srv.base_url())
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    let _guard = KillOnDrop(c.spawn().unwrap());
-
-    // Wait for Socket Mode to connect AND first ping to arrive.
     let deadline = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < deadline {
-        if srv.ws_connected.load(Ordering::Relaxed)
-            && srv.calls().iter().any(|c| c.method == "chat.postMessage")
-        {
-            break;
-        }
+    while Instant::now() < deadline && !srv.calls().iter().any(|c| c.method == "chat.postMessage") {
         thread::sleep(Duration::from_millis(20));
     }
-    assert!(
-        srv.ws_connected.load(Ordering::Relaxed),
-        "Socket Mode never connected"
-    );
     let first = srv
         .calls()
         .into_iter()
         .find(|c| c.method == "chat.postMessage")
         .expect("first chat.postMessage");
-    assert!(srv
-        .calls()
-        .iter()
-        .any(|c| c.method == "apps.connections.open"
-            && c.auth == "Bearer xapp-1-A111-222-test-app-token"));
+    let button = &first.body["blocks"][2]["elements"][0];
+    assert_eq!(button["text"]["text"], "Mute this session");
+    assert_eq!(button["action_id"], "mute_session");
+    let token = button["value"].as_str().unwrap().to_string();
+    assert_eq!(token.len(), 32, "an opaque token: {token}");
 
     // Push interactive Mute button click over Socket Mode.
     srv.push_ws(json!({
@@ -530,14 +561,14 @@ fn socket_mode_mute_button_mutes_session_and_updates_message() {
             },
             "actions": [{
                 "action_id": "mute_session",
-                "value": "s-infra"
+                "value": token
             }]
         }
     }));
 
     // Wait for envelope ack, mute file, and chat.update.
     let deadline = Instant::now() + Duration::from_secs(10);
-    let mute_file = data.join("state/muted/s-infra");
+    let mute_file = data.join(format!("state/muted/{SID_INFRA}"));
     while Instant::now() < deadline {
         let acked = srv.acks().iter().any(|a| a["envelope_id"] == "env-mute-1");
         let updated = srv.calls().iter().any(|c| c.method == "chat.update");
@@ -550,26 +581,51 @@ fn socket_mode_mute_button_mutes_session_and_updates_message() {
         srv.acks().iter().any(|a| a["envelope_id"] == "env-mute-1"),
         "missing envelope ack"
     );
-    assert!(mute_file.exists(), "state/muted/s-infra was not created");
-    let upd = srv
-        .calls()
-        .into_iter()
-        .find(|c| c.method == "chat.update")
-        .expect("missing chat.update after mute");
-    assert!(upd.body["blocks"]
+    assert!(mute_file.exists(), "the session was not muted");
+    let calls = srv.calls();
+    let methods: Vec<&str> = calls.iter().map(|c| c.method.as_str()).collect();
+    assert_eq!(
+        methods,
+        ["apps.connections.open", "chat.postMessage", "chat.update"]
+    );
+    assert_eq!(calls[0].auth, "Bearer xapp-1-A111-222-test-app-token");
+    assert_eq!(calls[1].auth, "Bearer xoxb-111-222-test-bot-token");
+    assert_eq!(calls[2].auth, "Bearer xoxb-111-222-test-bot-token");
+    assert_no_sid(&calls);
+    let upd = &calls[2].body;
+    assert_eq!(upd["ts"], "1764850000.0001");
+    assert!(upd["blocks"]
         .as_array()
         .unwrap()
         .iter()
         .all(|b| b["type"] != "actions"));
     assert_eq!(
-        upd.body["blocks"][1]["elements"][0]["text"],
+        upd["blocks"][1]["elements"][0]["text"],
         "🔕 Muted — no more pings for this session."
     );
     let ev_text = std::fs::read_to_string(data.join("events/2025-12-04.jsonl")).unwrap();
     assert!(ev_text.contains("\"kind\":\"muted\"") && ev_text.contains("\"on\":true"));
+    assert!(ev_text.contains(&format!("\"token\":\"{token}\"")));
+
+    // A click with a token this computer never posted mutes nothing.
+    srv.push_ws(json!({
+        "envelope_id": "env-mute-2",
+        "type": "interactive",
+        "payload": {
+            "type": "block_actions",
+            "container": { "message_ts": "1764850000.0009", "channel_id": "C0123456789" },
+            "actions": [{ "action_id": "mute_session", "value": "f".repeat(32) }]
+        }
+    }));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline && !srv.acks().iter().any(|a| a["envelope_id"] == "env-mute-2")
+    {
+        thread::sleep(Duration::from_millis(20));
+    }
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(srv.calls().len(), 3, "an unknown token changed something");
 
     // Reminder step (1m = +60s) must be skipped as muted and never call chat.postMessage again.
-    let count_before = srv.calls().len();
     let out = fakes
         .cmd(&["agent", "--once"])
         .env("WATCHKEEPER_NOW", (now + 60).to_string())
@@ -577,7 +633,7 @@ fn socket_mode_mute_button_mutes_session_and_updates_message() {
         .output()
         .unwrap();
     assert!(out.status.success());
-    assert_eq!(srv.calls().len(), count_before);
+    assert_eq!(srv.calls().len(), 3);
 }
 
 #[test]

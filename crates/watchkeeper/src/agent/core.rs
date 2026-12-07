@@ -19,6 +19,10 @@ use wk_core::{events, logbook, notify, paths, rules, settings};
 const WEEK: i64 = 604_800;
 /// The most bytes read from one session file.
 const MAX_FILE: u64 = 1 << 20;
+/// A failed Slack edit or digest is tried again after this long ...
+pub(crate) const SLACK_RETRY: i64 = 300;
+/// ... at most this many times in all.
+pub(crate) const SLACK_ATTEMPTS: u32 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SlackThread {
@@ -50,12 +54,12 @@ pub enum Effect {
         stamp: i64,
         ended: bool,
     },
-    SlackAnswered {
-        thread: SlackThread,
-    },
+    /// `attempt` counts from 1; a failure settles `failed:<attempt>`.
+    SlackAnswered { thread: SlackThread, attempt: u32 },
     SlackDigest {
         date: String,
         digest_time: String,
+        attempt: u32,
     },
     SlackMuted {
         sid: String,
@@ -352,6 +356,49 @@ fn read_seen(root: &Path, now: i64, watches: &[Watch], since: i64, app_mode: boo
     seen
 }
 
+/// The session a Mute button's token was posted for: a `slack_posted` event
+/// of the last week that carries it. Slack only ever sees the token (rule 4).
+pub(crate) fn sid_for_mute_token(root: &Path, token: &str, now: i64) -> Option<String> {
+    let from = day(now.saturating_sub(WEEK));
+    event_files(root, &from, &day(now))
+        .iter()
+        .rev()
+        .flat_map(|p| lines(p).into_iter().rev())
+        .find(|e| {
+            e.get("kind").and_then(Value::as_str) == Some("slack_posted")
+                && e.get("token").and_then(Value::as_str) == Some(token)
+        })
+        .and_then(|e| e.get("sid").and_then(Value::as_str).map(String::from))
+        .filter(|sid| logbook::safe_id(sid))
+}
+
+/// `failed:<n>` (or the older plain `failed`, one attempt): `n`.
+pub(crate) fn failed_attempts(outcome: &str) -> Option<u32> {
+    match outcome {
+        "failed" => Some(1),
+        o => o.strip_prefix("failed:")?.parse().ok(),
+    }
+}
+
+/// What to do about a Slack step already claimed: try it again (the next
+/// attempt), wait until a retry is due, or nothing (done, or out of tries).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Retry {
+    Now(u32),
+    At(i64),
+    No,
+}
+
+/// `at` and `outcome` of a claim: a failure with tries left retries
+/// `SLACK_RETRY` after it; anything else stays as it is.
+pub(crate) fn retry(at: i64, outcome: Option<&str>, now: i64) -> Retry {
+    match outcome.and_then(failed_attempts) {
+        Some(n) if n < SLACK_ATTEMPTS && now >= at.saturating_add(SLACK_RETRY) => Retry::Now(n + 1),
+        Some(n) if n < SLACK_ATTEMPTS => Retry::At(at.saturating_add(SLACK_RETRY)),
+        _ => Retry::No,
+    }
+}
+
 /// Finds the `slack_posted` thread metadata for `(sid, stamp)` if present.
 pub(crate) fn find_slack_thread(
     root: &Path,
@@ -573,16 +620,43 @@ impl Core {
                 })
                 .collect();
             open_threads.sort_by(|a, b| a.sid.cmp(&b.sid).then(a.stamp.cmp(&b.stamp)));
+            let mut retry_at: Option<i64> = None;
             for t in open_threads {
-                let answered = match watches.iter().find(|w| w.sid == t.sid) {
-                    Some(w) => {
-                        w.stamp != t.stamp || !matches!(w.state.as_str(), "needs-you" | "blocked")
-                    }
-                    None => true,
-                };
-                if answered && take(root, &t.sid, t.stamp, Key::SlackAnswered, now) {
-                    effects.push(Effect::SlackAnswered { thread: t.clone() });
+                let w = watches.iter().find(|w| w.sid == t.sid);
+                let waiting = w.is_some_and(|w| {
+                    w.stamp == t.stamp && matches!(w.state.as_str(), "needs-you" | "blocked")
+                });
+                // A session that ended, or whose file is gone, was not
+                // answered: its thread gets nothing (M6), and nothing is claimed.
+                let answered = w.is_some_and(|w| w.state != "ended");
+                if waiting || !answered {
+                    continue;
                 }
+                let attempt = if take(root, &t.sid, t.stamp, Key::SlackAnswered, now) {
+                    1
+                } else {
+                    let rec = ledger::records(root, &t.sid, t.stamp, now)
+                        .into_iter()
+                        .find(|r| r.key == Key::SlackAnswered);
+                    match rec.map(|r| retry(r.at, r.outcome.as_deref(), now)) {
+                        Some(Retry::Now(n))
+                            if ledger::release(root, &t.sid, t.stamp, Key::SlackAnswered)
+                                .is_ok()
+                                && take(root, &t.sid, t.stamp, Key::SlackAnswered, now) =>
+                        {
+                            n
+                        }
+                        Some(Retry::At(at)) => {
+                            retry_at = Some(retry_at.map_or(at, |r| r.min(at)));
+                            continue;
+                        }
+                        _ => continue,
+                    }
+                };
+                effects.push(Effect::SlackAnswered {
+                    thread: t.clone(),
+                    attempt,
+                });
             }
 
             if steps::channels(&cfg).contains(&Channel::Slack) {
@@ -593,20 +667,29 @@ impl Core {
                         + i64::from(tm.second);
                     let digest_due = (now - into_day) + i64::from(hh) * 3600 + i64::from(mm) * 60;
                     if now < digest_due {
-                        plan.wake_at = Some(plan.wake_at.map_or(digest_due, |w| w.min(digest_due)));
-                    } else if digest_due >= since && claim_digest(root, now) {
-                        effects.push(Effect::SlackDigest {
-                            date: day(now),
-                            digest_time: format!("{hh:02}:{mm:02}"),
-                        });
+                        retry_at = Some(retry_at.map_or(digest_due, |r| r.min(digest_due)));
+                    } else if digest_due >= since {
+                        match claim_digest(root, now) {
+                            Retry::Now(attempt) => effects.push(Effect::SlackDigest {
+                                date: day(now),
+                                digest_time: format!("{hh:02}:{mm:02}"),
+                                attempt,
+                            }),
+                            Retry::At(at) => retry_at = Some(retry_at.map_or(at, |r| r.min(at))),
+                            Retry::No => {}
+                        }
                     }
                 }
+            }
+            if let Some(at) = retry_at {
+                plan.wake_at = Some(plan.wake_at.map_or(at, |w| w.min(at)));
             }
         }
         // 8. housekeeping, once per local day
         let today = day(now);
         if self.housekept.as_deref() != Some(today.as_str()) {
-            housekeep(root, now, &cfg, &watches);
+            let threads: HashSet<(String, i64)> = seen.slack_threads.keys().cloned().collect();
+            housekeep(root, now, &cfg, &watches, &threads);
             self.housekept = Some(today);
         }
         Tick {
@@ -644,28 +727,57 @@ impl Core {
     }
 }
 
-fn claim_digest(root: &Path, now: i64) -> bool {
-    let state = root.join("state");
-    if std::fs::create_dir_all(&state).is_err() {
-        return false;
+/// `state/digest-YYYYMMDD`: today's digest claim. It holds `{at}` while
+/// the send is under way, then `{at} sent`, `{at} empty` or
+/// `{at} failed:<n>` (`effects::settle_digest`).
+pub(crate) fn digest_path(root: &Path, now: i64) -> PathBuf {
+    root.join("state")
+        .join(format!("digest-{}", compact_day(now)))
+}
+
+/// Takes today's digest (`Retry::Now(1)`), or takes it again once a failed
+/// send is due for a retry.
+fn claim_digest(root: &Path, now: i64) -> Retry {
+    if std::fs::create_dir_all(root.join("state")).is_err() {
+        return Retry::No;
     }
-    let path = state.join(format!("digest-{}", compact_day(now)));
-    match std::fs::OpenOptions::new()
+    let path = digest_path(root, now);
+    let fresh = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o644)
-        .open(path)
-    {
+        .open(&path);
+    match fresh {
         Ok(mut f) => {
             let _ = f.write_all(format!("{now}\n").as_bytes());
-            true
+            return Retry::Now(1);
         }
-        Err(_) => false,
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Retry::No,
+        Err(_) => {}
+    }
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut it = text.split_whitespace();
+    let Some(at) = it.next().and_then(|a| a.parse::<i64>().ok()) else {
+        return Retry::No;
+    };
+    match retry(at, it.next(), now) {
+        Retry::Now(n) if std::fs::write(&path, format!("{now}\n")).is_ok() => Retry::Now(n),
+        Retry::Now(_) => Retry::No,
+        other => other,
     }
 }
 
 /// Old events, logbook days, daily counts, digest claims and dead ledger files.
-fn housekeep(root: &Path, now: i64, cfg: &Config, watches: &[Watch]) {
+/// The ledger keeps the claims of a live session's stamp, and those of a
+/// Slack thread of the last week (`threads`): its `sa` claim is all that stops
+/// a second "Answered" while the first is under way or due for a retry.
+fn housekeep(
+    root: &Path,
+    now: i64,
+    cfg: &Config,
+    watches: &[Watch],
+    threads: &HashSet<(String, i64)>,
+) {
     let days = cfg.num("logbook_days", 30);
     // The events dedup reads up to 8 days back (Decision 2).
     events::prune(root, now, days.max(8));
@@ -694,7 +806,10 @@ fn housekeep(root: &Path, now: i64, cfg: &Config, watches: &[Watch]) {
             }
         }
     }
-    let live = |sid: &str, stamp: i64| watches.iter().any(|w| w.sid == sid && w.stamp == stamp);
+    let live = |sid: &str, stamp: i64| {
+        watches.iter().any(|w| w.sid == sid && w.stamp == stamp)
+            || threads.contains(&(sid.to_string(), stamp))
+    };
     ledger::prune(root, &live, std::time::SystemTime::now());
 }
 
@@ -1059,11 +1174,139 @@ mod tests {
             std::fs::write(d.join("state").join(back(n)), "1\n").unwrap();
         }
         std::fs::write(d.join("state/sent-x"), "1\n").unwrap();
-        housekeep(&d, now, &Config::default(), &[]);
+        housekeep(&d, now, &Config::default(), &[], &HashSet::new());
         for (n, kept) in [(0, true), (3, true), (4, false), (9, false)] {
             assert_eq!(d.join("state").join(back(n)).exists(), kept, "{n}");
         }
         assert!(d.join("state/sent-x").exists());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// An app-mode data folder with one Slack thread per `(sid, stamp)`.
+    fn app_root(name: &str, threads: &[(&str, i64)], now: i64) -> PathBuf {
+        let d = tmp(name);
+        std::fs::create_dir_all(d.join("sessions")).unwrap();
+        std::fs::create_dir_all(d.join("state")).unwrap();
+        std::fs::write(d.join("state/agent_since"), "0\n").unwrap();
+        std::fs::write(d.join("config"), "notify=slack\nslack_mode=app\n").unwrap();
+        for (i, (sid, stamp)) in threads.iter().enumerate() {
+            let mut f = Map::new();
+            f.insert("sid".into(), (*sid).into());
+            f.insert("stamp".into(), (*stamp).into());
+            f.insert("channel".into(), "C0123456789".into());
+            f.insert("ts".into(), format!("1764850000.000{i}").into());
+            f.insert("thread_ts".into(), format!("1764850000.000{i}").into());
+            f.insert("folder".into(), "docs".into());
+            f.insert("state".into(), "needs-you".into());
+            f.insert("reason".into(), "question".into());
+            f.insert("token".into(), format!("{i:032x}").into());
+            events::append(&d, now - 60, "slack_posted", f).unwrap();
+        }
+        d
+    }
+
+    fn put(d: &Path, sid: &str, state: &str, stamp: i64) {
+        std::fs::write(
+            d.join("sessions").join(format!("{sid}.json")),
+            json!({"session_id": sid, "cwd": "/u/docs", "state": state,
+                   "updated_at": stamp, "turn_ended_at": stamp})
+            .to_string(),
+        )
+        .unwrap();
+    }
+
+    fn answered(t: &Tick) -> Vec<(String, u32)> {
+        t.effects
+            .iter()
+            .filter_map(|e| match e {
+                Effect::SlackAnswered { thread, attempt } => Some((thread.sid.clone(), *attempt)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn answered_only_on_a_real_answer() {
+        let now = 1_764_850_000;
+        let s0 = now - 600;
+        let d = app_root("answered", &[("s-1", s0), ("s-2", s0), ("s-3", s0)], now);
+        put(&d, "s-1", "working", now - 5); // answered
+        put(&d, "s-2", "ended", now - 5); // left without an answer
+                                          // s-3: its file is gone
+        let mut core = Core::new(d.clone());
+        assert_eq!(answered(&core.tick(now)), [("s-1".to_string(), 1)]);
+        assert!(!ledger::path(&d, "s-2", s0, Key::SlackAnswered).exists());
+        assert!(!ledger::path(&d, "s-3", s0, Key::SlackAnswered).exists());
+        // The first tick's housekeeping keeps the thread's claim: no second post.
+        assert!(ledger::path(&d, "s-1", s0, Key::SlackAnswered).exists());
+        assert!(answered(&core.tick(now + 1)).is_empty());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_failed_answer_is_tried_again_after_five_minutes_three_times_in_all() {
+        let now = 1_764_850_000;
+        let s0 = now - 600;
+        let d = app_root("retry", &[("s-1", s0)], now);
+        put(&d, "s-1", "working", now - 5);
+        let mut core = Core::new(d.clone());
+        assert_eq!(answered(&core.tick(now)), [("s-1".to_string(), 1)]);
+        ledger::settle(&d, "s-1", s0, Key::SlackAnswered, now, "failed:1").unwrap();
+        let t = core.tick(now + 60);
+        assert!(answered(&t).is_empty(), "retried at once");
+        assert!(t.plan.wake_at.is_some_and(|w| w <= now + SLACK_RETRY));
+        assert_eq!(
+            answered(&core.tick(now + SLACK_RETRY)),
+            [("s-1".to_string(), 2)]
+        );
+        ledger::settle(&d, "s-1", s0, Key::SlackAnswered, now, "failed:3").unwrap();
+        assert!(answered(&core.tick(now + 3600)).is_empty(), "a fourth try");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_failed_digest_is_tried_again_after_five_minutes() {
+        let now = 1_764_850_000;
+        let d = app_root("digest", &[], now);
+        // 00:00: due all day, whatever the test's time zone.
+        std::fs::write(
+            d.join("config"),
+            "notify=slack\nslack_mode=app\ndigest=00:00\n",
+        )
+        .unwrap();
+        let digests = |t: &Tick| {
+            t.effects
+                .iter()
+                .filter_map(|e| match e {
+                    Effect::SlackDigest { attempt, .. } => Some(*attempt),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut core = Core::new(d.clone());
+        assert_eq!(digests(&core.tick(now)), [1]);
+        assert!(digests(&core.tick(now + 1)).is_empty(), "claimed once");
+        std::fs::write(digest_path(&d, now), format!("{now} failed:1\n")).unwrap();
+        let t = core.tick(now + 60);
+        assert!(digests(&t).is_empty(), "retried at once");
+        assert!(t.plan.wake_at.is_some_and(|w| w <= now + SLACK_RETRY));
+        assert_eq!(digests(&core.tick(now + SLACK_RETRY)), [2]);
+        std::fs::write(digest_path(&d, now), format!("{now} failed:3\n")).unwrap();
+        assert!(digests(&core.tick(now + 3600)).is_empty(), "a fourth try");
+        std::fs::write(digest_path(&d, now), format!("{now} sent\n")).unwrap();
+        assert!(digests(&core.tick(now + 7200)).is_empty());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_mute_token_names_only_the_session_it_was_posted_for() {
+        let now = 1_764_850_000;
+        let d = app_root("token", &[("s-1", now - 600), ("s-2", now - 600)], now);
+        let t1 = format!("{:032x}", 1);
+        assert_eq!(sid_for_mute_token(&d, &t1, now).as_deref(), Some("s-2"));
+        assert_eq!(sid_for_mute_token(&d, &format!("{:032x}", 7), now), None);
+        // Older than a week: forgotten.
+        assert_eq!(sid_for_mute_token(&d, &t1, now + 8 * 86_400), None);
         std::fs::remove_dir_all(d).unwrap();
     }
 }

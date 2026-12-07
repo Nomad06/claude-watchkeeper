@@ -958,6 +958,7 @@ fn notify_now_send(cx: &EffectCtx, c: &Claimed, now: i64) -> Out {
         state: &c.state,
         reason: c.file.get("reason").and_then(Value::as_str).unwrap_or(""),
         legacy_text: &msg.slack,
+        socket_live: cx.socket_live(),
     };
     let sent = super::effects::send_channels(
         &send_ctx(cx),

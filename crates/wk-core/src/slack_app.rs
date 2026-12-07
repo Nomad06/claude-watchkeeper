@@ -2,7 +2,8 @@
 //! and `docs/design/menubar/n3-slack-messages.html`.
 //!
 //! Privacy invariant: Slack never receives `mission_guess` (first prompt),
-//! transcript text, `question`, full paths (`cwd`), or reply/approve buttons.
+//! transcript text, `question`, full paths (`cwd`), the session id, or
+//! reply/approve buttons. The Mute button's value is an opaque token.
 
 use crate::copy;
 use crate::fmt::{age, clean};
@@ -38,12 +39,14 @@ fn clean_inline_code(s: &str) -> String {
     }
 }
 
+/// The command a permission prompt asks about, if a hook recorded one. Never
+/// a file path: Slack gets folder names only (rule 4).
 fn permission_cmd(file: &Map<String, Value>) -> Option<String> {
     file.get("permission_command")
         .and_then(Value::as_str)
         .or_else(|| {
             file.get("tool_input")
-                .and_then(|v| v.get("command").or_else(|| v.get("file_path")))
+                .and_then(|v| v.get("command"))
                 .and_then(Value::as_str)
         })
         .map(clean_inline_code)
@@ -68,13 +71,13 @@ pub fn header_line(
     minimal: bool,
 ) -> String {
     let (emoji, phrase) = if state == "done" {
-        ("✅", format!("finished after {wait_str}"))
+        ("✅", copy::slack_finished(wait_str))
     } else if is_permission {
-        ("✋", format!("wants to run a command, waiting {wait_str}"))
+        ("✋", copy::slack_permission(wait_str))
     } else if state == "blocked" {
-        ("⛔", format!("blocked, waiting {wait_str}"))
+        ("⛔", copy::slack_blocked(wait_str))
     } else {
-        ("✋", format!("needs you, waiting {wait_str}"))
+        ("✋", copy::slack_needs_you(wait_str))
     };
 
     let mut s = format!("{emoji} *{}*", esc(folder));
@@ -89,14 +92,15 @@ pub fn header_line(
 
     if !minimal && !is_permission {
         if let Some(n) = next.map(esc).filter(|n| !n.is_empty()) {
-            s.push_str("\nNext: ");
+            s.push('\n');
+            s.push_str(copy::SLACK_NEXT);
             s.push_str(&n);
         }
     }
     s
 }
 
-fn mute_actions_block(sid: &str) -> Value {
+fn mute_actions_block(token: &str) -> Value {
     json!({
         "type": "actions",
         "elements": [{
@@ -106,7 +110,7 @@ fn mute_actions_block(sid: &str) -> Value {
                 "text": copy::SLACK_APP_MUTE_BUTTON,
             },
             "action_id": "mute_session",
-            "value": sid,
+            "value": token,
         }]
     })
 }
@@ -131,10 +135,19 @@ fn section_block(text: &str) -> Value {
     })
 }
 
-/// First ping payload (`chat.postMessage`) for needs-you, permission, blocked, or finished.
+/// Whether a first ping for this session file carries the Mute button: a
+/// session that needs you or is blocked, not a permission prompt or a finish.
+pub fn takes_mute_button(file: &Map<String, Value>) -> bool {
+    let state = text(file.get("state")).unwrap_or_default();
+    state != "done" && text(file.get("reason")).as_deref() != Some("permission")
+}
+
+/// First ping payload (`chat.postMessage`) for needs-you, permission, blocked,
+/// or finished. `mute` is the Mute button's token: `None` posts without the
+/// button (rule 3: only while Socket Mode is connected).
 pub fn first_ping_payload(
     channel: &str,
-    sid: &str,
+    mute: Option<&str>,
     file: &Map<String, Value>,
     now: i64,
     minimal: bool,
@@ -189,9 +202,11 @@ pub fn first_ping_payload(
         blocks.push(context_block(copy::SLACK_APP_PERMISSION_CONTEXT));
     } else {
         if let Some(label) = terminal_label(file) {
-            blocks.push(context_block(&format!("In {label}")));
+            blocks.push(context_block(&copy::slack_terminal(&label)));
         }
-        blocks.push(mute_actions_block(sid));
+        if let Some(token) = mute.filter(|_| takes_mute_button(file)) {
+            blocks.push(mute_actions_block(token));
+        }
     }
 
     json!({
@@ -210,11 +225,7 @@ pub fn reminder_payload(
     wait_secs: i64,
     last_reminder_hhmm: Option<&str>,
 ) -> Value {
-    let wait = age(wait_secs.max(0));
-    let text = match last_reminder_hhmm {
-        Some(t) => format!("Still waiting · {wait}. Last reminder at {t}."),
-        None => format!("Still waiting · {wait}."),
-    };
+    let text = copy::slack_reminder(&age(wait_secs.max(0)), last_reminder_hhmm);
     json!({
         "channel": channel,
         "thread_ts": thread_ts,
@@ -261,10 +272,7 @@ pub fn answered_update_payload(
         &age(first_wait_secs.max(0)),
         minimal,
     );
-    let chip = format!(
-        "✓ Answered at {answered_hhmm}, after {}",
-        age(total_wait_secs.max(0))
-    );
+    let chip = copy::slack_answered_chip(answered_hhmm, &age(total_wait_secs.max(0)));
     let blocks = vec![section_block(&main_text), context_block(&chip)];
     json!({
         "channel": channel,
@@ -276,8 +284,7 @@ pub fn answered_update_payload(
 
 /// Thread reply payload (`chat.postMessage`) when a session is answered.
 pub fn answered_thread_payload(channel: &str, thread_ts: &str, total_wait_secs: i64) -> Value {
-    let wait = age(total_wait_secs.max(0));
-    let text = format!("✅ Answered after {wait}. No more pings for this one.");
+    let text = copy::slack_answered_reply(&age(total_wait_secs.max(0)));
     json!({
         "channel": channel,
         "thread_ts": thread_ts,
@@ -327,7 +334,7 @@ pub fn muted_update_payload(
                     minimal,
                 )
             }
-            None => format!("✋ *{}* — muted", esc(folder_fallback)),
+            None => copy::slack_muted_fallback(&esc(folder_fallback)),
         });
 
     let blocks = vec![
@@ -353,15 +360,12 @@ pub fn digest_payload(
     let total = entries.len();
     let open = entries.iter().filter(|e| e.still_open).count();
     let done = total.saturating_sub(open);
-    let noun = if total == 1 { "session" } else { "sessions" };
-    let header = format!(
-        "📓 *Logbook · {}* — {total} {noun}, {done} done, {open} still open",
-        localtime::short_day_date(tm)
-    );
+    let header = copy::slack_digest_header(&localtime::short_day_date(tm), total, done, open);
 
     let mut lines = Vec::with_capacity(entries.len());
     for e in entries {
-        let emoji = if !e.still_open && e.state == "done" {
+        // Not still open: the session finished or ended.
+        let emoji = if !e.still_open {
             "✅"
         } else if e.state == "blocked" {
             "⛔"
@@ -376,19 +380,19 @@ pub fn digest_payload(
                 line.push_str(&mission);
             }
             if e.still_open {
-                line.push_str(" · still open");
+                line.push_str(copy::SLACK_DIGEST_STILL_OPEN);
             } else if let Some(next) = e.next.as_deref().map(esc).filter(|n| !n.is_empty()) {
                 line.push_str(" → ");
                 line.push_str(&next);
             }
         } else if e.still_open {
-            line.push_str(" · still open");
+            line.push_str(copy::SLACK_DIGEST_STILL_OPEN);
         }
         lines.push(line);
     }
 
     let body = lines.join("\n");
-    let footer = format!("Daily summary at {digest_hhmm} · turn it off in Settings › Logbook");
+    let footer = copy::slack_digest_footer(digest_hhmm);
 
     let mut blocks = vec![section_block(&header)];
     if !body.is_empty() {
@@ -439,6 +443,7 @@ mod tests {
     use super::*;
 
     const NOW: i64 = 1_764_858_600;
+    const TOKEN: &str = "0123456789abcdef0123456789abcdef";
 
     fn file_map(v: Value) -> Map<String, Value> {
         v.as_object().unwrap().clone()
@@ -457,7 +462,7 @@ mod tests {
             "updated_at": NOW - 600,
             "terminal": { "label": "iTerm2 · tab 3" }
         }));
-        let p = first_ping_payload("C1234567", "sid-docs", &docs, NOW, false);
+        let p = first_ping_payload("C1234567", Some(TOKEN), &docs, NOW, false);
         let serialized = p.to_string();
         assert!(!serialized.contains("TOP SECRET PROMPT"));
         assert!(!serialized.contains("PRIVATE TRANSCRIPT"));
@@ -475,7 +480,12 @@ mod tests {
             "Mute this session"
         );
         assert_eq!(p["blocks"][2]["elements"][0]["action_id"], "mute_session");
-        assert_eq!(p["blocks"][2]["elements"][0]["value"], "sid-docs");
+        assert_eq!(p["blocks"][2]["elements"][0]["value"], TOKEN);
+
+        // Without a live socket there is no button (rule 3).
+        let no_socket = first_ping_payload("C1234567", None, &docs, NOW, false);
+        assert_eq!(no_socket["blocks"].as_array().unwrap().len(), 2);
+        assert!(!no_socket.to_string().contains("mute_session"));
 
         let blocked = file_map(json!({
             "cwd": "/home/u/infra",
@@ -485,7 +495,7 @@ mod tests {
             "updated_at": NOW - 600,
             "terminal": { "label": "tmux work:3" }
         }));
-        let pb = first_ping_payload("C1234567", "sid-infra", &blocked, NOW, false);
+        let pb = first_ping_payload("C1234567", Some(TOKEN), &blocked, NOW, false);
         assert_eq!(
             pb["blocks"][0]["text"]["text"],
             "⛔ *infra* · nightly backup job — blocked, waiting 10m\nNext: needs S3 write access"
@@ -501,7 +511,7 @@ mod tests {
             "permission_command": "npm run migrate -- --env=staging",
             "updated_at": NOW - 600,
         }));
-        let pp = first_ping_payload("C1234567", "sid-bill", &perm, NOW, false);
+        let pp = first_ping_payload("C1234567", Some(TOKEN), &perm, NOW, false);
         assert_eq!(
             pp["blocks"][0]["text"]["text"],
             "✋ *billing* · upgrade Stripe SDK — wants to run a command, waiting 10m"
@@ -528,7 +538,7 @@ mod tests {
             "started_at": NOW - 3720,
             "updated_at": NOW,
         }));
-        let pd = first_ping_payload("C1234567", "sid-web", &done, NOW, false);
+        let pd = first_ping_payload("C1234567", Some(TOKEN), &done, NOW, false);
         assert_eq!(
             pd["blocks"][0]["text"]["text"],
             "✅ *web-app* · fix login redirect — finished after 1h 2m\nNext: open the PR"
@@ -540,17 +550,34 @@ mod tests {
         assert_eq!(pd["blocks"].as_array().unwrap().len(), 2);
 
         // Minimal mode hides mission, next, and permission command, and escapes <!channel>
-        let min_p = first_ping_payload("C1234567", "sid-docs", &docs, NOW, true);
+        let min_p = first_ping_payload("C1234567", Some(TOKEN), &docs, NOW, true);
         assert_eq!(
             min_p["blocks"][0]["text"]["text"],
             "✋ *docs* — needs you, waiting 10m"
         );
-        let min_perm = first_ping_payload("C1234567", "sid-bill", &perm, NOW, true);
+        let min_perm = first_ping_payload("C1234567", Some(TOKEN), &perm, NOW, true);
         assert_eq!(
             min_perm["blocks"][0]["text"]["text"],
             "✋ *billing* — wants to run a command, waiting 10m"
         );
         assert!(!min_perm.to_string().contains("npm run migrate"));
+    }
+
+    #[test]
+    fn a_permission_prompt_never_sends_a_file_path() {
+        let edit = file_map(json!({
+            "cwd": "/home/u/billing",
+            "state": "needs-you",
+            "reason": "permission",
+            "mission": "upgrade Stripe SDK",
+            "tool_input": { "file_path": "/home/u/billing/src/secret-plan.rs" },
+            "updated_at": NOW - 600,
+        }));
+        let p = first_ping_payload("C1234567", Some(TOKEN), &edit, NOW, false);
+        assert!(!p.to_string().contains("secret-plan"), "{p}");
+        assert!(!p.to_string().contains("/home/u"), "{p}");
+        let blocks = p["blocks"].as_array().unwrap();
+        assert_eq!(blocks.len(), 2, "header and context only: {p}");
     }
 
     #[test]
@@ -633,15 +660,23 @@ mod tests {
                 next: Some("ignored".into()),
                 still_open: true,
             },
+            // An ended session, as the hook and the logbook write it.
+            DigestEntry {
+                folder: "infra".into(),
+                state: "ended".into(),
+                mission: "terraform plan for staging".into(),
+                next: Some("apply after review".into()),
+                still_open: false,
+            },
         ];
         let dig = digest_payload("C1", &tm, "18:00", &entries, false);
         assert_eq!(
             dig["blocks"][0]["text"]["text"],
-            "📓 *Logbook · Fri 4 Dec* — 2 sessions, 1 done, 1 still open"
+            "📓 *Logbook · Fri 4 Dec* — 3 sessions, 2 done, 1 still open"
         );
         assert_eq!(
             dig["blocks"][1]["text"]["text"],
-            "✅ *api* — fix flaky test → open the PR\n⛔ *mobile* — push token refresh · still open"
+            "✅ *api* — fix flaky test → open the PR\n⛔ *mobile* — push token refresh · still open\n✅ *infra* — terraform plan for staging → apply after review"
         );
         assert_eq!(
             dig["blocks"][2]["elements"][0]["text"],
