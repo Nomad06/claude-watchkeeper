@@ -52,16 +52,24 @@ fn demo(kind: &str) -> i32 {
     }
     let root = paths::root();
     let cfg = Config::load(&root);
-    let Some(banners) = notify::demo_banners(kind, cfg.get("notify_sound")) else {
+    let now = wk_core::now();
+    let Some(banners) = notify::demo_banners(kind, cfg.get("notify_sound"), now) else {
         eprintln!(
-            "usage: watchkeeper agent --demo <needs-you|question|permission|blocked|reminder|focus|finished|minimal|several|all>"
+            "usage: watchkeeper agent --demo <{}|all>",
+            notify::DEMO_KINDS.join("|")
         );
         return 1;
     };
+    // The agent posts them all, waits once for the acks, then falls back one
+    // by one (10 s each at most): wait that long, so a slow answer never
+    // makes this run its own fallback too and show each banner twice.
+    let budget = Duration::from_secs(5)
+        + effects::ack_timeout()
+        + Duration::from_secs(10).saturating_mul(banners.len() as u32);
     if let Some(reply) = client::request(
         &root,
         &json!({"id": 1, "op": "demo_notify", "type": kind}),
-        Duration::from_secs(10),
+        budget,
     ) {
         if reply.get("ok").and_then(Value::as_bool) == Some(true) {
             return 0;
@@ -115,6 +123,7 @@ fn once() -> i32 {
         keychain: notify::use_keychain(mac, &|k| std::env::var(k).ok()),
         claude: &claude,
         native: None,
+        banner_jump: None,
     };
     for e in &tick.effects {
         effects::perform(&cx, e, now);
@@ -169,11 +178,27 @@ pub(crate) enum Msg {
     Closed(u64),
     /// A worker finished a deferred op: the reply line for `conn`.
     Reply { conn: u64, line: String },
+    /// A Linux banner's Jump button was clicked for this session.
+    BannerJump(String),
+}
+
+/// The connection of a banner's own request: none, so its reply is dropped
+/// (the listener numbers connections from 1).
+pub(crate) const BANNER_CONN: u64 = 0;
+
+/// A banner's Jump: the `jump` op, as the Mac banner's button sends it.
+pub(crate) fn banner_jump_request(sid: &str) -> Map<String, Value> {
+    let mut m = Map::new();
+    m.insert("op".into(), "jump".into());
+    m.insert("sid".into(), sid.into());
+    m
 }
 
 /// What a worker thread does: a step the tick took, or a deferred op.
 pub(crate) enum Work {
     Effect(Effect, i64),
+    /// The pings of one tick, in order.
+    Pings(Vec<Effect>, i64),
     Job {
         job: ops::Job,
         conn: u64,
@@ -209,6 +234,8 @@ pub(crate) struct AgentState {
     polling: bool,
     poller_gone: bool,
     last_poll: Option<Instant>,
+    /// When the poll whose result is in `agents` was asked for.
+    polled_at: Option<Instant>,
     last_snapshot: Option<Instant>,
     /// The last change to a session file that isn't ended.
     live_changed: Option<Instant>,
@@ -251,6 +278,7 @@ pub(crate) fn serve_loop(root: PathBuf, listener: std::os::unix::net::UnixListen
             polling: false,
             poller_gone: false,
             last_poll: None,
+            polled_at: None,
             last_snapshot: None,
             live_changed: None,
             seen: None,
@@ -287,6 +315,12 @@ fn worker(
         .spawn(move || {
             let run = proc::real_runner();
             let mac = cfg!(target_os = "macos");
+            let banner_jump: effects::BannerJump = {
+                let tx = tx.clone();
+                Arc::new(move |sid| {
+                    let _ = tx.send(Msg::BannerJump(sid));
+                })
+            };
             for work in wrx {
                 let claude = crate::status_cmd::claude_program();
                 let cx = effects::EffectCtx {
@@ -296,9 +330,11 @@ fn worker(
                     keychain: notify::use_keychain(mac, &|k| std::env::var(k).ok()),
                     claude: &claude,
                     native: native.as_deref(),
+                    banner_jump: Some(&banner_jump),
                 };
                 match work {
                     Work::Effect(e, now) => effects::perform(&cx, &e, now),
+                    Work::Pings(list, now) => effects::perform_pings(&cx, &list, now),
                     Work::Job { job, conn, id, now } => {
                         let line = ops::run_job(&cx, &job, &id, now).to_string();
                         if tx.send(Msg::Reply { conn, line }).is_err() {
@@ -365,6 +401,9 @@ impl AgentState {
                 Msg::Changed(at) => changed_at = Some(changed_at.map_or(at, |c| c.min(at))),
                 Msg::Polled(r) => {
                     self.agents = Some(r);
+                    // One poll runs at a time, so `last_poll` is when this
+                    // one was asked for.
+                    self.polled_at = self.last_poll;
                     self.polling = false;
                     polled = true;
                 }
@@ -383,6 +422,7 @@ impl AgentState {
                 }
                 Msg::Closed(conn) => closed.push(conn),
                 Msg::Reply { conn, line } => self.out.send(conn, line, true),
+                Msg::BannerJump(sid) => calls.push((BANNER_CONN, banner_jump_request(&sid))),
             }
         }
 
@@ -392,14 +432,18 @@ impl AgentState {
             self.call(conn, &req, now);
         }
         let tick = self.core.tick(now);
-        for e in tick.effects {
-            let to = match e {
-                Effect::Ping { .. } => &self.sender_tx,
-                Effect::Logbook { .. } => &self.logbook_tx,
-            };
-            // A worker that is gone leaves its claim unsettled; the next
-            // start retries it.
-            let _ = to.send(Work::Effect(e, now));
+        // The tick's pings go together, so the sender can tell when several
+        // fall due at once. A worker that is gone leaves its claims
+        // unsettled; the next start retries them.
+        let (pings, rest): (Vec<Effect>, Vec<Effect>) = tick
+            .effects
+            .into_iter()
+            .partition(|e| matches!(e, Effect::Ping { .. }));
+        if !pings.is_empty() {
+            let _ = self.sender_tx.send(Work::Pings(pings, now));
+        }
+        for e in rest {
+            let _ = self.logbook_tx.send(Work::Effect(e, now));
         }
         self.plan = tick.plan;
         self.note_changes(tick.watches, changed_at);
@@ -509,8 +553,9 @@ impl AgentState {
         wait
     }
 
-    /// Notes when a session file that isn't ended appeared or changed, and broadcasts
-    /// `dismiss_notification` when a waiting session transitions out of needs-you/blocked.
+    /// Notes when a session file that isn't ended appeared or changed, and
+    /// sends `withdraw_notification` when a waiting session stops waiting
+    /// (and for "several at once" when one of its sessions does).
     fn note_changes(&mut self, watches: Vec<Watch>, at: Option<Instant>) {
         let now: Vec<(String, i64, String)> = watches
             .iter()
@@ -531,14 +576,19 @@ impl AgentState {
             .map(|w| w.sid.clone())
             .collect();
         for sid in &self.prev_waiting {
-            if !now_waiting.contains(sid) && !self.subscribers.is_empty() {
-                let msg =
-                    json!({"event": "dismiss_notification", "id": format!("wk.{sid}")}).to_string();
-                for sub in &self.subscribers {
-                    self.out.send(*sub, msg.clone(), false);
-                }
+            if !now_waiting.contains(sid) {
+                self.native.withdraw(&format!("wk.{sid}"));
             }
         }
+        if self.native.several_ended(&now_waiting) {
+            self.native.withdraw(notify::SEVERAL_ID);
+        }
+        let live: HashSet<String> = watches
+            .iter()
+            .filter(|w| w.state != "ended")
+            .map(|w| w.sid.clone())
+            .collect();
+        self.native.forget_gone(&live);
         self.prev_waiting = now_waiting;
         self.seen = Some(now);
         self.watches = watches;
@@ -557,16 +607,13 @@ impl AgentState {
             stale_minutes: sessions::stale_minutes(&env, &cfg),
             read_tail,
         };
-        let mut list = match &self.agents {
-            Some(r) => sessions::build(&inp, r.clone()),
-            None => {
-                let mut l = sessions::build(&inp, Err(problems::claude_cannot_list()));
-                l.problems.clear();
-                l
-            }
-        };
-        wk_core::jump::fill(&mut list, &wk_core::jump::Host::here());
-        list
+        list_from(
+            &inp,
+            self.agents.as_ref(),
+            self.polled_at,
+            Instant::now(),
+            &wk_core::jump::Host::here(),
+        )
     }
 
     /// The status cache and the `state` events, from a fresh poll.
@@ -660,6 +707,33 @@ impl AgentState {
     }
 }
 
+/// The list from the last poll, asked for at `asked`; before the first, the
+/// session files alone, with no problem. `capabilities.jump` agrees with
+/// `jump`: a poll older than `ops::LISTED_FOR` lists nothing (M-3).
+fn list_from(
+    inp: &sessions::Inputs,
+    agents: Option<&Result<Vec<Agent>, Problem>>,
+    asked: Option<Instant>,
+    at: Instant,
+    host: &wk_core::jump::Host,
+) -> List {
+    let mut list = match agents {
+        Some(r) => sessions::build(inp, r.clone()),
+        None => {
+            let mut l = sessions::build(inp, Err(problems::claude_cannot_list()));
+            l.problems.clear();
+            l
+        }
+    };
+    if !ops::poll_fresh(asked, at) {
+        for s in &mut list.sessions {
+            s.listed = false;
+        }
+    }
+    wk_core::jump::fill(&mut list, host);
+    list
+}
+
 /// One pass's subscriber changes: the new subscribers first, then the
 /// closed connections. So a connection that subscribed and closed in the
 /// same pass ends up out, and one that subscribed twice is in once.
@@ -677,6 +751,75 @@ mod tests {
     use super::*;
 
     const S0: i64 = 1_764_847_920;
+
+    /// M-3, fix round 1: the list an old poll gives lists nothing, so the
+    /// methods that need a listing (Terminal.app, and tmux with no recorded
+    /// tty) drop out of `capabilities.jump`. tmux with a tty keeps its check.
+    #[test]
+    fn an_old_poll_lists_nothing() {
+        use wk_core::jump::{Host, Method};
+        let root = std::env::temp_dir().join(format!("wk-agent-list-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("sessions")).unwrap();
+        for (sid, term) in [
+            (
+                "term",
+                r#"{"program": "Apple_Terminal", "tty": "/dev/ttys004"}"#,
+            ),
+            ("pane", r#"{"program": "tmux", "tmux_pane": "%7"}"#),
+            (
+                "ttyd",
+                r#"{"program": "tmux", "tmux_pane": "%8", "tty": "/dev/ttys012"}"#,
+            ),
+        ] {
+            std::fs::write(
+                root.join(format!("sessions/{sid}.json")),
+                format!(r#"{{"state": "needs-you", "terminal": {term}}}"#),
+            )
+            .unwrap();
+        }
+        let inp = sessions::Inputs {
+            root: &root,
+            claude_home: None,
+            now: S0,
+            stale_minutes: 15,
+            read_tail: false,
+        };
+        let polled = Some(wk_core::agents::parse(
+            br#"[{"sessionId": "term", "status": "idle"},
+                 {"sessionId": "pane", "status": "idle"},
+                 {"sessionId": "ttyd", "status": "idle"}]"#,
+        ));
+        let host = Host {
+            mac: true,
+            found: Host::TOOLS.to_vec(),
+            wayland: false,
+            display: false,
+        };
+        let asked = Instant::now();
+        let jump_of = |at: Instant| {
+            let list = list_from(&inp, polled.as_ref(), Some(asked), at, &host);
+            ["term", "pane", "ttyd"].map(|sid| {
+                let s = list.sessions.iter().find(|s| s.sid == sid).unwrap();
+                (s.listed, s.jump)
+            })
+        };
+        let fresh = jump_of(asked + Duration::from_secs(60));
+        assert_eq!(
+            fresh,
+            [
+                (true, Some(Method::Terminal)),
+                (true, Some(Method::Tmux)),
+                (true, Some(Method::Tmux))
+            ]
+        );
+        let old = jump_of(asked + Duration::from_secs(61));
+        assert_eq!(
+            old,
+            [(false, None), (false, None), (false, Some(Method::Tmux))]
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn nap_is_bounded() {

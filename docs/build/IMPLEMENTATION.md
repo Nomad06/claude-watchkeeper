@@ -334,22 +334,24 @@ Each milestone is one branch `m<N>-<slug>` and one PR that can ship on its own. 
 
 | Terminal | How | Needs | From the agent | New tab |
 |----------|-----|-------|----------------|---------|
-| tmux (any emulator, also over SSH) | `tmux [-S socket] switch-client`, `select-window`, `select-pane` with the recorded pane id | `tmux_pane`, `tmux_socket` (when recorded) and `tmux` on `PATH`; the pane's tty must equal the recorded `tty`, else `gone` | The client switches; the window hosting it may stay behind | `tmux new-window -c folder -- claude -r sid` |
+| tmux (any emulator, also over SSH) | `tmux [-S socket] switch-client`, `select-window`, `select-pane` with the recorded pane id | `tmux_pane`, `tmux_socket` (when recorded) and `tmux` on `PATH`; and either a recorded `tty`, which the pane's tty must equal, else `gone`, or, with no `tty` recorded, the sid listed by a good poll | The client switches; the window hosting it may stay behind | `tmux new-window -c folder -- claude -r sid`; tmux expands `-c` as a format, so each `#` in the folder goes as `##` (a literal `#`). A folder that contains `#[` (tmux keeps a `#` run before `[` as it is) or ends in `;` (tmux splits commands there) can't reach tmux literally: `unsupported` |
 | iTerm2 | AppleScript: find the session whose unique id matches, select it, activate | `iterm_session` (the part after the first `:`), macOS, `osascript` | Yes | `unsupported` |
-| Terminal.app | AppleScript: find the tab whose `tty` matches | `tty`, macOS, `osascript`, and the sid listed by a good poll (a reused tty would match someone else's tab) | Yes, once the agent has a good poll that lists the sid | `unsupported` |
-| WezTerm | `wezterm cli activate-pane --pane-id`; on macOS then `open -b` to bring the app to the front | `wezterm_pane`, `wezterm` on `PATH`; the pane's tty must equal the recorded `tty`, else `gone` | Yes | `wezterm cli spawn --cwd folder -- claude -r sid` |
+| Terminal.app | AppleScript: find the tab whose `tty` matches | `tty`, macOS, `osascript`, and the sid listed by a good poll (a reused tty would match someone else's tab) | Yes, while the agent's last good poll, asked for at most 60 s ago, lists the sid | `unsupported` |
+| WezTerm | `wezterm cli activate-pane --pane-id`; on macOS then `open -b` to bring the app to the front | `wezterm_pane`, `wezterm` on `PATH`; and either a recorded `tty`, which the pane's tty must equal, else `gone`, or, with no `tty` recorded, the sid listed by a good poll | Yes | `wezterm cli spawn --cwd folder -- claude -r sid` |
 | kitty | `kitty @ --to socket focus-window --match id:`; on macOS then `open -b` | `kitty_window` and `kitty_listen_on`, `kitty` on `PATH` | Yes | `kitty @ --to socket launch --type=tab` |
 | Ghostty, Warp | Fallback: bring the app to the front (macOS), copy the attach command, say so | nothing | Yes | `unsupported` |
 | VS Code-family terminals, Linux, others | Fallback: copy the attach command and say so. VS Code forks share `TERM_PROGRAM=vscode` with no reliable bundle id, and Linux has no front-app call | nothing | Yes | `unsupported` |
 
 `capabilities.jump` is the first match, from the recorded `terminal`, the platform and the tools on `PATH`, without starting a process:
 
-1. A valid `tmux_pane`: `tmux` if `tmux` is found, else `null`. A session recorded inside tmux never uses its emulator's ids.
+1. A valid `tmux_pane`: `tmux` if `tmux` is found and either a valid `tty` is recorded or the sid is listed by a good poll, else `null`. A session recorded inside tmux never uses its emulator's ids.
 2. `program` is `iTerm.app`, a valid unique id, macOS, `osascript` found: `iterm2`.
 3. `program` is `Apple_Terminal`, a valid `tty`, macOS, `osascript` found, and the sid listed by a good poll: `terminal`.
-4. `program` is `WezTerm`, a valid `wezterm_pane`, `wezterm` found: `wezterm`.
+4. `program` is `WezTerm`, a valid `wezterm_pane`, `wezterm` found, and either a valid `tty` or the sid listed by a good poll: `wezterm`.
 5. A valid `kitty_window` and `kitty_listen_on`, `kitty` found: `kitty`.
 6. Otherwise `null`: the fallback is not a capability, so a menu shows "Copy attach command" there, never "Jump to terminal".
+
+"Listed by a good poll": in the CLI, its own `claude agents` run succeeded and lists the sid. In the agent, the last poll succeeded, lists the sid, and was asked for at most 60 s ago. An older poll can still answer `gone` or `running`, but lists nothing, so the fallback runs.
 
 The fallback names exactly what happened (`app`, `front`, `command`, `copied`). The front app comes from this fixed table, by `open -b`, macOS only, never from a recorded name:
 
@@ -385,7 +387,7 @@ An adapter that fails answers its error and does not fall back:
 | failed | the tool is missing, timed out or returned anything else |
 | running | `open_in_new_tab` only: the session is already running |
 
-`open_in_new_tab` resumes a session that isn't running, in a new tab of the terminal recorded by the most recent session file that has a `terminal`. It never uses AppleScript, and runs a new process by argv without typing into anything. Answers, first that applies: `not_found` (an unsafe sid, or no logbook entry and no session file), `unsupported` (no new-tab method for that terminal), `not_found` (the folder isn't an absolute existing folder), `running`, then run and answer `{ok, method}` or `failed`.
+`open_in_new_tab` resumes a session that isn't running, in a new tab of the terminal recorded by the most recent session file that has a `terminal`. It never uses AppleScript, and runs a new process by argv without typing into anything. Answers, first that applies: `not_found` (an unsafe sid, or no logbook entry and no session file), `unsupported` (no new-tab method for that terminal, or tmux and a folder it can't take literally), `not_found` (the folder isn't an absolute existing folder), `running`, then run and answer `{ok, method}` or `failed`.
 
 AppleScript gets only the unique id or the tty, as an argument.
 

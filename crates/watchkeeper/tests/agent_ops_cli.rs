@@ -385,8 +385,16 @@ fn test_notify_slack_no_link() {
     if cfg!(target_os = "macos") {
         assert!(shown.contains("⚓ Watchkeeper"), "{shown}");
     } else {
+        // Spec §3: app name `Watchkeeper`, then summary and body.
         assert!(
             shown.contains("Watchkeeper") && shown.contains("Notifications are working"),
+            "{shown}"
+        );
+        assert!(shown.starts_with("-a Watchkeeper "), "{shown}");
+        assert!(
+            shown.ends_with(
+                "-- Watchkeeper Notifications are working · Test notification: this is how a waiting session will look.\n"
+            ),
             "{shown}"
         );
     }
@@ -970,6 +978,64 @@ fn jump_tmux_from_the_agent() {
     assert_eq!(snap["sessions"][0]["capabilities"]["jump"], "tmux");
 }
 
+/// RF-18: on Linux the banner of a session that can jump has a Jump button
+/// (`notify-send -A`, when `--help` lists `--action`); a click runs the same
+/// `jump` op as the Mac banner's. The Jump half runs on Linux only (a Mac
+/// shows the app's banners); every platform checks that the ping went out.
+#[test]
+fn linux_banner_jump_runs_the_jump_op() {
+    let a = AgentProc::start_with(Some(NOW), true, |f| {
+        let s = json!({
+            "session_id": "s-1",
+            "cwd": "/home/u/work",
+            "state": "needs-you",
+            "reason": "question",
+            "updated_at": NOW - 600,
+            "turn_ended_at": NOW - 600,
+            "transcript_path": "/nonexistent",
+            "terminal": {"program": "tmux", "tmux_pane": "%3", "tty": "/dev/ttys012", "label": "tmux work:3"}
+        });
+        plant(f, "sessions/s-1.json", &s.to_string());
+        f.set_agents(&json!([{"sessionId": "s-1", "id": "ab12", "cwd": "/home/u/work", "status": "waiting"}]));
+        f.script(
+            "tmux",
+            "case \"$*\" in *display-message*) echo /dev/ttys012;; esac",
+        );
+        f.script(
+            "notify-send",
+            "case \"$1\" in --help) printf '  -A, --action\\n  -p, --print-id\\n  -r, --replace-id\\n'; exit 0;; esac\n\
+             case \"$*\" in *'-A jump=Jump'*) echo 7; echo jump;; esac",
+        );
+    });
+    // Every platform: the ping falls due at the agent's start and is sent
+    // once (on a Mac without the app, through AppleScript).
+    assert!(
+        wait_until(Duration::from_secs(5), || a.fakes().sends() == 1),
+        "sent: {}",
+        a.fakes().sends()
+    );
+    if cfg!(target_os = "macos") {
+        return;
+    }
+    assert!(
+        wait_until(Duration::from_secs(5), || a
+            .fakes()
+            .calls_of("tmux")
+            .iter()
+            .any(|c| c == "switch-client -t %3")),
+        "tmux: {:?}, notify-send: {:?}",
+        a.fakes().calls_of("tmux"),
+        a.fakes().calls_of("notify-send")
+    );
+    let ns = a.fakes().calls_of("notify-send");
+    assert_eq!(ns[0], "--help");
+    assert_eq!(
+        ns[1],
+        "-a Watchkeeper -p -A jump=Jump -h string:x-canonical-private-synchronous:wk.s-1 -- work needs you waiting 10m"
+    );
+    assert_eq!(a.fakes().sends(), 1, "the probe is no send");
+}
+
 #[test]
 fn jump_fallback_from_the_agent() {
     let a = AgentProc::start_with(Some(NOW), true, |f| {
@@ -1130,7 +1196,8 @@ fn jump_never_blocks_the_loop() {
             "cwd": "/home/u/s",
             "state": "needs-you",
             "updated_at": NOW,
-            "terminal": {"program": "tmux", "tmux_pane": "%3"}
+            // A recorded tty: with no poll, tmux needs one (RF-15b).
+            "terminal": {"program": "tmux", "tmux_pane": "%3", "tty": "/dev/ttys012"}
         });
         plant(f, "sessions/s-1.json", &s.to_string());
         f.script("tmux", "sleep 5");
@@ -1335,16 +1402,18 @@ fn native_post_notification_ack_and_fallback() {
             v.get("event") == Some(&json!("post_notification"))
         })
         .expect("expected post_notification");
-    let notif = &ev["notification"];
+    let notif = &ev["post_notification"];
     assert_eq!(notif["id"], "wk.demo-needs-you");
     assert_eq!(notif["thread"], "wk.demo-needs-you");
-    assert_eq!(notif["title"], "docs needs you");
+    // Neutral demo words, never the design's sample data (rule 2).
+    assert_eq!(notif["title"], "demo needs you");
     assert_eq!(notif["category"], "WK_SESSION");
+    assert!(notif["deadline_ms"].as_u64().is_some(), "{notif}");
     sub.send(&json!({"op": "ack", "id": 11, "notification_id": "wk.demo-needs-you"}));
     let ack_reply = sub
         .read_until(Duration::from_secs(3), |v| v.get("id") == Some(&json!(11)))
         .expect("ack reply");
-    assert_eq!(ack_reply["ok"], true);
+    assert_eq!(ack_reply, json!({"id": 11, "ok": true}));
     let demo_reply = req_handle.join().unwrap().unwrap();
     assert_eq!(demo_reply["ok"], true);
     assert!(
@@ -1352,10 +1421,16 @@ fn native_post_notification_ack_and_fallback() {
         "acked native banner must not invoke osascript"
     );
 
-    // 2. Unacked post_notification -> 2s timeout falls back to osascript.
+    // 2. Unacked post_notification -> 2s timeout falls back to osascript;
+    //    the app's late ack is told so, and withdraws its own banner.
     let res = a.request(&json!({"op": "demo_notify", "id": 12, "type": "blocked"}));
     assert_eq!(res["ok"], true);
     assert_eq!(a.fakes().calls_of("osascript").len(), 1);
+    sub.send(&json!({"op": "ack", "id": 15, "notification_id": "wk.demo-blocked"}));
+    let late = sub
+        .read_until(Duration::from_secs(3), |v| v.get("id") == Some(&json!(15)))
+        .expect("late ack reply");
+    assert_eq!(late, json!({"id": 15, "ok": true, "late": true}));
 
     // 3. native_notifications=off -> skips post_notification and calls osascript directly.
     assert_eq!(
@@ -1369,8 +1444,167 @@ fn native_post_notification_ack_and_fallback() {
     assert_eq!(a.fakes().calls_of("osascript").len(), 2);
 }
 
+/// A transcript whose last assistant turn waits on a `Bash` permission prompt.
+#[cfg(target_os = "macos")]
+fn pending_bash(f: &Fakes, name: &str, command: &str) -> PathBuf {
+    let t = f.data().parent().unwrap().join(name);
+    let line = json!({"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": command}}]}});
+    std::fs::write(&t, format!("{line}\n")).unwrap();
+    t
+}
+
+/// I2: the banners the agent composes for real pings carry the spec's words:
+/// a permission prompt's `{cmd}` from the transcript and a reminder's
+/// "Last reminder at {time}" (TZ=UTC). RF-17: two pings that fall due
+/// together show one "several at once" banner instead of one each.
+#[cfg(target_os = "macos")]
 #[test]
-fn dismiss_notification_on_answer() {
+fn real_pings_post_spec_words() {
+    let a = AgentProc::start(Some(NOW));
+    let mut sub = SubConn::subscribe(&a.data());
+    assert_eq!(a.request(&json!({"op": "ack", "id": 0}))["ok"], true);
+    let f = a.fakes();
+    let mut next_id = 100;
+    // The posts after one `changed`, each acked as the app does, until
+    // none comes for a second.
+    let mut posts_after = |sub: &mut SubConn, req: i64| {
+        assert_eq!(a.request(&json!({"op": "changed", "id": req}))["ok"], true);
+        let mut got = Vec::new();
+        let mut wait = Duration::from_secs(5);
+        while let Some(ev) = sub.read_until(wait, |v| {
+            v.get("event") == Some(&json!("post_notification"))
+        }) {
+            let n = ev["post_notification"].clone();
+            sub.send(&json!({"op": "ack", "id": next_id, "notification_id": n["id"]}));
+            next_id += 1;
+            got.push(n);
+            wait = Duration::from_secs(1);
+        }
+        got
+    };
+    let words = |n: &Value| {
+        (
+            n["title"].clone(),
+            n["subtitle"].clone(),
+            n["body"].clone(),
+            n["category"].clone(),
+            n["level"].clone(),
+            n["sound"].clone(),
+        )
+    };
+
+    let t = pending_bash(f, "perm.jsonl", "npm run migrate -- --env=staging");
+    let perm = json!({"session_id": "s-perm", "cwd": "/home/u/billing", "state": "needs-you",
+        "reason": "permission", "mission": "upgrade Stripe SDK", "updated_at": NOW - 600,
+        "notified_at": NOW - 600, "started_at": NOW - 900, "transcript_path": t});
+    plant(f, "sessions/s-perm.json", &perm.to_string());
+    let posts = posts_after(&mut sub, 2);
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert_eq!(posts[0]["id"], "wk.s-perm");
+    assert_eq!(
+        words(&posts[0]),
+        (
+            json!("billing wants to run a command"),
+            json!("npm run migrate -- --env=staging"),
+            json!("upgrade Stripe SDK · waiting 10m"),
+            json!("WK_PERMISSION"),
+            json!("active"),
+            json!("Glass")
+        )
+    );
+    assert_eq!(posts[0]["state"], "needs-you");
+
+    let rem_at = NOW - 1800;
+    let rem = json!({"session_id": "s-rem", "cwd": "/home/u/docs", "state": "needs-you",
+        "reason": "question", "mission": "update API reference",
+        "next": "approve the new endpoint table", "updated_at": rem_at,
+        "turn_ended_at": rem_at, "started_at": rem_at - 600, "transcript_path": "/nonexistent"});
+    plant(f, "sessions/s-rem.json", &rem.to_string());
+    use wk_core::ledger::{self, Key};
+    ledger::claim(&a.data(), "s-rem", rem_at, Key::Step(1), rem_at + 600).unwrap();
+    ledger::settle(
+        &a.data(),
+        "s-rem",
+        rem_at,
+        Key::Step(1),
+        rem_at + 600,
+        "sent:desktop",
+    )
+    .unwrap();
+    let posts = posts_after(&mut sub, 3);
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert_eq!(posts[0]["id"], "wk.s-rem");
+    // Wait began 11:02 UTC; the last step (90m) falls due at 12:32.
+    assert_eq!(
+        words(&posts[0]),
+        (
+            json!("docs is still waiting · 30m"),
+            json!("update API reference"),
+            json!("Last reminder at 12:32"),
+            json!("WK_SESSION"),
+            json!("passive"),
+            Value::Null
+        )
+    );
+
+    // Two sessions fall due in the same tick: one banner, not three.
+    let infra = json!({"session_id": "s-infra", "cwd": "/home/u/infra", "state": "blocked",
+        "mission": "rotate keys", "updated_at": NOW - 900, "turn_ended_at": NOW - 900,
+        "started_at": NOW - 1200, "transcript_path": "/nonexistent"});
+    let site = json!({"session_id": "s-site", "cwd": "/home/u/site", "state": "needs-you",
+        "reason": "question", "mission": "fix the footer", "updated_at": NOW - 600,
+        "turn_ended_at": NOW - 600, "started_at": NOW - 900, "transcript_path": "/nonexistent"});
+    plant(f, "sessions/s-infra.json", &infra.to_string());
+    plant(f, "sessions/s-site.json", &site.to_string());
+    let posts = posts_after(&mut sub, 4);
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert_eq!(posts[0]["id"], "wk.several");
+    assert_eq!(posts[0]["sid"], Value::Null);
+    assert_eq!(
+        words(&posts[0]),
+        (
+            json!("2 sessions need you"),
+            Value::Null,
+            json!("infra 15m · site 10m"),
+            json!("WK_INFO"),
+            json!("active"),
+            Value::Null
+        )
+    );
+    // Each ping still counts as sent.
+    for (sid, stamp) in [("s-infra", NOW - 900), ("s-site", NOW - 600)] {
+        let r = ledger::records(&a.data(), sid, stamp, 0);
+        assert_eq!(r[0].outcome.as_deref(), Some("sent:desktop"), "{sid}");
+    }
+    assert!(a.fakes().calls_of("osascript").is_empty());
+
+    // Answering one of them withdraws its banner and the out-of-date summary.
+    let mut answered = site.clone();
+    answered["state"] = json!("working");
+    answered["updated_at"] = json!(NOW);
+    plant(f, "sessions/s-site.json", &answered.to_string());
+    assert_eq!(a.request(&json!({"op": "changed", "id": 5}))["ok"], true);
+    let mut gone = Vec::new();
+    while gone.len() < 2 {
+        let ev = sub
+            .read_until(Duration::from_secs(3), |v| {
+                v.get("event") == Some(&json!("withdraw_notification"))
+            })
+            .unwrap_or_else(|| panic!("withdrawn so far: {gone:?}"));
+        gone.push(
+            ev["withdraw_notification"]["id"]
+                .as_str()
+                .unwrap()
+                .to_string(),
+        );
+    }
+    gone.sort();
+    assert_eq!(gone, ["wk.s-site", "wk.several"]);
+}
+
+#[test]
+fn withdraw_notification_on_answer() {
     let a = AgentProc::start_with(Some(NOW), true, |f| {
         session(f, "s-1", "needs-you", NOW - 30);
     });
@@ -1380,15 +1614,18 @@ fn dismiss_notification_on_answer() {
         json!({"id": 0, "ok": true})
     );
 
-    // Session transitions from needs-you to working -> dismiss_notification emitted.
+    // Session transitions from needs-you to working -> withdraw_notification (§3).
     session(a.fakes(), "s-1", "working", NOW);
     let _ = a.request(&json!({"op": "changed", "id": 2}));
-    let dismissed = sub
+    let withdrawn = sub
         .read_until(Duration::from_secs(3), |v| {
-            v.get("event") == Some(&json!("dismiss_notification"))
+            v.get("event") == Some(&json!("withdraw_notification"))
         })
-        .expect("expected dismiss_notification");
-    assert_eq!(dismissed["id"], "wk.s-1");
+        .expect("expected withdraw_notification");
+    assert_eq!(
+        withdrawn,
+        json!({"event": "withdraw_notification", "withdraw_notification": {"id": "wk.s-1"}})
+    );
 }
 
 #[test]
@@ -1411,4 +1648,110 @@ fn agent_demo_cli() {
 
     let bad = f.cmd(&["agent", "--demo", "bogus"]).output().unwrap();
     assert_eq!(bad.status.code(), Some(1));
+}
+
+/// I-3: tmux expands `new-window -c` as a format, so a `#` in the folder
+/// goes to tmux as `##`, its literal `#`.
+#[test]
+fn open_in_new_tab_tmux_folder_is_literal() {
+    let folders = ["C#Tools", "#(x)"];
+    let a = AgentProc::start_with(Some(NOW), true, |f| {
+        let tmp = f.data().parent().unwrap().to_path_buf();
+        for (i, name) in folders.iter().enumerate() {
+            let dir = tmp.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            plant(
+                f,
+                &format!("sessions/h-{i}.json"),
+                &json!({
+                    "session_id": format!("h-{i}"),
+                    "cwd": dir,
+                    "state": "ended",
+                    "started_at": NOW - 7200
+                })
+                .to_string(),
+            );
+        }
+        plant(
+            f,
+            "sessions/n-1.json",
+            &json!({
+                "session_id": "n-1",
+                "cwd": "/home/u/n",
+                "state": "working",
+                "started_at": NOW - 60,
+                "terminal": {"program": "tmux", "tmux_pane": "%5"}
+            })
+            .to_string(),
+        );
+    });
+    let tmp = a.data().parent().unwrap().to_path_buf();
+    let claude = a.fakes().fakebin().join("claude");
+    for i in 0..folders.len() {
+        assert_eq!(
+            a.request(&json!({"op": "open_in_new_tab", "id": i, "sid": format!("h-{i}")})),
+            json!({"id": i, "ok": true, "method": "tmux"})
+        );
+    }
+    let (tmp, claude) = (tmp.display(), claude.display());
+    assert_eq!(
+        a.fakes().calls_of("tmux"),
+        [
+            format!("new-window -c {tmp}/C##Tools -- {claude} -r h-0"),
+            format!("new-window -c {tmp}/##(x) -- {claude} -r h-1"),
+        ]
+    );
+}
+
+/// RF-7b: tmux keeps a `#` run before `[` as it is, and splits commands at an
+/// argument that ends in `;`. Such a folder can't reach tmux literally, so the
+/// op answers `unsupported`, with `check` too, and runs nothing.
+#[test]
+fn open_in_new_tab_tmux_refuses_unsafe_folders() {
+    let folders = ["a#[b]", "x;"];
+    let a = AgentProc::start_with(Some(NOW), true, |f| {
+        let tmp = f.data().parent().unwrap().to_path_buf();
+        for (i, name) in folders.iter().enumerate() {
+            let dir = tmp.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            plant(
+                f,
+                &format!("sessions/h-{i}.json"),
+                &json!({
+                    "session_id": format!("h-{i}"),
+                    "cwd": dir,
+                    "state": "ended",
+                    "started_at": NOW - 7200
+                })
+                .to_string(),
+            );
+        }
+        plant(
+            f,
+            "sessions/n-1.json",
+            &json!({
+                "session_id": "n-1",
+                "cwd": "/home/u/n",
+                "state": "working",
+                "started_at": NOW - 60,
+                "terminal": {"program": "tmux", "tmux_pane": "%5"}
+            })
+            .to_string(),
+        );
+    });
+    for (i, name) in folders.iter().enumerate() {
+        for check in [true, false] {
+            assert_eq!(
+                a.request(&json!({
+                    "op": "open_in_new_tab",
+                    "id": i,
+                    "sid": format!("h-{i}"),
+                    "check": check
+                })),
+                json!({"id": i, "ok": false, "error": "unsupported"}),
+                "{name} check={check}"
+            );
+        }
+    }
+    assert!(a.fakes().calls_of("tmux").is_empty());
 }

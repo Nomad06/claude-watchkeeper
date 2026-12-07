@@ -1,0 +1,173 @@
+[
+  {
+    "card": "needs-you",
+    "banner": {
+      "id": "wk.s-docs",
+      "thread": "wk.s-docs",
+      "sid": "s-docs",
+      "title": "docs needs you",
+      "subtitle": "update API reference",
+      "body": "Waiting 10m · Next: approve the new endpoint table",
+      "category": "WK_SESSION",
+      "sound": "Glass",
+      "level": "active",
+      "state": "needs-you",
+      "kind": "needs-you",
+      "wait": 600,
+      "folder": "docs"
+    },
+    "linux_body": "update API reference · waiting 10m"
+  },
+  {
+    "card": "question",
+    "banner": {
+      "id": "wk.s-docs",
+      "thread": "wk.s-docs",
+      "sid": "s-docs",
+      "title": "docs needs you",
+      "subtitle": null,
+      "body": "Deprecate the old endpoints, or remove them?",
+      "category": "WK_SESSION",
+      "sound": "Glass",
+      "level": "active",
+      "state": "needs-you",
+      "kind": "question",
+      "wait": 600,
+      "folder": "docs"
+    },
+    "linux_body": "update API reference · waiting 10m"
+  },
+  {
+    "card": "permission",
+    "banner": {
+      "id": "wk.s-billing",
+      "thread": "wk.s-billing",
+      "sid": "s-billing",
+      "title": "billing wants to run a command",
+      "subtitle": "npm run migrate -- --env=staging",
+      "body": "upgrade Stripe SDK · waiting 10m",
+      "category": "WK_PERMISSION",
+      "sound": "Glass",
+      "level": "active",
+      "state": "needs-you",
+      "kind": "permission",
+      "wait": 600,
+      "folder": "billing"
+    },
+    "linux_body": "upgrade Stripe SDK · waiting 10m"
+  },
+  {
+    "card": "blocked",
+    "banner": {
+      "id": "wk.s-infra",
+      "thread": "wk.s-infra",
+      "sid": "s-infra",
+      "title": "infra is blocked",
+      "subtitle": "nightly backup job",
+      "body": "Waiting 10m · Needs S3 write access",
+      "category": "WK_SESSION",
+      "sound": "Glass",
+      "level": "active",
+      "state": "blocked",
+      "kind": "blocked",
+      "wait": 600,
+      "folder": "infra"
+    },
+    "linux_body": "nightly backup job · waiting 10m"
+  },
+  {
+    "card": "reminder",
+    "banner": {
+      "id": "wk.s-docs",
+      "thread": "wk.s-docs",
+      "sid": "s-docs",
+      "title": "docs is still waiting · 30m",
+      "subtitle": "update API reference",
+      "body": "Last reminder at 15:50",
+      "category": "WK_SESSION",
+      "sound": null,
+      "level": "passive",
+      "state": "needs-you",
+      "kind": "reminder",
+      "wait": 1800,
+      "folder": "docs"
+    },
+    "linux_body": "update API reference · waiting 30m"
+  },
+  {
+    "card": "focus",
+    "banner": {
+      "id": "wk.s-infra",
+      "thread": "wk.s-infra",
+      "sid": "s-infra",
+      "title": "infra has waited 1h 30m",
+      "subtitle": null,
+      "body": "nightly backup job · Needs S3 write access",
+      "category": "WK_SESSION",
+      "sound": "Glass",
+      "level": "time-sensitive",
+      "state": "blocked",
+      "kind": "focus",
+      "wait": 5400,
+      "folder": "infra"
+    },
+    "linux_body": "nightly backup job · waiting 1h 30m"
+  },
+  {
+    "card": "finished",
+    "banner": {
+      "id": "wk.s-web",
+      "thread": "wk.s-web",
+      "sid": "s-web",
+      "title": "web-app finished",
+      "subtitle": "fix login redirect",
+      "body": "Took 1h 2m · Next: open the PR",
+      "category": "WK_FINISHED",
+      "sound": "Glass",
+      "level": "passive",
+      "state": "done",
+      "kind": "finished",
+      "wait": 0,
+      "folder": "web-app"
+    },
+    "linux_body": "fix login redirect · took 1h 2m"
+  },
+  {
+    "card": "minimal",
+    "banner": {
+      "id": "wk.s-docs",
+      "thread": "wk.s-docs",
+      "sid": "s-docs",
+      "title": "docs needs you",
+      "subtitle": null,
+      "body": "Waiting 10m",
+      "category": "WK_SESSION",
+      "sound": "Glass",
+      "level": "active",
+      "state": "needs-you",
+      "kind": "needs-you",
+      "wait": 600,
+      "folder": "docs"
+    },
+    "linux_body": "waiting 10m"
+  },
+  {
+    "card": "several",
+    "banner": {
+      "id": "wk.several",
+      "thread": "wk.several",
+      "sid": null,
+      "title": "3 sessions need you",
+      "subtitle": null,
+      "body": "infra 41m · docs 12m · billing 3m",
+      "category": "WK_INFO",
+      "sound": null,
+      "level": "active",
+      "state": "needs-you",
+      "kind": "several",
+      "wait": 2460,
+      "folder": "infra"
+    },
+    "linux_body": "infra 41m · docs 12m · billing 3m"
+  }
+]

@@ -111,7 +111,7 @@ pub const QUIET_ALL_DAY_UNSET: &str = "no quiet days (e.g. sat,sun)";
 pub const NOTIFY_SOUND_REFUSED: &str =
     "Use a system sound name (letters, digits, . _ - only) or none";
 pub const NOTIFY_SOUND_DESCRIPTION: &str = "Mac banner sound (or none)";
-pub const NATIVE_NOTIFICATIONS_DESCRIPTION: &str = "Mac app banners (auto, on, or off)";
+pub const NATIVE_NOTIFICATIONS_DESCRIPTION: &str = "Mac app banners (auto or off)";
 
 pub fn quiet_all_day_set(days: &str) -> String {
     format!("no pings all day on {days}")
@@ -124,6 +124,18 @@ pub const OP_CANT_SAVE: &str =
 // The test ping (`dispatch.sh test-notify`).
 pub const TEST_TITLE: &str = "⚓ Watchkeeper";
 pub const TEST_BODY: &str = "Test notification: this is how a waiting session will look.";
+/// The test banner through the Mac app.
+pub const TEST_BANNER_TITLE: &str = "Watchkeeper";
+pub const TEST_BANNER_SUBTITLE: &str = "Notifications are working";
+
+// `watchkeeper agent --demo`: neutral example words (the design's sample
+// data stays in the tests, CLAUDE.md rule 2).
+pub const DEMO_FOLDERS: [&str; 3] = ["demo", "demo-2", "demo-3"];
+pub const DEMO_MISSION: &str = "example mission";
+pub const DEMO_NEXT: &str = "example next step";
+pub const DEMO_BLOCKER: &str = "Needs something only you can give";
+pub const DEMO_QUESTION: &str = "Example question from the last reply?";
+pub const DEMO_COMMAND: &str = "echo example";
 pub const TEST_SLACK: &str = "⚓ *Watchkeeper* is connected. You will get a message here when a Claude Code session waits for you.";
 
 pub const JUMP_ITS_TERMINAL: &str = "its terminal";
