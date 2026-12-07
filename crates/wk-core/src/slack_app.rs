@@ -2,7 +2,7 @@
 //! and `docs/design/menubar/n3-slack-messages.html`.
 //!
 //! Privacy invariant: Slack never receives `mission_guess` (first prompt),
-//! transcript text, `question`, full paths (`cwd`), the session id, or
+//! transcript text, `question`, command text, full paths (`cwd`), the session id, or
 //! reply/approve buttons. The Mute button's value is an opaque token.
 
 use crate::copy;
@@ -26,31 +26,6 @@ pub fn esc(s: &str) -> String {
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
-}
-
-fn clean_inline_code(s: &str) -> String {
-    let cleaned = clean(s).replace('`', "'");
-    let count = cleaned.chars().count();
-    if count > 200 {
-        let head: String = cleaned.chars().take(199).collect();
-        format!("{head}…")
-    } else {
-        cleaned
-    }
-}
-
-/// The command a permission prompt asks about, if a hook recorded one. Never
-/// a file path: Slack gets folder names only (rule 4).
-fn permission_cmd(file: &Map<String, Value>) -> Option<String> {
-    file.get("permission_command")
-        .and_then(Value::as_str)
-        .or_else(|| {
-            file.get("tool_input")
-                .and_then(|v| v.get("command"))
-                .and_then(Value::as_str)
-        })
-        .map(clean_inline_code)
-        .filter(|s| !s.is_empty())
 }
 
 fn terminal_label(file: &Map<String, Value>) -> Option<String> {
@@ -194,11 +169,7 @@ pub fn first_ping_payload(
     if state == "done" {
         blocks.push(context_block(copy::SLACK_APP_FINISHED_CONTEXT));
     } else if is_permission {
-        if !minimal {
-            if let Some(cmd) = permission_cmd(file) {
-                blocks.push(section_block(&format!("`{}`", esc(&cmd))));
-            }
-        }
+        // No command text: Slack gets only what rule 4 lists (RF-16).
         blocks.push(context_block(copy::SLACK_APP_PERMISSION_CONTEXT));
     } else {
         if let Some(label) = terminal_label(file) {
@@ -509,6 +480,7 @@ mod tests {
             "reason": "permission",
             "mission": "upgrade Stripe SDK",
             "permission_command": "npm run migrate -- --env=staging",
+            "tool_input": { "command": "rm -rf ./build && make deploy" },
             "updated_at": NOW - 600,
         }));
         let pp = first_ping_payload("C1234567", Some(TOKEN), &perm, NOW, false);
@@ -516,19 +488,15 @@ mod tests {
             pp["blocks"][0]["text"]["text"],
             "✋ *billing* · upgrade Stripe SDK — wants to run a command, waiting 10m"
         );
+        // Slack never carries command text (rule 4, RF-16): header and context only.
+        let sent = pp.to_string();
+        assert!(!sent.contains("npm run migrate"), "{sent}");
+        assert!(!sent.contains("make deploy"), "{sent}");
+        assert_eq!(pp["blocks"].as_array().unwrap().len(), 2, "{pp}");
         assert_eq!(
-            pp["blocks"][1]["text"]["text"],
-            "`npm run migrate -- --env=staging`"
-        );
-        assert_eq!(
-            pp["blocks"][2]["elements"][0]["text"],
+            pp["blocks"][1]["elements"][0]["text"],
             "Permission prompts are answered on your computer, never from Slack."
         );
-        assert!(pp["blocks"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|b| b["type"] != "actions"));
 
         let done = file_map(json!({
             "cwd": "/home/u/web-app",

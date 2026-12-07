@@ -308,6 +308,8 @@ fn full_session_lifecycle_first_ping_two_reminders_answered_and_digest() {
             "mission": "update API reference",
             "next": "approve endpoint table",
             "mission_guess": "SECRET_FIRST_PROMPT",
+            "permission_command": "SECRET_CMD deploy --prod",
+            "tool_input": { "command": "SECRET_TOOL_CMD rm -rf build" },
             "started_at": day0 + 7200,
             "updated_at": s0,
             "turn_ended_at": s0,
@@ -412,6 +414,8 @@ fn full_session_lifecycle_first_ping_two_reminders_answered_and_digest() {
         assert!(!serialized.contains("SECRET_FIRST_PROMPT"));
         assert!(!serialized.contains("SECRET_API_PROMPT"));
         assert!(!serialized.contains("/private/secret"));
+        assert!(!serialized.contains("SECRET_CMD"), "{serialized}");
+        assert!(!serialized.contains("SECRET_TOOL_CMD"), "{serialized}");
     }
     assert_no_sid(&calls);
 
@@ -634,6 +638,75 @@ fn socket_mode_mute_button_mutes_session_and_updates_message() {
         .unwrap();
     assert!(out.status.success());
     assert_eq!(srv.calls().len(), 3);
+}
+
+/// A permission prompt in app mode: Slack gets the header and the "answered
+/// on your computer" context, never the command (rule 4, RF-16).
+#[test]
+fn a_permission_prompt_sends_no_command_text() {
+    let srv = FakeSlackServer::start();
+    let tmp = short_tempdir();
+    let fakes = Fakes::new(tmp.path());
+    let data = fakes.data();
+    std::fs::create_dir_all(data.join("sessions")).unwrap();
+    std::fs::create_dir_all(data.join("state")).unwrap();
+    std::fs::write(data.join("state/agent_since"), "0\n").unwrap();
+    std::fs::write(
+        data.join("config"),
+        "notify=slack\nslack_mode=app\nnotify_steps=10:slack\n",
+    )
+    .unwrap();
+    seed_app_secrets(&data);
+
+    let now = 1_764_850_000_i64;
+    let s0 = now - 600;
+    std::fs::write(
+        data.join(format!("sessions/{SID_API}.json")),
+        json!({
+            "session_id": SID_API,
+            "cwd": "/private/secret/workspace/billing",
+            "state": "needs-you",
+            "reason": "permission",
+            "mission": "upgrade the SDK",
+            "permission_command": "SECRET_CMD migrate --env=staging",
+            "tool_input": { "command": "SECRET_TOOL_CMD curl -d @creds" },
+            "updated_at": s0,
+            "notified_at": s0,
+            "started_at": s0 - 600,
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let out = fakes
+        .cmd(&["agent", "--once"])
+        .env("WATCHKEEPER_NOW", now.to_string())
+        .env("WATCHKEEPER_SLACK_API_BASE", srv.base_url())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let calls = srv.calls();
+    let methods: Vec<&str> = calls.iter().map(|c| c.method.as_str()).collect();
+    assert_eq!(methods, ["chat.postMessage"]);
+    let body = &calls[0].body;
+    let sent = body.to_string();
+    assert!(!sent.contains("SECRET_CMD"), "{sent}");
+    assert!(!sent.contains("SECRET_TOOL_CMD"), "{sent}");
+    assert!(!sent.contains("/private/secret"), "{sent}");
+    assert_no_sid(&calls);
+    assert_eq!(
+        body["blocks"][0]["text"]["text"],
+        "✋ *billing* · upgrade the SDK — wants to run a command, waiting 10m"
+    );
+    assert_eq!(body["blocks"].as_array().unwrap().len(), 2, "{body}");
+    assert_eq!(
+        body["blocks"][1]["elements"][0]["text"],
+        "Permission prompts are answered on your computer, never from Slack."
+    );
 }
 
 #[test]
