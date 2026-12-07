@@ -754,6 +754,18 @@ fn bg_at(buf: &ratatui::buffer::Buffer, needle: &str) -> Color {
 }
 
 #[test]
+fn a_blocked_summary_is_dim_only_when_nothing_blocks() {
+    let mut st = design_state();
+    st.tab = Tab::Logbook;
+    let buf = render_to_buffer(&st, 164, 34, ColorMode::TrueColor);
+    assert_eq!(fg_at(&buf, "nothing"), design_rgb("text_dim"));
+
+    st.logbook_entries[0].summary.as_mut().unwrap().blocked = "waiting on CI access".into();
+    let buf = render_to_buffer(&st, 164, 34, ColorMode::TrueColor);
+    assert_eq!(fg_at(&buf, "waiting on CI access"), design_rgb("text"));
+}
+
+#[test]
 fn truecolor_cells_use_the_design_palette() {
     let st = design_state();
     let buf = render_to_buffer(&st, 164, 34, ColorMode::TrueColor);

@@ -459,7 +459,14 @@ fn render_detail_right(e: &LogbookEntryItem, area: Rect, buf: &mut Buffer, mode:
         lines.push(row("Goal", &sum.goal, tokens::color::TEXT));
         lines.push(row("Done", &sum.done, tokens::color::TEXT));
         lines.push(row("Next", &sum.next, tokens::color::TEXT));
-        lines.push(row("Blocked", &sum.blocked, tokens::color::TEXT_DIM));
+        // Dim only when nothing blocks; a real blocker reads like the rest.
+        let nothing = sum.blocked.trim().eq_ignore_ascii_case("nothing");
+        let blocked_color = if nothing {
+            tokens::color::TEXT_DIM
+        } else {
+            tokens::color::TEXT
+        };
+        lines.push(row("Blocked", &sum.blocked, blocked_color));
     } else {
         // `logbook_summary=basic`: Goal is the mission, Next the next step.
         lines.push(Line::from(Span::styled(
