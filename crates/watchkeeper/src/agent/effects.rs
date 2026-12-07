@@ -143,7 +143,13 @@ pub fn perform(cx: &EffectCtx, e: &Effect, now: i64) {
             ..
         } => ping(cx, sid, *stamp, *key, *level, *minutes, channels, now),
         Effect::Logbook { sid, stamp, ended } => entry(cx, sid, *stamp, *ended, now),
-        Effect::SlackAnswered { thread, attempt } => slack_answered(cx, thread, *attempt, now),
+        Effect::SlackAnswered {
+            thread,
+            attempt,
+            answered_at,
+            edit,
+            reply,
+        } => slack_answered(cx, thread, *attempt, *answered_at, (*edit, *reply), now),
         Effect::SlackDigest {
             date,
             digest_time,
@@ -361,22 +367,31 @@ fn effect_send_ctx<'a>(cx: &'a EffectCtx) -> SendCtx<'a> {
     }
 }
 
-/// Edits the first message and replies in its thread. A failure settles
-/// `failed:<attempt>`; the tick tries again later (`core::retry`).
-fn slack_answered(cx: &EffectCtx, thread: &SlackThread, attempt: u32, now: i64) {
-    let failed = || {
+/// Edits the first message and replies in its thread: the parts in `owed`
+/// (`edit`, `reply`). Each part that fails is owed again: the claim settles
+/// `core::answered_outcome`, and the tick tries again later (`core::retry`).
+/// The chip and the reply show the answer's time and wait, on every try.
+fn slack_answered(
+    cx: &EffectCtx,
+    thread: &SlackThread,
+    attempt: u32,
+    answered_at: i64,
+    owed: (bool, bool),
+    now: i64,
+) {
+    let failed = |edit: bool, reply: bool| {
         let _ = ledger::settle(
             cx.root,
             &thread.sid,
             thread.stamp,
             Key::SlackAnswered,
             now,
-            &format!("failed:{attempt}"),
+            &core::answered_outcome(attempt, answered_at, edit, reply),
         );
     };
     let sc = effect_send_ctx(cx);
     let Some((bot_token, default_channel)) = notify::slack_app_post_creds(&sc) else {
-        failed();
+        failed(owed.0, owed.1);
         return;
     };
     let channel = if thread.channel.is_empty() {
@@ -387,8 +402,8 @@ fn slack_answered(cx: &EffectCtx, thread: &SlackThread, attempt: u32, now: i64) 
     let cfg = Config::load(cx.root);
     let minimal = cfg.get("notify_detail") == Some("minimal");
     let file = read_session(&session_file(cx.root, &thread.sid));
-    let answered_hhmm = localtime::hhmm(&core::local(now));
-    let total_wait = now.saturating_sub(thread.stamp);
+    let answered_hhmm = localtime::hhmm(&core::local(answered_at));
+    let total_wait = answered_at.saturating_sub(thread.stamp);
     let upd = slack_app::answered_update_payload(
         &channel,
         &thread.ts,
@@ -402,9 +417,9 @@ fn slack_answered(cx: &EffectCtx, thread: &SlackThread, attempt: u32, now: i64) 
         minimal,
     );
     let th = slack_app::answered_thread_payload(&channel, &thread.ts, total_wait);
-    let upd_ok = slack::chat_update(&bot_token, &upd).is_ok();
-    let th_ok = slack::chat_post_message(&bot_token, &th).is_ok();
-    if upd_ok || th_ok {
+    let edit_left = owed.0 && slack::chat_update(&bot_token, &upd).is_err();
+    let reply_left = owed.1 && slack::chat_post_message(&bot_token, &th).is_err();
+    if !edit_left && !reply_left {
         let _ = ledger::settle(
             cx.root,
             &thread.sid,
@@ -419,7 +434,7 @@ fn slack_answered(cx: &EffectCtx, thread: &SlackThread, attempt: u32, now: i64) 
         f.insert("ts".into(), thread.ts.as_str().into());
         let _ = events::append(cx.root, now, "slack_answered", f);
     } else {
-        failed();
+        failed(edit_left, reply_left);
     }
 }
 
@@ -932,6 +947,167 @@ mod tests {
             [("infra", "ended", false), ("api", "needs-you", true)],
             "{got:?}"
         );
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// A fake Slack Web API on loopback: records each call; `chat.update`
+    /// answers `ok` only while `update_ok` is set.
+    struct FakeSlack {
+        base: String,
+        calls: Arc<Mutex<Vec<(String, Value)>>>,
+        update_ok: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl FakeSlack {
+        fn start() -> FakeSlack {
+            use std::io::Read;
+            use std::sync::atomic::{AtomicBool, Ordering};
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let base = format!("http://127.0.0.1:{}/api", l.local_addr().unwrap().port());
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let update_ok = Arc::new(AtomicBool::new(false));
+            let (c, u) = (calls.clone(), update_ok.clone());
+            std::thread::spawn(move || {
+                for s in l.incoming() {
+                    let Ok(mut s) = s else { break };
+                    let mut raw = Vec::new();
+                    let mut buf = [0u8; 4096];
+                    let (head, body) = loop {
+                        let n = s.read(&mut buf).unwrap_or(0);
+                        if n == 0 {
+                            break (String::new(), Vec::new());
+                        }
+                        raw.extend_from_slice(&buf[..n]);
+                        let Some(i) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
+                            continue;
+                        };
+                        let head = String::from_utf8_lossy(&raw[..i]).to_string();
+                        let len = head
+                            .lines()
+                            .find_map(|l| {
+                                let (k, v) = l.split_once(':')?;
+                                k.eq_ignore_ascii_case("content-length")
+                                    .then(|| v.trim().parse::<usize>().ok())?
+                            })
+                            .unwrap_or(0);
+                        let mut body = raw[i + 4..].to_vec();
+                        while body.len() < len {
+                            let n = s.read(&mut buf).unwrap_or(0);
+                            if n == 0 {
+                                break;
+                            }
+                            body.extend_from_slice(&buf[..n]);
+                        }
+                        break (head, body);
+                    };
+                    let method = head
+                        .split_whitespace()
+                        .nth(1)
+                        .and_then(|p| p.rsplit('/').next())
+                        .unwrap_or("")
+                        .to_string();
+                    let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                    c.lock().unwrap().push((method.clone(), v));
+                    let reply = if method == "chat.update" && !u.load(Ordering::SeqCst) {
+                        r#"{"ok":false,"error":"message_not_found"}"#.to_string()
+                    } else {
+                        r#"{"ok":true,"ts":"1764850000.0009"}"#.to_string()
+                    };
+                    let _ = s.write_all(
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                            reply.len()
+                        )
+                        .as_bytes(),
+                    );
+                }
+            });
+            FakeSlack {
+                base,
+                calls,
+                update_ok,
+            }
+        }
+
+        fn methods(&self) -> Vec<String> {
+            self.calls
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(m, _)| m.clone())
+                .collect()
+        }
+    }
+
+    #[test]
+    fn a_failed_answered_edit_is_tried_again_alone_with_the_answer_time() {
+        let srv = FakeSlack::start();
+        slack::test_base::set(Some(srv.base.clone()));
+        let now = 1_764_850_000;
+        let s0 = now - 600;
+        let d = tmp("answered-retry");
+        std::fs::create_dir_all(d.join("state")).unwrap();
+        std::fs::create_dir_all(d.join("secrets")).unwrap();
+        std::fs::write(d.join("state/agent_since"), "0\n").unwrap();
+        std::fs::write(d.join("config"), "notify=slack\nslack_mode=app\n").unwrap();
+        std::fs::write(d.join("secrets/slack-bot-token"), "xoxb-test-000000\n").unwrap();
+        std::fs::write(d.join("secrets/slack-channel"), "C0123456789\n").unwrap();
+        let mut f = Map::new();
+        f.insert("sid".into(), "s-1".into());
+        f.insert("stamp".into(), s0.into());
+        f.insert("channel".into(), "C0123456789".into());
+        f.insert("ts".into(), "1764849400.0001".into());
+        f.insert("thread_ts".into(), "1764849400.0001".into());
+        f.insert("folder".into(), "api".into());
+        f.insert("state".into(), "needs-you".into());
+        f.insert("reason".into(), "question".into());
+        f.insert("first_wait".into(), 0.into());
+        events::append(&d, s0, "slack_posted", f).unwrap();
+        // The user answers: the session works again.
+        std::fs::write(
+            d.join("sessions/s-1.json"),
+            json!({"session_id": "s-1", "cwd": "/home/u/api", "state": "working",
+                   "mission": "secret mission", "updated_at": now - 5, "turn_ended_at": s0})
+            .to_string(),
+        )
+        .unwrap();
+        let answered = |t: &core::Tick| -> Vec<Effect> {
+            t.effects
+                .iter()
+                .filter(|e| matches!(e, Effect::SlackAnswered { .. }))
+                .cloned()
+                .collect()
+        };
+        let mut c = core::Core::new(d.clone());
+
+        // The edit fails and the thread reply goes through.
+        let first = answered(&c.tick(now));
+        assert_eq!(first.len(), 1);
+        with(&d, Ok(Vec::new()), |cx| perform(cx, &first[0], now));
+        assert_eq!(srv.methods(), ["chat.update", "chat.postMessage"]);
+        let done = |d: &Path| day_events(d).iter().any(|e| e["kind"] == "slack_answered");
+        assert!(!done(&d), "answered while the edit still failed");
+
+        // Five minutes later only the edit is tried again, and its chip shows
+        // the answer's time and wait, not the retry's.
+        srv.update_ok
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let later = now + core::SLACK_RETRY;
+        let again = answered(&c.tick(later));
+        assert_eq!(again.len(), 1, "the edit was not tried again");
+        with(&d, Ok(Vec::new()), |cx| perform(cx, &again[0], later));
+        assert_eq!(
+            srv.methods(),
+            ["chat.update", "chat.postMessage", "chat.update"]
+        );
+        let edit = srv.calls.lock().unwrap()[2].1.clone();
+        let chip = wk_core::copy::slack_answered_chip(&localtime::hhmm(&core::local(now)), "10m");
+        assert_eq!(edit["blocks"][1]["elements"][0]["text"], chip.as_str());
+        let r = ledger::records(&d, "s-1", s0, later);
+        assert_eq!(r[0].outcome.as_deref(), Some("done"));
+        assert!(done(&d));
+        assert!(answered(&c.tick(later + 600)).is_empty());
+        slack::test_base::set(None);
         std::fs::remove_dir_all(d).unwrap();
     }
 }

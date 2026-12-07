@@ -54,8 +54,16 @@ pub enum Effect {
         stamp: i64,
         ended: bool,
     },
-    /// `attempt` counts from 1; a failure settles `failed:<attempt>`.
-    SlackAnswered { thread: SlackThread, attempt: u32 },
+    /// `attempt` counts from 1. `answered_at` is when the agent first saw the
+    /// answer: the chip and the reply show it on every try. `edit` and `reply`
+    /// are the parts still owed; a failure settles them with `answered_outcome`.
+    SlackAnswered {
+        thread: SlackThread,
+        attempt: u32,
+        answered_at: i64,
+        edit: bool,
+        reply: bool,
+    },
     SlackDigest {
         date: String,
         digest_time: String,
@@ -376,7 +384,31 @@ pub(crate) fn sid_for_mute_token(root: &Path, token: &str, now: i64) -> Option<S
 pub(crate) fn failed_attempts(outcome: &str) -> Option<u32> {
     match outcome {
         "failed" => Some(1),
-        o => o.strip_prefix("failed:")?.parse().ok(),
+        o => o.strip_prefix("failed:")?.split(':').next()?.parse().ok(),
+    }
+}
+
+/// An `sa` claim's outcome after a failed try:
+/// `failed:<attempt>:<answered_at>:<left>`, `left` being the parts still owed
+/// (`edit`, `reply` or `edit+reply`). No spaces: the ledger keeps one word.
+pub(crate) fn answered_outcome(attempt: u32, answered_at: i64, edit: bool, reply: bool) -> String {
+    let left = match (edit, reply) {
+        (true, false) => "edit",
+        (false, true) => "reply",
+        _ => "edit+reply",
+    };
+    format!("failed:{attempt}:{answered_at}:{left}")
+}
+
+/// What a failed `sa` claim still owes: `(answered_at, edit, reply)`. A bare
+/// `failed:<n>` owes both, answered at the claim's `at`.
+pub(crate) fn answer_left(at: i64, outcome: &str) -> (i64, bool, bool) {
+    let mut it = outcome.split(':').skip(2);
+    let answered_at = it.next().and_then(|a| a.parse().ok()).unwrap_or(at);
+    match it.next() {
+        Some("edit") => (answered_at, true, false),
+        Some("reply") => (answered_at, false, true),
+        _ => (answered_at, true, true),
     }
 }
 
@@ -448,25 +480,45 @@ pub(crate) fn taken_level(root: &Path, now: i64, sid: &str, stamp: i64) -> u32 {
         .unwrap_or(0)
 }
 
+/// A claim file that holds `{at}` alone: taken, never settled.
+fn unsettled(p: &Path) -> bool {
+    std::fs::read_to_string(p).is_ok_and(|t| {
+        let t = t.trim();
+        !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit())
+    })
+}
+
 /// At service start, holding the lock (Decision 2): removes the agent's own
-/// claims that never settled (content `{at}` alone) for live sessions, so the
-/// first tick takes those steps again. `dispatch.sh`'s (`{at} bash`) and
-/// settled claims stay. Returns how many went.
+/// claims that never settled (content `{at}` alone), so the first tick takes
+/// them again: the steps of live sessions, every Slack "answered" claim
+/// (`sa`, whatever its stamp) and the daily summaries (`state/digest-*`).
+/// `dispatch.sh`'s (`{at} bash`) and settled claims stay. Returns how many went.
 pub(crate) fn drop_unsettled(root: &Path, now: i64) -> usize {
     let mut n = 0;
     for w in read_watches(root) {
         for r in ledger::records(root, &w.sid, w.stamp, now) {
-            if r.outcome.is_some() {
-                continue;
-            }
             let p = ledger::path(root, &w.sid, w.stamp, r.key);
-            let alone = std::fs::read_to_string(&p).is_ok_and(|t| {
-                let t = t.trim();
-                !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit())
-            });
-            if alone && std::fs::remove_file(&p).is_ok() {
+            if r.outcome.is_none() && unsettled(&p) && std::fs::remove_file(&p).is_ok() {
                 n += 1;
             }
+        }
+    }
+    let claims = |dir: &Path, keep: &dyn Fn(&str) -> bool| -> Vec<PathBuf> {
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_name().to_str().is_some_and(keep))
+            .map(|e| e.path())
+            .collect()
+    };
+    let answered = claims(&root.join("state/pings"), &|name| {
+        !name.starts_with('.') && name.ends_with("@sa")
+    });
+    let digests = claims(&root.join("state"), &|name| name.starts_with("digest-"));
+    for p in answered.into_iter().chain(digests) {
+        if unsettled(&p) && std::fs::remove_file(&p).is_ok() {
+            n += 1;
         }
     }
     n
@@ -632,30 +684,38 @@ impl Core {
                 if waiting || !answered {
                     continue;
                 }
-                let attempt = if take(root, &t.sid, t.stamp, Key::SlackAnswered, now) {
-                    1
-                } else {
-                    let rec = ledger::records(root, &t.sid, t.stamp, now)
-                        .into_iter()
-                        .find(|r| r.key == Key::SlackAnswered);
-                    match rec.map(|r| retry(r.at, r.outcome.as_deref(), now)) {
-                        Some(Retry::Now(n))
-                            if ledger::release(root, &t.sid, t.stamp, Key::SlackAnswered)
-                                .is_ok()
-                                && take(root, &t.sid, t.stamp, Key::SlackAnswered, now) =>
-                        {
-                            n
-                        }
-                        Some(Retry::At(at)) => {
-                            retry_at = Some(retry_at.map_or(at, |r| r.min(at)));
+                let (attempt, (answered_at, edit, reply)) =
+                    if take(root, &t.sid, t.stamp, Key::SlackAnswered, now) {
+                        (1, (now, true, true))
+                    } else {
+                        let Some(rec) = ledger::records(root, &t.sid, t.stamp, now)
+                            .into_iter()
+                            .find(|r| r.key == Key::SlackAnswered)
+                        else {
                             continue;
+                        };
+                        let outcome = rec.outcome.as_deref().unwrap_or("");
+                        match retry(rec.at, rec.outcome.as_deref(), now) {
+                            Retry::Now(n)
+                                if ledger::release(root, &t.sid, t.stamp, Key::SlackAnswered)
+                                    .is_ok()
+                                    && take(root, &t.sid, t.stamp, Key::SlackAnswered, now) =>
+                            {
+                                (n, answer_left(rec.at, outcome))
+                            }
+                            Retry::At(at) => {
+                                retry_at = Some(retry_at.map_or(at, |r| r.min(at)));
+                                continue;
+                            }
+                            _ => continue,
                         }
-                        _ => continue,
-                    }
-                };
+                    };
                 effects.push(Effect::SlackAnswered {
                     thread: t.clone(),
                     attempt,
+                    answered_at,
+                    edit,
+                    reply,
                 });
             }
 
@@ -1219,7 +1279,9 @@ mod tests {
         t.effects
             .iter()
             .filter_map(|e| match e {
-                Effect::SlackAnswered { thread, attempt } => Some((thread.sid.clone(), *attempt)),
+                Effect::SlackAnswered {
+                    thread, attempt, ..
+                } => Some((thread.sid.clone(), *attempt)),
                 _ => None,
             })
             .collect()
@@ -1295,6 +1357,46 @@ mod tests {
         assert!(digests(&core.tick(now + 3600)).is_empty(), "a fourth try");
         std::fs::write(digest_path(&d, now), format!("{now} sent\n")).unwrap();
         assert!(digests(&core.tick(now + 7200)).is_empty());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_kill_mid_send_loses_neither_the_digest_nor_the_answered_edit() {
+        let now = 1_764_850_000;
+        let s0 = now - 600;
+        let d = app_root("killed", &[("s-1", s0)], now);
+        std::fs::write(
+            d.join("config"),
+            "notify=slack\nslack_mode=app\ndigest=00:00\n",
+        )
+        .unwrap();
+        put(&d, "s-1", "working", now - 5);
+        let mut core = Core::new(d.clone());
+        let t = core.tick(now);
+        assert_eq!(answered(&t), [("s-1".to_string(), 1)]);
+        assert!(t
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::SlackDigest { attempt: 1, .. })));
+        // The agent is killed before either send settles. A settled claim
+        // elsewhere must stay as it is.
+        let pings = d.join("state/pings");
+        std::fs::write(pings.join("s-2@400@sa"), "395 done\n").unwrap();
+        std::fs::write(pings.join("s-3@400@sa"), "395 failed:1:390:edit\n").unwrap();
+        drop(core);
+        drop_unsettled(&d, now + 1);
+        assert!(pings.join("s-2@400@sa").exists());
+        assert!(pings.join("s-3@400@sa").exists());
+
+        let mut core = Core::new(d.clone());
+        let t = core.tick(now + 2);
+        assert_eq!(answered(&t), [("s-1".to_string(), 1)], "the edit was lost");
+        assert!(
+            t.effects
+                .iter()
+                .any(|e| matches!(e, Effect::SlackDigest { attempt: 1, .. })),
+            "the day's digest was lost"
+        );
         std::fs::remove_dir_all(d).unwrap();
     }
 
