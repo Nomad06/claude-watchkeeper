@@ -170,4 +170,34 @@ final class PresentationTests: XCTestCase {
         XCTAssertNil(PanelKey.from(keyCode: 49, modifiers: [], characters: " ", typing: true))
         XCTAssertEqual(PanelKey.from(keyCode: 36, modifiers: [], characters: "\r", typing: false), .enter)
     }
+
+    /// Round 1: with a button focused by Tab (Full Keyboard Access), Space and Return press that
+    /// button; the panel takes the rest of its keys as before.
+    func testKeyMapLeavesSpaceAndReturnToAFocusedControl() {
+        for code: UInt16 in [36, 76, 49] {
+            XCTAssertNil(PanelKey.from(keyCode: code, modifiers: [], characters: nil, typing: false, controlFocused: true), "\(code)")
+        }
+        XCTAssertEqual(PanelKey.from(keyCode: 125, modifiers: [], characters: nil, typing: false, controlFocused: true), .down)
+        XCTAssertEqual(PanelKey.from(keyCode: 53, modifiers: [], characters: nil, typing: false, controlFocused: true), .escape)
+        XCTAssertEqual(PanelKey.from(keyCode: 18, modifiers: .command, characters: "1", typing: false, controlFocused: true), .sessionsTab)
+        XCTAssertEqual(PanelKey.from(keyCode: 36, modifiers: [], characters: "\r", typing: false, controlFocused: false), .enter)
+    }
+
+    /// The focus tracker the buttons report to: any focused control counts, and a reset (panel
+    /// opened or closed) forgets them all.
+    @MainActor
+    func testControlFocusTracksFocusedButtons() {
+        let f = ControlFocus()
+        let a = UUID(), b = UUID()
+        XCTAssertFalse(f.any)
+        f.set(a, focused: true)
+        f.set(b, focused: true)
+        f.set(a, focused: false)
+        XCTAssertTrue(f.any, "b still has focus")
+        f.set(b, focused: false)
+        XCTAssertFalse(f.any)
+        f.set(a, focused: true)
+        f.reset()
+        XCTAssertFalse(f.any)
+    }
 }

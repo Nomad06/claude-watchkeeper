@@ -148,6 +148,7 @@ public struct WKButtonStyle: ButtonStyle {
                 )
                 .contentShape(Rectangle())
                 .onHover { hovering = $0 }
+                .reportsFocus()
         }
 
         private var foreground: Color {
@@ -247,5 +248,24 @@ public struct Divider1: View {
 
     public var body: some View {
         Rectangle().fill(Tokens.Colors.divider).frame(height: 1)
+    }
+}
+
+/// Tells `ControlFocus.shared` while the enclosing button has keyboard focus, so the panel
+/// leaves Space and Return to it.
+struct ReportsFocus: ViewModifier {
+    @Environment(\.isFocused) private var focused
+    @State private var id = UUID()
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: focused) { ControlFocus.shared.set(id, focused: $0) }
+            .onDisappear { ControlFocus.shared.set(id, focused: false) }
+    }
+}
+
+extension View {
+    func reportsFocus() -> some View {
+        modifier(ReportsFocus())
     }
 }

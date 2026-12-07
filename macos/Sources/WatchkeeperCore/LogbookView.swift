@@ -31,7 +31,7 @@ struct LogbookView: View {
             Button {
                 Task { await model.shiftLogbookDay(-1) }
             } label: {
-                navIcon(left: true, enabled: true)
+                navIcon(left: true, enabled: true).reportsFocus()
             }
             .buttonStyle(.plain)
             .accessibilityLabel(Copy.previousDay)
@@ -43,7 +43,7 @@ struct LogbookView: View {
             Button {
                 Task { await model.shiftLogbookDay(1) }
             } label: {
-                navIcon(left: false, enabled: !isToday)
+                navIcon(left: false, enabled: !isToday).reportsFocus()
             }
             .buttonStyle(.plain)
             .disabled(isToday)
@@ -253,7 +253,9 @@ struct LogbookView: View {
                 }
                 .buttonStyle(WKButtonStyle(.link, height: nil))
                 Spacer(minLength: 0)
-                Button(Copy.searchDays(Tokens.Shortcuts.searchLogbook)) { model.toggleSearch() }
+                Button { model.toggleSearch() } label: {
+                    Text(Copy.searchDays(Tokens.Shortcuts.searchLogbook)).reportsFocus()
+                }
                     .buttonStyle(.plain)
                     .font(WKFont.ui(Tokens.TypeScale.bodySmall))
                     .foregroundColor(Tokens.Colors.textDim)

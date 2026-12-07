@@ -46,6 +46,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         let maxListHeight = max(160, maxPanelHeight - 220)
 
         let p = ensurePanel()
+        ControlFocus.shared.reset()
         let hosting = FittingHostingView(rootView: PanelView(model: model, maxListHeight: maxListHeight))
         hosting.onSizeChange = { [weak self] in self?.scheduleRefit() }
         p.contentView = hosting
@@ -83,6 +84,7 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     func close() {
         removeMonitors()
+        ControlFocus.shared.reset()
         guard let panel, panel.isVisible else {
             self.panel?.contentView = nil
             onVisibilityChanged?(false)
@@ -165,13 +167,15 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
 
     private func handleKeyDown(_ event: NSEvent) -> Bool {
-        // Don't take keys a text field needs (logbook search).
+        // Don't take keys a text field needs (logbook search), nor Space and Return while a
+        // button has keyboard focus: they press that button.
         let typing = (panel?.firstResponder as? NSTextView) != nil
         guard let key = PanelKey.from(
             keyCode: event.keyCode,
             modifiers: event.modifierFlags,
             characters: event.charactersIgnoringModifiers,
-            typing: typing
+            typing: typing,
+            controlFocused: ControlFocus.shared.any
         ) else { return false }
         switch model.handle(key) {
         case .handled:

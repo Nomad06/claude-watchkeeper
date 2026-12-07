@@ -31,6 +31,7 @@ struct SessionDetailView: View {
                         .foregroundColor(Tokens.Colors.textMuted)
                 }
                 .contentShape(Rectangle())
+                .reportsFocus()
             }
             .buttonStyle(.plain)
             Spacer(minLength: 8)

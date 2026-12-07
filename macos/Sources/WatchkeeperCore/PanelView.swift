@@ -110,6 +110,7 @@ struct PanelHeader: View {
                     } label: {
                         StrokeIcon(IconPaths.sliders, box: 24, size: 15, lineWidth: 2, color: Tokens.Colors.textMuted)
                             .frame(width: Tokens.Sizes.buttonHeightSm, height: Tokens.Sizes.buttonHeightSmall)
+                            .reportsFocus()
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(Copy.settingsLabel)
@@ -149,6 +150,7 @@ struct ChipButtonStyle: ButtonStyle {
             .background(RoundedRectangle(cornerRadius: Tokens.Radii.button).fill(
                 configuration.isPressed ? Tokens.Colors.control : Tokens.Colors.rowSelected
             ))
+            .reportsFocus()
     }
 }
 
@@ -183,6 +185,7 @@ struct TabsView: View {
                 .frame(height: Tokens.Sizes.buttonHeightSmall)
                 .background(RoundedRectangle(cornerRadius: Tokens.Radii.button).fill(active ? Tokens.Colors.control : .clear))
                 .contentShape(Rectangle())
+                .reportsFocus()
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(active ? .isSelected : [])
@@ -408,7 +411,7 @@ struct WaitingRowView: View {
                         Button(moreTitle(m)) { model.perform(m, on: s) }
                     }
                 } label: {
-                    moreFace
+                    moreFace.reportsFocus()
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
