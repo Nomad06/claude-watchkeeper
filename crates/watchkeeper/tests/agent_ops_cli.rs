@@ -1476,7 +1476,11 @@ fn until_osascript(a: &AgentProc, from: Instant) -> Duration {
 #[cfg(target_os = "macos")]
 #[test]
 fn a_subscriber_without_banners_costs_no_ack_wait() {
-    let a = AgentProc::start(Some(NOW));
+    // A 6 s ack wait: without the fix the banner comes after 6 s, so the
+    // 3 s bound below fails it while leaving a loaded machine room.
+    let a = AgentProc::start_with(Some(NOW), true, |f| {
+        f.set_env("WATCHKEEPER_ACK_TIMEOUT_MS", "6000")
+    });
     let mut tui = SubConn::subscribe_with(
         &a.data(),
         &json!({"op": "subscribe", "id": 1, "banners": false}),
@@ -1487,8 +1491,8 @@ fn a_subscriber_without_banners_costs_no_ack_wait() {
     ping_due_now(&a, "s-site");
     let took = until_osascript(&a, t0);
     assert!(
-        took < Duration::from_millis(1500),
-        "the AppleScript banner waited {took:?} (the ack wait is 2 s)"
+        took < Duration::from_millis(3000),
+        "the AppleScript banner waited {took:?} (the ack wait is 6 s here)"
     );
     assert_eq!(a.fakes().calls_of("osascript").len(), 1);
     assert_eq!(
