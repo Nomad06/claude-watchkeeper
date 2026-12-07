@@ -611,3 +611,98 @@ fn logbook_fixture_uses_the_design_day() {
     assert!(text.contains("Fri 4 Dec · today"), "{text}");
     assert!(text.contains("logbook/2026-12-04.md"), "{text}");
 }
+
+/// `docs/design/tokens.json` → `terminal.color.<name>.hex`, as a TrueColor cell colour.
+fn design_rgb(name: &str) -> Color {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/design/tokens.json");
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let hex = json["terminal"]["color"][name]["hex"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no terminal.color.{name}.hex in tokens.json"));
+    let v = u32::from_str_radix(hex.trim_start_matches('#'), 16).unwrap();
+    Color::Rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
+}
+
+/// The first cell of `needle` on screen, by cell column (one cell per char).
+fn find_cell(buf: &ratatui::buffer::Buffer, needle: &str) -> (u16, u16) {
+    for y in 0..buf.area.height {
+        let row: Vec<String> = (0..buf.area.width)
+            .map(|x| buf.cell((x, y)).unwrap().symbol().to_string())
+            .collect();
+        let line: String = row.concat();
+        if let Some(byte) = line.find(needle) {
+            let mut col = 0usize;
+            let mut acc = 0usize;
+            for (i, sym) in row.iter().enumerate() {
+                if acc >= byte {
+                    col = i;
+                    break;
+                }
+                acc += sym.len();
+            }
+            return (col as u16, y);
+        }
+    }
+    panic!("{needle:?} not on screen");
+}
+
+fn fg_at(buf: &ratatui::buffer::Buffer, needle: &str) -> Color {
+    let (x, y) = find_cell(buf, needle);
+    buf.cell((x, y)).unwrap().fg
+}
+
+fn bg_at(buf: &ratatui::buffer::Buffer, needle: &str) -> Color {
+    let (x, y) = find_cell(buf, needle);
+    buf.cell((x, y)).unwrap().bg
+}
+
+#[test]
+fn truecolor_cells_use_the_design_palette() {
+    let st = design_state();
+    let buf = render_to_buffer(&st, 164, 34, ColorMode::TrueColor);
+
+    // Bars and background.
+    assert_eq!(bg_at(&buf, " watchkeeper"), design_rgb("tab_bar"));
+    assert_eq!(fg_at(&buf, "watchkeeper"), design_rgb("accent"));
+    assert_eq!(bg_at(&buf, "1 Watch"), design_rgb("accent"));
+    assert_eq!(fg_at(&buf, "1 Watch"), design_rgb("background"));
+    assert_eq!(fg_at(&buf, "2 Logbook"), design_rgb("text_muted"));
+    assert_eq!(buf.cell((0, 20)).unwrap().bg, design_rgb("background"));
+    let last = buf.area.height - 1;
+    assert_eq!(buf.cell((0, last)).unwrap().bg, design_rgb("bar"));
+
+    // Table header band: inverse text.
+    assert_eq!(bg_at(&buf, "STATE"), design_rgb("text"));
+    assert_eq!(fg_at(&buf, "STATE"), design_rgb("background"));
+
+    // The selected row and its marker.
+    assert_eq!(fg_at(&buf, "▶"), design_rgb("accent"));
+    assert_eq!(bg_at(&buf, "▶"), design_rgb("selection"));
+    assert_eq!(bg_at(&buf, "update API reference"), design_rgb("selection"));
+    assert_eq!(bg_at(&buf, "upgrade Stripe SDK"), design_rgb("background"));
+
+    // State words, the stale age, the group rule.
+    assert_eq!(fg_at(&buf, "▲ NEEDS YOU"), design_rgb("needs_you"));
+    assert_eq!(fg_at(&buf, "■ BLOCKED"), design_rgb("blocked"));
+    assert_eq!(fg_at(&buf, "✓ DONE"), design_rgb("done"));
+    assert_eq!(fg_at(&buf, "○ IDLE"), design_rgb("idle"));
+    assert_eq!(fg_at(&buf, "● WORKING"), design_rgb("working"));
+    assert_eq!(fg_at(&buf, "~41m"), design_rgb("stale"));
+    assert_eq!(fg_at(&buf, "permission?"), design_rgb("needs_you"));
+    assert_eq!(fg_at(&buf, "╌"), design_rgb("border"));
+
+    // Session screen: the split state-history bar.
+    let mut detail = design_state();
+    detail.open_sid = Some(detail.data.sessions[0].sid.clone());
+    detail.detail_sid = detail.data.sessions[0].sid.clone();
+    let dbuf = render_to_buffer(&detail, 164, 34, ColorMode::TrueColor);
+    let (x, y) = find_cell(&dbuf, "█");
+    assert_eq!(dbuf.cell((x, y)).unwrap().fg, design_rgb("working"));
+    let mut xe = x;
+    while dbuf.cell((xe + 1, y)).unwrap().symbol() == "█" {
+        xe += 1;
+    }
+    assert_eq!(dbuf.cell((xe, y)).unwrap().fg, design_rgb("needs_you"));
+    assert_eq!(fg_at(&dbuf, "┌"), design_rgb("border"));
+}
