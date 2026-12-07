@@ -24,8 +24,8 @@ const DEFAULT_API_BASE: &str = "https://slack.com/api";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const IO_TIMEOUT: Duration = Duration::from_secs(15);
 /// Each read of the Socket Mode handshake (TLS and the HTTP upgrade) waits at
-/// most this long; the handshake as a whole gets `IO_TIMEOUT`.
-const HANDSHAKE_READ: Duration = Duration::from_secs(1);
+/// most this long, then the handshake resumes; as a whole it gets `IO_TIMEOUT`.
+const HANDSHAKE_READ: Duration = Duration::from_millis(500);
 /// Once connected, a read waits at most this long, so the thread sees its stop
 /// and recheck flags about once a second.
 const WS_POLL_TIMEOUT: Duration = Duration::from_secs(1);
@@ -75,9 +75,10 @@ pub(crate) struct Api {
 }
 
 impl Api {
-    /// From `WATCHKEEPER_SLACK_API_BASE`, else `https://slack.com/api`.
+    /// From `WATCHKEEPER_SLACK_API_BASE`, else `https://slack.com/api`. In this
+    /// crate's unit tests: the thread's `test_base`, else a dead loopback port.
     pub fn from_env() -> Result<Api, String> {
-        Self::from_override(std::env::var("WATCHKEEPER_SLACK_API_BASE").ok().as_deref())
+        Self::from_override(env_base().as_deref())
     }
 
     /// An override that doesn't name a loopback host is an error: falling back
@@ -98,6 +99,37 @@ impl Api {
             base,
             loopback: true,
         })
+    }
+}
+
+#[cfg(not(test))]
+fn env_base() -> Option<String> {
+    std::env::var("WATCHKEEPER_SLACK_API_BASE").ok()
+}
+
+/// Unit tests never read the environment: a test that sends reaches its own
+/// fake (`test_base::set`) or nothing (rule 8).
+#[cfg(test)]
+fn env_base() -> Option<String> {
+    Some(test_base::get().unwrap_or_else(|| "http://127.0.0.1:9/api".into()))
+}
+
+#[cfg(test)]
+pub(crate) mod test_base {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static BASE: RefCell<Option<String>> = const { RefCell::new(None) };
+    }
+
+    /// Points this thread's Slack calls at a fake on loopback (`None`: the
+    /// dead default).
+    pub(crate) fn set(base: Option<String>) {
+        BASE.with(|b| *b.borrow_mut() = base);
+    }
+
+    pub(crate) fn get() -> Option<String> {
+        BASE.with(|b| b.borrow().clone())
     }
 }
 
@@ -730,6 +762,13 @@ mod tests {
         let stop = AtomicBool::new(false);
         let ws = ws_connect(&format!("ws://127.0.0.1:{port}/link"), true, &stop);
         let ws = ws.expect("the handshake gave up before the slow reply");
+        // Distinct values, so the check below proves the switch to the poll
+        // timeout once connected.
+        assert_ne!(HANDSHAKE_READ, WS_POLL_TIMEOUT);
+        assert!(
+            HANDSHAKE_READ < Duration::from_millis(1500),
+            "the reply must outlast a read"
+        );
         match ws.get_ref() {
             MaybeTls::Plain(s) => assert_eq!(s.read_timeout().unwrap(), Some(WS_POLL_TIMEOUT)),
             MaybeTls::Tls(_) => panic!("plain loopback expected"),
@@ -800,6 +839,17 @@ mod tests {
         let b = mute_token().unwrap();
         assert!(valid_mute_token(&a) && valid_mute_token(&b));
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn unit_tests_never_default_to_slack_com() {
+        // No WATCHKEEPER_SLACK_API_BASE here: a unit test that sends still
+        // reaches only a dead loopback port (rule 8).
+        test_base::set(None);
+        let api = Api::from_env().unwrap();
+        assert_eq!(api.base, "http://127.0.0.1:9/api");
+        assert!(api.loopback);
+        assert!(chat_update("xoxb-test-000000", &json!({})).is_err());
     }
 
     #[test]
