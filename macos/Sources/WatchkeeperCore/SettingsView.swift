@@ -192,10 +192,10 @@ public struct SettingsView: View {
                 }
                 WKPillToggle(isOn: settings.desktopEnabled, label: "Mac notifications") { next in
                     settings.desktopEnabled = next
-                    Task { await settings.saveNotifyChannels() }
+                    Task { await settings.saveNotifyChannels(changed: "desktop") }
                 }
             }
-            fieldError("notify_sound", "test_desktop")
+            fieldError("notify.desktop", "notify_sound", "test_desktop")
 
             Divider().overlay(Tokens.Colors.divider)
 
@@ -215,10 +215,10 @@ public struct SettingsView: View {
                 }
                 WKPillToggle(isOn: settings.slackEnabled, label: "Slack") { next in
                     settings.slackEnabled = next
-                    Task { await settings.saveNotifyChannels() }
+                    Task { await settings.saveNotifyChannels(changed: "slack") }
                 }
             }
-            fieldError("notify", "test_slack")
+            fieldError("notify.slack", "test_slack")
         }
     }
 

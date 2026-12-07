@@ -356,9 +356,11 @@ public final class SettingsModel: ObservableObject {
 
     /// Saves one key through the agent. A refused value shows its words next
     /// to the control and the control goes back to the stored value.
+    /// `errorKey` names the control when several share one key (`notify`).
     @discardableResult
-    public func setSetting(_ key: String, _ value: String) async -> Bool {
-        fieldErrors[key] = nil
+    public func setSetting(_ key: String, _ value: String, errorKey: String? = nil) async -> Bool {
+        let errKey = errorKey ?? key
+        fieldErrors[errKey] = nil
         statusNotice = nil
         guard let client else {
             updateLocalSetting(key: key, value: value)
@@ -371,9 +373,9 @@ public final class SettingsModel: ObservableObject {
             await appModel?.loadSnapshot()
             return true
         } catch AgentClientError.serverError(_, let msg) {
-            fieldErrors[key] = msg ?? SettingsWords.cantSave
+            fieldErrors[errKey] = msg ?? SettingsWords.cantSave
         } catch {
-            fieldErrors[key] = SettingsWords.cantSave
+            fieldErrors[errKey] = SettingsWords.cantSave
         }
         revertToStored()
         return false
@@ -391,11 +393,19 @@ public final class SettingsModel: ObservableObject {
         }
     }
 
-    public func saveNotifyChannels() async {
+    /// Saves the Mac and Slack toggles (one key, `notify`); a refusal shows
+    /// under the toggle that `changed` (`desktop` or `slack`).
+    public func saveNotifyChannels(changed: String) async {
         var chs: [String] = []
         if desktopEnabled { chs.append("desktop") }
         if slackEnabled { chs.append("slack") }
-        await setSetting("notify", chs.isEmpty ? "none" : chs.joined(separator: ","))
+        fieldErrors["notify.desktop"] = nil
+        fieldErrors["notify.slack"] = nil
+        await setSetting(
+            "notify",
+            chs.isEmpty ? "none" : chs.joined(separator: ","),
+            errorKey: "notify.\(changed)"
+        )
     }
 
     public func saveTriggers() async {

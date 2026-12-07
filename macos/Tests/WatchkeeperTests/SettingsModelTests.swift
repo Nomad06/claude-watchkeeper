@@ -107,6 +107,25 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(model.dailyMax, 21)
     }
 
+    /// Mac and Slack share the `notify` key; a refusal shows under the
+    /// toggle that was used, not under the other row.
+    func testChannelErrorsShowUnderTheToggleThatWasUsed() async {
+        let transport = MockSettingsTransport()
+        let (model, _) = await loaded(transport)
+        transport.refuse["notify"] = "Keep Mac or Slack on"
+        model.desktopEnabled = false
+        await model.saveNotifyChannels(changed: "desktop")
+        XCTAssertEqual(model.fieldErrors["notify.desktop"], "Keep Mac or Slack on")
+        XCTAssertNil(model.fieldErrors["notify.slack"])
+        XCTAssertNil(model.fieldErrors["notify"])
+        XCTAssertTrue(model.desktopEnabled, "the refused change does not stay")
+
+        model.slackEnabled.toggle()
+        await model.saveNotifyChannels(changed: "slack")
+        XCTAssertEqual(model.fieldErrors["notify.slack"], "Keep Mac or Slack on")
+        XCTAssertNil(model.fieldErrors["notify.desktop"], "one try, one error")
+    }
+
     func testNoTriggerLeftIsRefusedWithoutSaving() async {
         let transport = MockSettingsTransport()
         let (model, _) = await loaded(transport)
