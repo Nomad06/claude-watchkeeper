@@ -271,10 +271,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(m.screen, .detail(sid: F.docs.sid), "back where it was once the agent answers")
         m.apply(.connected(false))
 
-        var opened = 0
-        m.onOpenSettings = { _ in opened += 1 }
-        XCTAssertEqual(m.handle(.settings), .handled)
-        XCTAssertEqual(opened, 1, "Settings… opens the settings window")
+        XCTAssertEqual(m.handle(.settings), .ignored, "the settings window needs the agent")
         XCTAssertEqual(m.cards, [.agentDown])
         // A notice opened before the agent went down still closes with Esc.
         m.showNotice(.slack)
@@ -285,6 +282,27 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(t.calls, [], "nothing sent to the agent")
         XCTAssertEqual(pb.copied, [])
         XCTAssertEqual(sys.terminals.count, 0)
+    }
+
+    /// Rule 3: the settings window loads and saves through the agent, so while the agent is down
+    /// nothing offers it (right-click Settings…, the sliders button, ⌘,, Change hours); once the
+    /// agent answers again, all of them open it.
+    func testSettingsIsOfferedOnlyWhileTheAgentAnswers() {
+        let m = F.m5Quiet()
+        var opened: [SettingsSection?] = []
+        m.onOpenSettings = { opened.append($0) }
+        m.apply(.connected(false))
+        XCTAssertFalse(m.canOpenSettings, "right-click Settings… and the sliders button are off")
+        XCTAssertEqual(m.handle(.settings), .ignored)
+        m.openSettings()
+        m.changeQuietHours()
+        XCTAssertEqual(opened, [], "no window while the agent is down")
+
+        m.apply(.connected(true))
+        XCTAssertTrue(m.canOpenSettings)
+        XCTAssertEqual(m.handle(.settings), .handled)
+        m.changeQuietHours()
+        XCTAssertEqual(opened, [nil, .notifications])
     }
 
     /// Esc on the Logbook never clears a Settings notice the Logbook doesn't show.

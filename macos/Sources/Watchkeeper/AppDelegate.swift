@@ -117,7 +117,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func showContextMenu() {
         let menu = NSMenu()
         menu.delegate = self
-        // Items are enabled by hand (Pause needs the agent); AppKit would enable them all again.
+        // Items are enabled by hand (Pause and Settings… need the agent); AppKit would enable them
+        // all again.
         menu.autoenablesItems = false
 
         let pauseItem = model.isPaused
@@ -133,6 +134,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let settingsItem = NSMenuItem(title: Copy.menuSettings, action: #selector(menuOpenSettings), keyEquivalent: ",")
         settingsItem.target = self
+        settingsItem.isEnabled = model.canOpenSettings
         menu.addItem(settingsItem)
 
         menu.addItem(.separator())
@@ -165,7 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func menuOpenSettings() {
-        openSettingsWindow(section: nil)
+        model.openSettings()
     }
 
     @objc private func menuToggleLoginItem() {

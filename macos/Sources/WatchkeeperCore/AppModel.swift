@@ -312,8 +312,15 @@ public final class AppModel: ObservableObject {
         }
     }
 
-    /// Settings…: the settings window (`n1`), opened by the app.
+    /// The settings window loads and saves through the agent, so it is offered only while the
+    /// agent answers (rule 3): right-click Settings…, the sliders button, ⌘, and Change hours.
+    public var canOpenSettings: Bool {
+        agentReachable
+    }
+
+    /// Settings…: the settings window (`n1`), opened by the app; nothing while the agent is down.
     public func openSettings(_ section: SettingsSection? = nil) {
+        guard canOpenSettings else { return }
         onOpenSettings?(section)
     }
 
@@ -579,12 +586,10 @@ public final class AppModel: ObservableObject {
     /// Every key the panel handles (`m2`–`m5`). The panel maps events to `PanelKey` and closes
     /// itself on `.closePanel`.
     public func handle(_ key: PanelKey) -> KeyResult {
-        // Agent down: the panel shows only the agent-down card, so only Settings… and Esc work.
+        // Agent down: the panel shows only the agent-down card, so only Esc works (the settings
+        // window needs the agent too).
         if !agentReachable {
             switch key {
-            case .settings:
-                openSettings()
-                return .handled
             case .escape:
                 if notice != nil {
                     notice = nil
