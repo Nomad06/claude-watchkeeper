@@ -505,7 +505,12 @@ pub fn test_banner(sound: Option<&str>) -> Banner {
         kind: "test".into(),
         wait: 0,
         folder: crate::copy::TEST_BANNER_TITLE.into(),
-        linux_body: crate::copy::TEST_BODY.into(),
+        // As before the fix pass: the subtitle, then the words.
+        linux_body: format!(
+            "{} · {}",
+            crate::copy::TEST_BANNER_SUBTITLE,
+            crate::copy::TEST_BODY
+        ),
     }
 }
 
@@ -749,7 +754,7 @@ impl LinuxCaps {
                 stdin: None,
                 cwd: None,
                 env: &[],
-                quiet: true,
+                quiet: false,
             },
             Duration::from_secs(5),
         )
@@ -1644,6 +1649,15 @@ mod tests {
         let run = |s: &Spec, t| rec.run(s, t);
         assert_eq!(LinuxCaps::probe(&run), LinuxCaps::default());
         assert_eq!(rec.calls.borrow()[0].1, ["--help"]);
+        // The probe reads stdout: a `quiet` run would throw the help away.
+        let run = |s: &Spec, _t: Duration| -> Result<Vec<u8>, RunError> {
+            if s.quiet {
+                Ok(Vec::new())
+            } else {
+                Ok(full.as_bytes().to_vec())
+            }
+        };
+        assert!(LinuxCaps::probe(&run).action);
     }
 
     #[test]

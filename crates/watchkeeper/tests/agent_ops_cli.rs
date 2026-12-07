@@ -386,10 +386,14 @@ fn test_notify_slack_no_link() {
         assert!(shown.contains("⚓ Watchkeeper"), "{shown}");
     } else {
         // Spec §3: app name `Watchkeeper`, then summary and body.
+        assert!(
+            shown.contains("Watchkeeper") && shown.contains("Notifications are working"),
+            "{shown}"
+        );
         assert!(shown.starts_with("-a Watchkeeper "), "{shown}");
         assert!(
             shown.ends_with(
-                "-- Watchkeeper Test notification: this is how a waiting session will look.\n"
+                "-- Watchkeeper Notifications are working · Test notification: this is how a waiting session will look.\n"
             ),
             "{shown}"
         );
@@ -955,12 +959,10 @@ fn jump_tmux_from_the_agent() {
 
 /// RF-18: on Linux the banner of a session that can jump has a Jump button
 /// (`notify-send -A`, when `--help` lists `--action`); a click runs the same
-/// `jump` op as the Mac banner's. Linux only: a Mac shows the app's banners.
+/// `jump` op as the Mac banner's. The Jump half runs on Linux only (a Mac
+/// shows the app's banners); every platform checks that the ping went out.
 #[test]
 fn linux_banner_jump_runs_the_jump_op() {
-    if cfg!(target_os = "macos") {
-        return;
-    }
     let a = AgentProc::start_with(Some(NOW), true, |f| {
         let s = json!({
             "session_id": "s-1",
@@ -984,6 +986,16 @@ fn linux_banner_jump_runs_the_jump_op() {
              case \"$*\" in *'-A jump=Jump'*) echo 7; echo jump;; esac",
         );
     });
+    // Every platform: the ping falls due at the agent's start and is sent
+    // once (on a Mac without the app, through AppleScript).
+    assert!(
+        wait_until(Duration::from_secs(5), || a.fakes().sends() == 1),
+        "sent: {}",
+        a.fakes().sends()
+    );
+    if cfg!(target_os = "macos") {
+        return;
+    }
     assert!(
         wait_until(Duration::from_secs(5), || a
             .fakes()

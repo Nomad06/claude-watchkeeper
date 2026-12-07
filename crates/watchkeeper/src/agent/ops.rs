@@ -1006,7 +1006,7 @@ mod tests {
                 "string:x-canonical-private-synchronous:wk.test",
                 "--",
                 copy::TEST_BANNER_TITLE,
-                copy::TEST_BODY
+                "Notifications are working · Test notification: this is how a waiting session will look."
             ]]
         );
         std::fs::remove_dir_all(d).unwrap();
