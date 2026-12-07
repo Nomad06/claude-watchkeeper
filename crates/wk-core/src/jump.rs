@@ -15,19 +15,28 @@ pub const TOOL_TIMEOUT: Duration = Duration::from_secs(3);
 pub const OSASCRIPT_TIMEOUT: Duration = Duration::from_secs(10);
 pub const COPY_TIMEOUT: Duration = Duration::from_secs(2);
 
-pub const ITERM_SCRIPT: [&str; 25] = [
+/// The loop variables are index references that AppleScript resolves again
+/// on every use, so a select that brings a window forward would make them
+/// name another window. The match takes the window id, the tab index and the
+/// session index first; every select then names `window id wid`.
+pub const ITERM_SCRIPT: [&str; 30] = [
     "on run argv",
     "set want to item 1 of argv",
     "if application id \"com.googlecode.iterm2\" is not running then return \"gone\"",
     "try",
     "tell application id \"com.googlecode.iterm2\"",
     "repeat with w in windows",
+    "set ti to 0",
     "repeat with t in tabs of w",
+    "set ti to ti + 1",
+    "set si to 0",
     "repeat with s in sessions of t",
+    "set si to si + 1",
     "if (unique id of s) is want then",
-    "select w",
-    "tell t to select",
-    "tell s to select",
+    "set wid to id of w",
+    "tell session si of tab ti of window id wid to select",
+    "tell tab ti of window id wid to select",
+    "select window id wid",
     "activate",
     "return \"ok\"",
     "end if",
@@ -1251,6 +1260,61 @@ mod tests {
             "5E1B0C6A-7D2F-4A39-9B84-3C6F1D0E2A57",
             Method::Iterm2,
         );
+    }
+
+    /// I-2: `repeat with w in windows` binds `w`, `t` and `s` to index
+    /// references (`item k of windows`), which AppleScript resolves again on
+    /// every use. Once a select brings a window forward, they can name another
+    /// window's tab and session. So the script finds the window id, the tab
+    /// index and the session index first, and every select names
+    /// `window id wid`, which no select can move.
+    #[test]
+    fn iterm_script_text() {
+        let want = "\
+on run argv
+set want to item 1 of argv
+if application id \"com.googlecode.iterm2\" is not running then return \"gone\"
+try
+tell application id \"com.googlecode.iterm2\"
+repeat with w in windows
+set ti to 0
+repeat with t in tabs of w
+set ti to ti + 1
+set si to 0
+repeat with s in sessions of t
+set si to si + 1
+if (unique id of s) is want then
+set wid to id of w
+tell session si of tab ti of window id wid to select
+tell tab ti of window id wid to select
+select window id wid
+activate
+return \"ok\"
+end if
+end repeat
+end repeat
+end repeat
+end tell
+on error number n
+if n is -1743 then return \"denied\"
+return \"failed\"
+end try
+return \"gone\"
+end run";
+        assert_eq!(ITERM_SCRIPT.join("\n"), want);
+        // No select acts on a loop variable, and the id is taken first.
+        let first_select = ITERM_SCRIPT
+            .iter()
+            .position(|l| l.contains("select"))
+            .unwrap();
+        let wid = ITERM_SCRIPT
+            .iter()
+            .position(|l| *l == "set wid to id of w")
+            .unwrap();
+        assert!(wid < first_select);
+        for l in ITERM_SCRIPT.iter().filter(|l| l.contains("select")) {
+            assert!(l.contains("window id wid"), "{l}");
+        }
     }
 
     #[test]
