@@ -1340,13 +1340,17 @@ mod tests {
         "  -A, --action=[NAME=]Text...\n  -p, --print-id\n  -r, --replace-id=REPLACE_ID\n";
 
     /// A deliverer whose `notify-send` is `/bin/sh -c script`: the script
-    /// sees the arguments as `$@`; each call's arguments go to `log`.
+    /// sees the arguments as `$@`; each call's arguments go to `log`. The
+    /// stand-in gets an empty environment (ruling R2-1) with only the system
+    /// `PATH` its `sleep` needs.
     fn linux_deliverer(d: &Path, script: &str) -> (NativeDeliverer, PathBuf) {
         let log = d.join("notify-send.log");
         let mut nd = NativeDeliverer::with_sink(Box::new(|_, _| {}));
         let sh = format!("printf '%s\\n' \"$*\" >>'{}'\n{script}\n", log.display());
         nd.spawn = Box::new(move |args| {
             Command::new("/bin/sh")
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
                 .arg("-c")
                 .arg(&sh)
                 .arg("notify-send")
