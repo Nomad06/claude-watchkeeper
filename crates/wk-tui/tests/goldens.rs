@@ -1,6 +1,6 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::Color;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use wk_tui::model::{
@@ -526,23 +526,44 @@ fn ctrl_c_quits_from_any_mode() {
 /// `crates/watchkeeper/tests/tui_live_cli.rs`, under the fail-closed guard.
 #[test]
 fn live_source_falls_back_to_files() {
-    let dir = PathBuf::from(format!("/tmp/wk-tui-live-{}-{}", std::process::id(), NOW));
+    // A per-test temp dir, and a planted transcript the session file points at:
+    // the recorded path is a real file, so the loader never lists the
+    // developer's own `~/.claude/projects` to look for one.
+    let dir = std::env::temp_dir().join(format!(
+        "wk-tui-offline-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     let wk = dir.join("wk");
     std::fs::create_dir_all(wk.join("sessions")).unwrap();
     std::fs::write(wk.join("config"), "notify=desktop\n").unwrap();
+    let transcript = dir.join("s-live.jsonl");
+    std::fs::write(
+        &transcript,
+        concat!(
+            r#"{"type":"user","timestamp":"2026-12-04T14:12:00Z","message":{"content":"check the socket"}}"#,
+            "\n",
+            r#"{"type":"assistant","timestamp":"2026-12-04T14:22:08Z","message":{"content":[{"type":"text","text":"Planted reply from the temp transcript?"}]}}"#,
+            "\n"
+        ),
+    )
+    .unwrap();
     std::fs::write(
         wk.join("sessions/s-live.json"),
         serde_json::json!({
             "session_id": "s-live",
-            "cwd": "/Users/you/code/app",
+            "cwd": "/home/u/app",
             "state": "needs-you",
             "reason": "question",
             "mission": "live socket check",
             "updated_at": NOW - 600,
             "turn_ended_at": NOW - 600,
             "started_at": NOW - 1200,
-            "transcript_path": "/dev/null"
+            "transcript_path": transcript.display().to_string()
         })
         .to_string(),
     )
@@ -552,18 +573,20 @@ fn live_source_falls_back_to_files() {
     let (tx, rx) = mpsc::channel();
     let live = LiveSource::start(wk.clone(), tx.clone());
     let deadline = Instant::now() + Duration::from_secs(3);
-    let mut got_file_session = false;
+    let mut got_file_session = None;
     while Instant::now() < deadline {
         if let Ok(SourceEvent::Snapshot(data)) = rx.recv_timeout(Duration::from_millis(100)) {
-            if data.sessions.iter().any(|s| s.sid == "s-live") {
-                got_file_session = true;
+            if let Some(s) = data.sessions.into_iter().find(|s| s.sid == "s-live") {
+                got_file_session = Some(s);
                 break;
             }
         }
     }
-    assert!(
-        got_file_session,
-        "LiveSource must load from files without agent"
+    let s = got_file_session.expect("LiveSource must load from files without agent");
+    // The reply comes from the planted file, so the recorded path was used.
+    assert_eq!(
+        s.last_reply.as_deref(),
+        Some("Planted reply from the temp transcript?")
     );
     drop(live);
 
