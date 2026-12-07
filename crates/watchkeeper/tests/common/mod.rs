@@ -92,7 +92,8 @@ impl Fixture {
             .env("FAKE_AGENTS", self.dir.join("agents.json"))
             .env("TZ", "UTC")
             .env("WATCHKEEPER_SECRET_BACKEND", "file")
-            .env("WATCHKEEPER_CLAUDE", bin.join("claude"));
+            .env("WATCHKEEPER_CLAUDE", bin.join("claude"))
+            .env("WATCHKEEPER_SLACK_API_BASE", DEAD_SLACK_API);
         let env: Vec<(String, String)> = c
             .get_envs()
             .filter_map(|(k, v)| Some((k.to_str()?.to_string(), v?.to_str()?.to_string())))
@@ -376,6 +377,11 @@ impl Drop for AgentProc {
     }
 }
 
+/// The Slack Web API base every guarded run gets: a loopback port nothing
+/// listens on (rule 8: no test can reach slack.com). A test with a fake Slack
+/// server sets its own loopback base after `cmd()`.
+pub const DEAD_SLACK_API: &str = "http://127.0.0.1:9/api";
+
 /// Every tool a sender, the agent, the installer or a jump may start by bare
 /// name: the 7 from M2, then the terminal tools.
 pub const GUARDED: [&str; 15] = [
@@ -460,6 +466,11 @@ fn guard(bin: &Path, env: &[(String, String)]) {
     assert!(
         claude.starts_with(bin),
         "guard: WATCHKEEPER_CLAUDE is not a fake"
+    );
+    let slack = get("WATCHKEEPER_SLACK_API_BASE").unwrap_or("");
+    assert!(
+        slack.starts_with("http://127.0.0.1:") && !slack.contains('@'),
+        "guard: WATCHKEEPER_SLACK_API_BASE is not a loopback address"
     );
 }
 
@@ -591,6 +602,7 @@ impl Fakes {
                 "WATCHKEEPER_CLAUDE".into(),
                 s(self.fakebin().join("claude")),
             ),
+            ("WATCHKEEPER_SLACK_API_BASE".into(), DEAD_SLACK_API.into()),
         ]
     }
 
@@ -616,6 +628,17 @@ fn fakes_guard_refuses_real_tools() {
     f.check();
     std::fs::remove_file(f.fakebin().join("osascript")).unwrap();
     f.check();
+}
+
+#[test]
+#[should_panic(expected = "guard: WATCHKEEPER_SLACK_API_BASE")]
+fn fakes_guard_refuses_a_slack_base_off_loopback() {
+    let t = tempdir();
+    let f = Fakes::new(t.path());
+    f.check();
+    let mut env = f.env();
+    env.retain(|(k, _)| k != "WATCHKEEPER_SLACK_API_BASE");
+    guard(&f.fakebin(), &env);
 }
 
 #[test]
