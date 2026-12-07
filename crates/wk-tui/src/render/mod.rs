@@ -77,6 +77,57 @@ pub fn truncate_chars(s: &str, max: usize) -> String {
     out
 }
 
+/// Fit a line into `w` columns. A line that is too long ends in `…`, cut at
+/// the last space of the span being cut when it has one, so no word is
+/// clipped halfway.
+pub fn fit_line(line: Line<'static>, w: usize) -> Line<'static> {
+    let total: usize = line.spans.iter().map(|s| s.content.chars().count()).sum();
+    if total <= w {
+        return line;
+    }
+    let Line {
+        spans,
+        style,
+        alignment,
+    } = line;
+    let mut room = w.saturating_sub(1);
+    let mut out: Vec<Span<'static>> = Vec::new();
+    let mut tail_style = Style::default();
+    for span in spans {
+        let n = span.content.chars().count();
+        if n <= room {
+            room -= n;
+            out.push(span);
+            continue;
+        }
+        tail_style = span.style;
+        let chars: Vec<char> = span.content.chars().collect();
+        let mut keep = room;
+        let mid_word = keep > 0 && !chars[keep].is_whitespace() && !chars[keep - 1].is_whitespace();
+        if mid_word {
+            if let Some(sp) = chars[..keep].iter().rposition(|c| c.is_whitespace()) {
+                if sp > 0 {
+                    keep = sp;
+                }
+            }
+        }
+        let kept: String = chars[..keep].iter().collect();
+        let kept = kept.trim_end().to_string();
+        if !kept.is_empty() {
+            out.push(Span::styled(kept, span.style));
+        }
+        break;
+    }
+    if w > 0 {
+        out.push(Span::styled("…", tail_style));
+    }
+    Line {
+        spans: out,
+        style,
+        alignment,
+    }
+}
+
 pub fn pad_right(s: &str, width: usize) -> String {
     let clipped = truncate_chars(s, width);
     let len = clipped.chars().count();
@@ -182,29 +233,28 @@ pub fn render(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
         Tab::Watch => {
             if state.open_sid.is_some() {
                 session::render_full(state, chunks[1], buf, mode);
+                // tui/02's key bar; `↵ send reply` waits for M9.
                 &[
                     ("esc", "back", false),
                     ("↑↓", "scroll", false),
-                    ("^j", "jump", true),
-                    ("a", "attach", false),
-                    ("y", "resume", false),
-                    ("m", "mute", false),
+                    ("^j", "jump to terminal", false),
+                    ("a", "copy attach", false),
+                    ("y", "copy resume", false),
+                    ("m", "mute pings", false),
                     ("l", "logbook", false),
-                    ("?", "help", false),
-                    ("q", "quit", false),
                 ]
             } else {
                 watch::render_full(state, chunks[1], buf, mode);
+                // tui/01's key bar; `r reply` waits for M9.
                 &[
                     ("↑↓", "move", false),
-                    ("↵", "jump", true),
+                    ("↵", "jump", false),
                     ("o", "open", false),
-                    ("n", "next", false),
+                    ("n", "next waiting", false),
                     ("/", "filter", false),
                     ("g", "group", false),
-                    ("p", "pause", false),
-                    ("m", "mute", false),
-                    (":", "cmds", false),
+                    ("p", "pause pings", false),
+                    (":", "commands", false),
                     ("?", "help", false),
                     ("q", "quit", false),
                 ]
@@ -212,32 +262,35 @@ pub fn render(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
         }
         Tab::Logbook => {
             logbook::render_full(state, chunks[1], buf, mode);
+            // tui/05's key bar.
             &[
                 ("←→", "day", false),
                 ("↑↓", "entry", false),
-                ("↵", "resume", true),
-                ("y", "copy", false),
+                ("↵", "resume", false),
+                ("y", "copy resume", false),
                 ("o", "open file", false),
                 ("/", "search", false),
-                (":", "cmds", false),
+                (":", "commands", false),
                 ("q", "quit", false),
             ]
         }
         Tab::Signals => {
             signals::render_full(state, chunks[1], buf, mode);
+            // tui/06's key bar.
             &[
                 ("tab", "next box", false),
                 ("space", "toggle", false),
                 ("p", "pause 1h", false),
                 ("t", "test", false),
-                ("d", "when done", false),
+                ("d", "ping when done", false),
                 ("s", "Slack setup", false),
-                ("4", "settings", false),
+                ("4", "all settings", false),
                 ("q", "quit", false),
             ]
         }
         Tab::Settings => {
             settings::render_full(state, chunks[1], buf, mode);
+            // tui/07's key bar.
             &[
                 ("↑↓", "setting", false),
                 ("↵", "edit / save", true),
@@ -259,22 +312,45 @@ pub fn render(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
     render_active_overlay(state, area, buf, mode);
 }
 
-/// Key hints that cannot work right now are hidden (rule 3): "attach"
-/// needs a short id on the selected session, "test" needs the agent and an
-/// enabled channel.
+/// Keys that cannot work right now are left out (rule 3); see
+/// `AppState::key_works`. On a muted session, `m` says it unmutes.
 pub(crate) fn visible_keys<'a>(
     state: &AppState,
     items: &[(&'a str, &'a str, bool)],
 ) -> Vec<(&'a str, &'a str, bool)> {
+    let muted = state.tab == Tab::Watch && state.selected_session().is_some_and(|s| s.muted);
     items
         .iter()
         .copied()
-        .filter(|(k, label, _)| match (*k, *label) {
-            ("a", "attach") => state.can_copy_attach(),
-            ("t", "test") => state.test_notify_channel().is_some(),
-            _ => true,
+        .filter(|(k, _, _)| state.key_works(k))
+        .map(|(k, label, accent)| match (k, label, muted) {
+            ("m", "mute pings", true) => (k, "unmute pings", accent),
+            ("m", "mute", true) => (k, "unmute", accent),
+            _ => (k, label, accent),
         })
         .collect()
+}
+
+/// A screen's action chips (`tui/01` and `tui/05` boxes): the keys that work
+/// now, labels in the text colour, the primary key in the accent.
+pub(crate) fn action_chips(
+    state: &AppState,
+    items: &[(&str, &str, bool)],
+    mode: ColorMode,
+) -> Line<'static> {
+    let mut spans = Vec::new();
+    for (k, label, accent) in visible_keys(state, items) {
+        let mut c = chip(k, label, mode, accent);
+        if let Some(last) = c.last_mut() {
+            *last = Span::styled(format!(" {label}  "), sty(tokens::color::TEXT, None, mode));
+        }
+        spans.extend(c);
+    }
+    if let Some(last) = spans.last_mut() {
+        let trimmed = last.content.trim_end().to_string();
+        last.content = trimmed.into();
+    }
+    Line::from(spans)
 }
 
 fn render_active_overlay(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
@@ -354,6 +430,8 @@ pub fn render_key_bar(items: &[(&str, &str, bool)], area: Rect, buf: &mut Buffer
     render_key_bar_with_toast(items, None, area, buf, mode);
 }
 
+/// The key bar: whole chips only (one that doesn't fit is left out, with
+/// the ones after it), then a toast at the right when there is room.
 pub fn render_key_bar_with_toast(
     items: &[(&str, &str, bool)],
     toast: Option<&(String, bool)>,
@@ -363,29 +441,54 @@ pub fn render_key_bar_with_toast(
 ) {
     fill_rect(buf, area, bg_style(tokens::color::BAR, mode));
     let mut spans = vec![Span::styled(" ", bg_style(tokens::color::BAR, mode))];
+    let mut used = 1;
     for (k, label, accent) in items {
-        spans.extend(chip(k, label, mode, *accent));
-    }
-    if let Some((msg, is_err)) = toast {
-        let used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
-        let avail = usize::from(area.width).saturating_sub(used + 2);
-        if avail >= 6 {
-            let txt = truncate_chars(msg, avail);
-            let gap = usize::from(area.width).saturating_sub(used + txt.chars().count() + 1);
-            spans.push(Span::styled(
-                " ".repeat(gap),
-                bg_style(tokens::color::BAR, mode),
-            ));
-            let col = if *is_err {
-                tokens::color::BLOCKED
-            } else {
-                tokens::color::ACCENT
-            };
-            spans.push(Span::styled(
-                format!("{txt} "),
-                sty(col, Some(tokens::color::BAR), mode),
-            ));
+        let chip = chip(k, label, mode, *accent);
+        let w: usize = chip.iter().map(|s| s.content.chars().count()).sum();
+        // The last chip's two trailing spaces may run past the edge.
+        if used + w - 2 > usize::from(area.width) {
+            break;
         }
+        used += w;
+        spans.extend(chip);
     }
+    push_toast(
+        &mut spans,
+        toast,
+        area.width,
+        Some(tokens::color::BAR),
+        mode,
+    );
     Paragraph::new(Line::from(spans)).render(area, buf);
+}
+
+/// A toast at the right end of a row of chips, when 6 columns or more are left.
+pub(crate) fn push_toast(
+    spans: &mut Vec<Span<'static>>,
+    toast: Option<&(String, bool)>,
+    width: u16,
+    bg: Option<tokens::ColorToken>,
+    mode: ColorMode,
+) {
+    let Some((msg, is_err)) = toast else {
+        return;
+    };
+    let used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
+    let avail = usize::from(width).saturating_sub(used + 2);
+    if avail < 6 {
+        return;
+    }
+    let txt = truncate_chars(msg, avail);
+    let gap = usize::from(width).saturating_sub(used + txt.chars().count() + 1);
+    let fill = match bg {
+        Some(b) => bg_style(b, mode),
+        None => Style::default(),
+    };
+    spans.push(Span::styled(" ".repeat(gap), fill));
+    let col = if *is_err {
+        tokens::color::BLOCKED
+    } else {
+        tokens::color::ACCENT
+    };
+    spans.push(Span::styled(format!("{txt} "), sty(col, bg, mode)));
 }

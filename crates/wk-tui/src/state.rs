@@ -117,6 +117,25 @@ pub struct AppState {
     pub is_mac: bool,
     pub toast: Option<(String, bool)>,
     pub should_quit: bool,
+    /// `stale_minutes` from the config (spec §1), for the Watch summary.
+    pub stale_minutes: u64,
+    /// The selected session's last reply as its transcript has it (Watch).
+    pub preview: Option<Preview>,
+    /// What each load was for: the session and its `last_reply_at` then.
+    preview_seen: Option<ReplyKey>,
+    preview_asked: Option<ReplyKey>,
+    detail_asked: Option<ReplyKey>,
+}
+
+/// A session and the `last_reply_at` its loaded data belongs to.
+type ReplyKey = (String, Option<i64>);
+
+/// The last reply of `sid`: when it was written and its footer line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Preview {
+    pub sid: String,
+    pub at: Option<i64>,
+    pub footer: Option<String>,
 }
 
 impl AppState {
@@ -167,7 +186,62 @@ impl AppState {
             is_mac: cfg!(target_os = "macos"),
             toast: None,
             should_quit: false,
+            stale_minutes: 15,
+            preview: None,
+            preview_seen: None,
+            preview_asked: None,
+            detail_asked: None,
         }
+    }
+
+    /// What to load now, called once per tick with the screen width.
+    ///
+    /// - An open session reloads when its `last_reply_at` changes, so the
+    ///   transcript and its footer row follow the snapshot.
+    /// - On Watch (full width only: compact layouts show no footer), the
+    ///   selected session's last reply is read once the selection has stayed
+    ///   the same for one tick, and again when its `last_reply_at` changes.
+    pub fn loads(&mut self, width: u16) -> Vec<SourceCmd> {
+        if let Some(open) = &self.open_sid {
+            let Some(s) = self.data.sessions.iter().find(|s| &s.sid == open) else {
+                return Vec::new();
+            };
+            let want = (s.sid.clone(), s.last_reply_at);
+            if self.detail_asked.as_ref() == Some(&want) {
+                return Vec::new();
+            }
+            self.detail_asked = Some(want);
+            return vec![SourceCmd::LoadDetail(s.sid.clone())];
+        }
+        if self.tab != Tab::Watch || width < crate::tokens::layout::FULL_TABLE_MIN_COLS {
+            return Vec::new();
+        }
+        let Some(s) = self
+            .selected_session()
+            .filter(|s| s.last_reply_at.is_some())
+        else {
+            return Vec::new();
+        };
+        let want = (s.sid.clone(), s.last_reply_at);
+        if self.preview_asked.as_ref() == Some(&want) {
+            return Vec::new();
+        }
+        if self.preview_seen.as_ref() != Some(&want) {
+            self.preview_seen = Some(want);
+            return Vec::new();
+        }
+        self.preview_asked = Some(want);
+        vec![SourceCmd::LoadPreview(s.sid)]
+    }
+
+    /// The footer of `s`'s last reply, only when the transcript's last reply
+    /// is the one the session list shows (same `last_reply_at`).
+    pub fn preview_footer(&self, s: &SessionItem) -> Option<String> {
+        let p = self.preview.as_ref()?;
+        if p.sid != s.sid || p.at.is_none() || p.at != s.last_reply_at {
+            return None;
+        }
+        p.footer.clone()
     }
 
     pub fn clock_hhmmss(&self) -> String {
@@ -198,10 +272,22 @@ impl AppState {
                 history,
                 turns,
             } => {
-                self.detail_sid = sid;
-                self.detail_history = history;
-                self.detail_turns = turns;
-                self.detail_scroll = 0;
+                // While a session is open, a late answer for another one is dropped.
+                if self.open_sid.as_ref().is_none_or(|open| *open == sid) {
+                    self.detail_sid = sid;
+                    self.detail_history = history;
+                    self.detail_turns = turns;
+                    self.detail_scroll = 0;
+                }
+            }
+            SourceEvent::Preview { sid, at, footer } => {
+                if self
+                    .preview_asked
+                    .as_ref()
+                    .is_some_and(|(asked, _)| *asked == sid)
+                {
+                    self.preview = Some(Preview { sid, at, footer });
+                }
             }
             SourceEvent::Logbook {
                 date,
@@ -474,6 +560,37 @@ impl AppState {
             .is_some_and(|s| s.attach_cmd.is_some())
     }
 
+    /// Whether `key`, as the current screen's key bar names it, works right
+    /// now (rule 3). A key that doesn't is hidden and does nothing.
+    pub fn key_works(&self, key: &str) -> bool {
+        match (self.tab, key) {
+            (Tab::Watch, "↵" | "^j") => self.can_jump_selected(),
+            (Tab::Watch, "n") => self.can_jump_longest(),
+            (Tab::Watch, "a") => self.can_copy_attach(),
+            (Tab::Watch, "o" | "y" | "m") => self.selected_session().is_some(),
+            // A new tab needs the agent; without it, `y` copies the command.
+            (Tab::Logbook, "↵") => self.connected && self.selected_logbook_entry().is_some(),
+            (Tab::Logbook, "y") => self.selected_logbook_entry().is_some(),
+            // The day's file exists once it has an entry.
+            (Tab::Logbook, "o") => {
+                !self.logbook_entries.is_empty() && !self.logbook_path.is_empty()
+            }
+            (Tab::Signals, "t") => self.test_notify_channel().is_some(),
+            _ => true,
+        }
+    }
+
+    /// The selected (or open) session's terminal can be focused right now.
+    pub fn can_jump_selected(&self) -> bool {
+        self.selected_session().is_some_and(|s| s.jump.is_some())
+    }
+
+    /// A session waits, and the one that has waited longest can be focused.
+    pub fn can_jump_longest(&self) -> bool {
+        self.longest_waiting_session()
+            .is_some_and(|s| s.jump.is_some())
+    }
+
     /// Sessions the palette lists before the "more sessions" row.
     pub const PALETTE_SESSIONS_SHOWN: usize = 4;
 
@@ -539,7 +656,7 @@ impl AppState {
             "Pause pings for 1 hour".to_string()
         };
         let mut actions = Vec::new();
-        if self.longest_waiting_session().is_some() {
+        if self.can_jump_longest() {
             actions.push((longest_label, "n", PaletteKind::ActionJumpLongest));
         }
         actions.push((pause_label, "p", PaletteKind::ActionTogglePause));
@@ -769,7 +886,20 @@ impl AppState {
 
     fn run_palette_entry(&mut self, entry: PaletteEntry) -> Vec<Action> {
         match entry.kind {
-            PaletteKind::SessionJump(sid) => vec![Action::Source(SourceCmd::Jump(sid))],
+            PaletteKind::SessionJump(sid) => {
+                let Some(s) = self.data.sessions.iter().find(|s| s.sid == sid) else {
+                    return vec![];
+                };
+                match (&s.jump, &s.attach_cmd) {
+                    (Some(_), _) => vec![Action::Source(SourceCmd::Jump(sid))],
+                    // Rule 3: no jump for this terminal, so its attach command.
+                    (None, Some(cmd)) => vec![Action::Copy {
+                        label: "attach command".to_string(),
+                        text: cmd.clone(),
+                    }],
+                    (None, None) => vec![],
+                }
+            }
             PaletteKind::ActionJumpLongest => self.jump_longest_action(),
             PaletteKind::ActionTogglePause => vec![self.toggle_pause_action()],
             PaletteKind::ActionTestNotify => match self.test_notify_channel() {
@@ -835,15 +965,20 @@ impl AppState {
         })
     }
 
+    /// `n`: hidden, and doing nothing, unless the session that has waited
+    /// longest can be jumped to (rule 3).
     fn jump_longest_action(&mut self) -> Vec<Action> {
-        if let Some(s) = self.longest_waiting_session() {
-            vec![Action::Source(SourceCmd::Jump(s.sid))]
-        } else {
-            self.toast = Some(("No session is waiting".to_string(), false));
-            vec![Action::Toast {
-                message: "No session is waiting".to_string(),
-                is_error: false,
-            }]
+        match self.longest_waiting_session() {
+            Some(s) if s.jump.is_some() => vec![Action::Source(SourceCmd::Jump(s.sid))],
+            _ => vec![],
+        }
+    }
+
+    /// `↵` / `^j`: jump to the selected session's terminal, when it can.
+    fn jump_selected_action(&self) -> Vec<Action> {
+        match self.selected_session() {
+            Some(s) if s.jump.is_some() => vec![Action::Source(SourceCmd::Jump(s.sid))],
+            _ => vec![],
         }
     }
 
@@ -879,17 +1014,16 @@ impl AppState {
                     self.open_sid = None;
                     self.detail_scroll = 0;
                 }
+                // The transcript scrolls by turn, up to the first one loaded.
                 (KeyCode::Up, _) | (KeyCode::Char('k'), false) => {
-                    self.detail_scroll = self.detail_scroll.saturating_add(1);
+                    if self.detail_scroll < self.detail_turns.len() {
+                        self.detail_scroll += 1;
+                    }
                 }
                 (KeyCode::Down, _) | (KeyCode::Char('j'), false) => {
                     self.detail_scroll = self.detail_scroll.saturating_sub(1);
                 }
-                (KeyCode::Char('j'), true) => {
-                    if let Some(s) = self.selected_session() {
-                        return vec![Action::Source(SourceCmd::Jump(s.sid))];
-                    }
-                }
+                (KeyCode::Char('j'), true) => return self.jump_selected_action(),
                 (KeyCode::Char('a'), false) => return self.copy_selected_attach(),
                 (KeyCode::Char('y'), false) => return self.copy_selected_resume(),
                 (KeyCode::Char('m'), false) => {
@@ -924,15 +1058,16 @@ impl AppState {
                     self.selected_watch += 1;
                 }
             }
-            (KeyCode::Enter, _) => {
-                if let Some(s) = self.selected_session() {
-                    return vec![Action::Source(SourceCmd::Jump(s.sid))];
-                }
-            }
+            (KeyCode::Enter, _) => return self.jump_selected_action(),
             (KeyCode::Char('o'), false) => {
                 if let Some(s) = self.selected_session() {
                     let sid = s.sid.clone();
                     self.open_sid = Some(sid.clone());
+                    self.detail_asked = Some((sid.clone(), s.last_reply_at));
+                    if self.detail_sid != sid {
+                        self.detail_history.clear();
+                        self.detail_turns.clear();
+                    }
                     self.detail_sid = sid.clone();
                     self.detail_scroll = 0;
                     return vec![Action::Source(SourceCmd::LoadDetail(sid))];
@@ -994,7 +1129,7 @@ impl AppState {
                     ))];
                 }
             }
-            KeyCode::Enter => {
+            KeyCode::Enter if self.key_works("↵") => {
                 if let Some(e) = self.selected_logbook_entry() {
                     return vec![Action::Source(SourceCmd::ResumeInNewTab {
                         sid: e.sid,
@@ -1011,7 +1146,7 @@ impl AppState {
                 }
             }
             KeyCode::Char('o') => {
-                if !self.logbook_path.is_empty() {
+                if self.key_works("o") {
                     return vec![Action::Source(SourceCmd::OpenFile(
                         self.logbook_path.clone(),
                     ))];
@@ -1212,6 +1347,7 @@ mod tests {
                     logbook_due_at: None,
                     terminal_label: Some("iTerm2 tab 3".into()),
                     terminal_program: Some("iTerm2".into()),
+                    jump: Some("iterm2".into()),
                     attach_cmd: Some("claude attach 7c2e".into()),
                     resume_cmd: "cd '/Users/you/code/docs' && claude -r 7c2e91f0".into(),
                     permission: None,
@@ -1244,6 +1380,7 @@ mod tests {
                     logbook_due_at: None,
                     terminal_label: None,
                     terminal_program: None,
+                    jump: Some("tmux".into()),
                     attach_cmd: Some("claude attach b41a".into()),
                     resume_cmd: "cd '/Users/you/code/billing' && claude -r b41a0000".into(),
                     permission: Some(PermissionItem {
@@ -1344,6 +1481,54 @@ mod tests {
         assert!(!st.can_copy_attach());
         assert!(st.handle_key(key(KeyCode::Char('a'))).is_empty());
         assert!(st.toast.is_none());
+    }
+
+    #[test]
+    fn jump_keys_work_only_where_the_session_can_jump() {
+        let mut st = sample_state();
+        // docs (selected) can jump; billing, which has waited longest, can't.
+        st.data.sessions[1].jump = None;
+        assert!(st.key_works("↵"));
+        assert!(!st.key_works("n"));
+        assert!(st.handle_key(key(KeyCode::Char('n'))).is_empty());
+        assert!(!st
+            .palette_items()
+            .iter()
+            .any(|e| e.kind == PaletteKind::ActionJumpLongest));
+
+        st.data.sessions[0].jump = None;
+        assert!(!st.key_works("↵"));
+        assert!(st.handle_key(key(KeyCode::Enter)).is_empty());
+        // The palette offers the attach command instead of a jump.
+        st.handle_key(key(KeyCode::Char(':')));
+        assert_eq!(
+            st.handle_key(key(KeyCode::Enter)),
+            vec![Action::Copy {
+                label: "attach command".into(),
+                text: "claude attach 7c2e".into(),
+            }]
+        );
+        st.handle_key(key(KeyCode::Char('o')));
+        assert!(st.open_sid.is_some());
+        assert!(!st.key_works("^j"));
+        assert!(st.handle_key(ctrl(KeyCode::Char('j'))).is_empty());
+    }
+
+    #[test]
+    fn logbook_keys_work_only_when_they_can() {
+        let mut st = sample_state();
+        st.handle_key(key(KeyCode::Char('2')));
+        assert!(st.key_works("↵") && st.key_works("y") && st.key_works("o"));
+        // Without the agent there is no new tab to open.
+        st.connected = false;
+        assert!(!st.key_works("↵"));
+        assert!(st.handle_key(key(KeyCode::Enter)).is_empty());
+        assert!(st.key_works("y"));
+        // A day without entries has nothing to copy and no file to open.
+        st.logbook_entries.clear();
+        assert!(!st.key_works("y") && !st.key_works("o"));
+        assert!(st.handle_key(key(KeyCode::Char('y'))).is_empty());
+        assert!(st.handle_key(key(KeyCode::Char('o'))).is_empty());
     }
 
     #[test]
@@ -1541,6 +1726,109 @@ mod tests {
                 "/tmp/logbook/2025-12-04.md".into()
             ))]
         );
+    }
+
+    #[test]
+    fn transcript_scrolls_by_turn_and_stops_at_the_first() {
+        let mut st = sample_state();
+        st.handle_key(key(KeyCode::Char('o')));
+        st.detail_turns = vec![TranscriptTurnItem::default(); 3];
+        for _ in 0..5 {
+            st.handle_key(key(KeyCode::Char('k')));
+        }
+        assert_eq!(st.detail_scroll, 3);
+        st.handle_key(key(KeyCode::Char('j')));
+        assert_eq!(st.detail_scroll, 2);
+    }
+
+    #[test]
+    fn an_open_session_keeps_only_its_own_transcript() {
+        let mut st = sample_state();
+        st.detail_sid = "other".into();
+        st.detail_turns = vec![TranscriptTurnItem::default()];
+        st.handle_key(key(KeyCode::Char('o')));
+        let open = st.open_sid.clone().unwrap();
+        assert!(st.detail_turns.is_empty());
+        // A late answer for another session doesn't replace it.
+        st.apply_source(SourceEvent::Detail {
+            sid: "other".into(),
+            history: vec![],
+            turns: vec![TranscriptTurnItem::default()],
+        });
+        assert_eq!(st.detail_sid, open);
+        assert!(st.detail_turns.is_empty());
+    }
+
+    fn snapshot_with_reply_at(st: &mut AppState, at: i64) {
+        let mut data = st.data.clone();
+        for s in &mut data.sessions {
+            s.last_reply_at = Some(at);
+        }
+        st.apply_source(SourceEvent::Snapshot(data));
+    }
+
+    #[test]
+    fn preview_waits_one_tick_and_loads_only_the_last_reply() {
+        let mut st = sample_state();
+        snapshot_with_reply_at(&mut st, 1_000);
+        let sid = st.selected_session().unwrap().sid;
+        // Moving every tick loads nothing; a selection held for one tick loads.
+        assert!(st.loads(164).is_empty());
+        st.handle_key(key(KeyCode::Down));
+        assert!(st.loads(164).is_empty());
+        st.handle_key(key(KeyCode::Up));
+        assert!(st.loads(164).is_empty());
+        assert_eq!(st.loads(164), vec![SourceCmd::LoadPreview(sid.clone())]);
+        assert!(st.loads(164).is_empty(), "asked once");
+        // Compact widths show no footer, so nothing is read.
+        let mut narrow = sample_state();
+        snapshot_with_reply_at(&mut narrow, 1_000);
+        for _ in 0..3 {
+            assert!(narrow.loads(100).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_newer_reply_hides_the_old_footer_and_reloads_it() {
+        let mut st = sample_state();
+        snapshot_with_reply_at(&mut st, 1_000);
+        let sid = st.selected_session().unwrap().sid;
+        st.loads(164);
+        st.loads(164);
+        st.apply_source(SourceEvent::Preview {
+            sid: sid.clone(),
+            at: Some(1_000),
+            footer: Some("⟦state: needs-you⟧".into()),
+        });
+        let s = st.selected_session().unwrap();
+        assert_eq!(st.preview_footer(&s).as_deref(), Some("⟦state: needs-you⟧"));
+
+        snapshot_with_reply_at(&mut st, 2_000);
+        let s = st.selected_session().unwrap();
+        assert_eq!(st.preview_footer(&s), None, "old footer under a new reply");
+        st.loads(164);
+        assert_eq!(st.loads(164), vec![SourceCmd::LoadPreview(sid)]);
+    }
+
+    #[test]
+    fn an_open_session_reloads_when_its_reply_changes() {
+        let mut st = sample_state();
+        snapshot_with_reply_at(&mut st, 1_000);
+        let acts = st.handle_key(key(KeyCode::Char('o')));
+        let sid = st.open_sid.clone().unwrap();
+        assert_eq!(
+            acts,
+            vec![Action::Source(SourceCmd::LoadDetail(sid.clone()))]
+        );
+        assert!(st.loads(164).is_empty(), "already asked");
+        st.apply_source(SourceEvent::Detail {
+            sid: sid.clone(),
+            history: vec![],
+            turns: vec![],
+        });
+        assert!(st.loads(164).is_empty());
+        snapshot_with_reply_at(&mut st, 2_000);
+        assert_eq!(st.loads(164), vec![SourceCmd::LoadDetail(sid)]);
     }
 
     #[test]

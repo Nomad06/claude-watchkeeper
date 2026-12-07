@@ -1,9 +1,10 @@
 import AppKit
+import Combine
 import Foundation
 import UserNotifications
 import WatchkeeperCore
 
-/// Bridges `post_notification` / `dismiss_notification` from the agent onto macOS
+/// Bridges `post_notification` / `withdraw_notification` from the agent onto macOS
 /// `UNUserNotificationCenter` when running inside a signed `.app` bundle.
 @MainActor
 final class UserNotificationDriver: NSObject, UNUserNotificationCenterDelegate {
@@ -14,6 +15,7 @@ final class UserNotificationDriver: NSObject, UNUserNotificationCenterDelegate {
     private weak var appModel: AppModel?
     private weak var settingsModel: SettingsModel?
     private let onShowPanel: (PanelRoute) -> Void
+    private var cancellables = Set<AnyCancellable>()
 
     init(
         appModel: AppModel,
@@ -49,6 +51,20 @@ final class UserNotificationDriver: NSObject, UNUserNotificationCenterDelegate {
         Task {
             _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
         }
+        // Banners of sessions answered while the agent or the app was not
+        // running: remove them once the snapshot shows they no longer wait.
+        appModel?.$snapshot
+            .map(\.sessions)
+            .removeDuplicates()
+            .sink { [weak self] sessions in
+                self?.reconcile(sessions: sessions)
+            }
+            .store(in: &cancellables)
+    }
+
+    private func session(_ sid: String?) -> Session? {
+        guard let sid else { return nil }
+        return appModel?.snapshot.sessions.first(where: { $0.sid == sid })
     }
 
     func post(banner: BannerPayload) {
@@ -57,8 +73,17 @@ final class UserNotificationDriver: NSObject, UNUserNotificationCenterDelegate {
             // Leave un-acked so the agent falls back to AppleScript cleanly.
             return
         }
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        if banner.isExpired(nowMs: nowMs) {
+            // The agent has already shown its own fallback.
+            return
+        }
         let appearance = MenuBarAppearance.currentFromApp()
-        let spec = BannerContentSpec.from(payload: banner, isDark: appearance == .dark)
+        let spec = BannerContentSpec.from(
+            payload: banner,
+            isDark: appearance == .dark,
+            capability: BannerCapability(session: session(banner.sid))
+        )
 
         Task {
             let center = UNUserNotificationCenter.current()
@@ -82,7 +107,7 @@ final class UserNotificationDriver: NSObject, UNUserNotificationCenterDelegate {
             if let sound = spec.soundName {
                 content.sound = UNNotificationSound(named: UNNotificationSoundName("\(sound).aiff"))
             }
-            // M5: Time Sensitive requires entitlement; keep `.active` until Developer ID signing.
+            // Time Sensitive needs an entitlement only a Developer ID build has.
             content.interruptionLevel = (banner.level == "passive") ? .passive : .active
 
             if let tileKind = spec.tileKind,
@@ -102,18 +127,40 @@ final class UserNotificationDriver: NSObject, UNUserNotificationCenterDelegate {
             )
             do {
                 try await center.add(req)
-                await appModel?.ackNotification(id: banner.id)
+                let late = await appModel?.ackNotification(id: banner.id) ?? false
+                if late {
+                    // The agent fell back meanwhile: keep only its banner.
+                    center.removeDeliveredNotifications(withIdentifiers: [spec.requestID])
+                }
             } catch {
-                // Un-acked triggers agent AppleScript fallback after 2s.
+                // Un-acked: the agent falls back to AppleScript after its timeout.
             }
         }
     }
 
-    func dismiss(id: String) {
+    func withdraw(id: String) {
         guard Self.isBundledApp else { return }
         let center = UNUserNotificationCenter.current()
         center.removeDeliveredNotifications(withIdentifiers: [id])
         center.removePendingNotificationRequests(withIdentifiers: [id])
+    }
+
+    private func reconcile(sessions: [Session]) {
+        guard Self.isBundledApp else { return }
+        Task {
+            let center = UNUserNotificationCenter.current()
+            let delivered = await center.deliveredNotifications().map { note in
+                DeliveredBanner(
+                    id: note.request.identifier,
+                    sid: note.request.content.userInfo["sid"] as? String,
+                    category: note.request.content.categoryIdentifier
+                )
+            }
+            let stale = BannerReconciler.stale(delivered: delivered, sessions: sessions)
+            if !stale.isEmpty {
+                center.removeDeliveredNotifications(withIdentifiers: stale)
+            }
+        }
     }
 
     nonisolated func userNotificationCenter(
@@ -127,33 +174,65 @@ final class UserNotificationDriver: NSObject, UNUserNotificationCenterDelegate {
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        let actionID = response.actionIdentifier
+        let raw = response.actionIdentifier
+        let actionID: String? = raw == UNNotificationDefaultActionIdentifier ? nil : raw
+        if raw == UNNotificationDismissActionIdentifier {
+            return
+        }
         let sid = response.notification.request.content.userInfo["sid"] as? String
         await MainActor.run {
-            self.handleAction(actionID: actionID, sid: sid)
+            self.handle(actionID: actionID, sid: sid)
         }
     }
 
-    private func handleAction(actionID: String, sid: String?) {
-        switch actionID {
-        case BannerActionID.mute.rawValue:
-            if let sid {
-                Task { await appModel?.toggleMute(sid: sid, currentMuted: false) }
-            }
-        case BannerActionID.show.rawValue:
-            if let sid {
-                appModel?.openDetail(sid: sid)
-                onShowPanel(.detail(sid: sid))
-            }
-        case BannerActionID.logbook.rawValue:
-            appModel?.openPanelTab(.logbook)
-            onShowPanel(.logbook)
-        case BannerActionID.jump.rawValue, UNNotificationDefaultActionIdentifier:
-            if let sid {
-                Task { await appModel?.jump(sid: sid) }
-            }
-        default:
+    private func handle(actionID: String?, sid: String?) {
+        let current = session(sid)
+        let route = BannerRouter.route(
+            actionID: actionID,
+            sid: sid,
+            capability: BannerCapability(session: current)
+        )
+        switch route {
+        case .jump(let sid):
+            Task { await self.jumpShowingResult(sid: sid) }
+        case .copyAttach(let sid):
+            guard let current else { return }
+            appModel?.copyAttach(current)
+            show(.detail(sid: sid))
+        case .mute(let sid):
+            Task { await appModel?.setMute(sid: sid, on: true) }
+        case .detail(let sid):
+            show(.detail(sid: sid))
+        case .logbook:
+            show(.logbook)
+        case .sessions:
+            show(.sessions)
+        case .none:
             break
         }
+    }
+
+    /// A jump that ends in the fallback (attach command copied, terminal
+    /// brought to front) or fails says so in a toast; open the panel so the
+    /// toast is seen where it happens.
+    private func jumpShowingResult(sid: String) async {
+        guard let appModel else { return }
+        appModel.toast = nil
+        await appModel.jump(sid: sid)
+        if appModel.toast != nil {
+            show(.detail(sid: sid))
+        }
+    }
+
+    private func show(_ route: PanelRoute) {
+        switch route {
+        case .detail(let sid):
+            appModel?.openDetail(sid: sid)
+        case .logbook:
+            appModel?.openPanelTab(.logbook)
+        case .sessions:
+            appModel?.openPanelTab(.sessions)
+        }
+        onShowPanel(route)
     }
 }

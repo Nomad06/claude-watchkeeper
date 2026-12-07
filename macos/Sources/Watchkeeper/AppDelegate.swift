@@ -10,7 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var cancellables: Set<AnyCancellable> = []
 
     private let client = UnixAgentClient()
-    private lazy var model = AppModel(client: client)
+    private lazy var model = AppModel(client: client, pasteboard: SystemPasteboard(), system: SystemWorkspace())
     private lazy var settingsModel = SettingsModel(client: client, appModel: model)
     private lazy var panelController = PanelController(model: model)
     private lazy var settingsWindowController = SettingsWindowController(settingsModel: settingsModel, appModel: model)
@@ -48,17 +48,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         model.onRequestClose = { [weak self] in
             self?.panelController.close()
         }
-        model.onOpenSettings = { [weak self] in
-            self?.openSettingsWindow()
+        model.onRequestOpen = { [weak self] in
+            guard let self, !self.panelController.isOpen else { return }
+            self.panelController.open(anchoredTo: self.statusItem?.button)
         }
-        model.onOpenInTerminal = { [weak self] program in
-            self?.openTerminal(program: program)
+        model.onOpenSettings = { [weak self] section in
+            self?.openSettingsWindow(section: section)
         }
         model.onPostNotification = { [weak self] banner in
             self?.notificationDriver?.post(banner: banner)
         }
-        model.onDismissNotification = { [weak self] id in
-            self?.notificationDriver?.dismiss(id: id)
+        model.onWithdrawNotification = { [weak self] id in
+            self?.notificationDriver?.withdraw(id: id)
         }
 
         Publishers.CombineLatest3(model.$snapshot, model.$now, model.$agentReachable)
@@ -112,35 +113,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// `m1`: right-click offers pause 1 hour, open in Terminal and settings.
     private func showContextMenu() {
         let menu = NSMenu()
         menu.delegate = self
+        // Items are enabled by hand (Pause and Settings… need the agent); AppKit would enable them
+        // all again.
+        menu.autoenablesItems = false
 
-        let refreshItem = NSMenuItem(title: "Refresh", action: #selector(menuRefresh), keyEquivalent: "r")
-        refreshItem.target = self
-        menu.addItem(refreshItem)
-
-        let isPaused = (model.snapshot.signals.pausedUntil ?? 0) > model.now
-        let pauseTitle = isPaused ? "Resume pings" : "Pause pings 1 hour"
-        let pauseAction = isPaused ? #selector(menuResumePings) : #selector(menuPauseHour)
-        let pauseItem = NSMenuItem(title: pauseTitle, action: pauseAction, keyEquivalent: "")
+        let pauseItem = model.isPaused
+            ? NSMenuItem(title: Copy.menuResumePings, action: #selector(menuResumePings), keyEquivalent: "")
+            : NSMenuItem(title: Copy.menuPauseOneHour, action: #selector(menuPauseHour), keyEquivalent: "")
         pauseItem.target = self
+        pauseItem.isEnabled = model.agentReachable
         menu.addItem(pauseItem)
 
-        menu.addItem(.separator())
+        let terminalItem = NSMenuItem(title: Copy.menuOpenInTerminal, action: #selector(menuOpenInTerminal), keyEquivalent: "")
+        terminalItem.target = self
+        menu.addItem(terminalItem)
 
-        let loginItem = NSMenuItem(title: "Start at login", action: #selector(menuToggleLoginItem), keyEquivalent: "")
-        loginItem.target = self
-        loginItem.state = (SMAppService.mainApp.status == .enabled) ? .on : .off
-        menu.addItem(loginItem)
-
-        let settingsItem = NSMenuItem(title: "Settings…", action: #selector(menuOpenSettings), keyEquivalent: ",")
+        let settingsItem = NSMenuItem(title: Copy.menuSettings, action: #selector(menuOpenSettings), keyEquivalent: ",")
         settingsItem.target = self
+        settingsItem.isEnabled = model.canOpenSettings
         menu.addItem(settingsItem)
 
         menu.addItem(.separator())
 
-        let quitItem = NSMenuItem(title: "Quit Watchkeeper", action: #selector(menuQuit), keyEquivalent: "q")
+        let loginItem = NSMenuItem(title: Copy.menuStartAtLogin, action: #selector(menuToggleLoginItem), keyEquivalent: "")
+        loginItem.target = self
+        loginItem.state = (SMAppService.mainApp.status == .enabled) ? .on : .off
+        menu.addItem(loginItem)
+
+        let quitItem = NSMenuItem(title: Copy.menuQuit, action: #selector(menuQuit), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
 
@@ -148,10 +152,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.menu = menu
         item.button?.performClick(nil)
         item.menu = nil
-    }
-
-    @objc private func menuRefresh() {
-        Task { await model.refreshNow() }
     }
 
     @objc private func menuPauseHour() {
@@ -162,57 +162,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Task { await model.resumePings() }
     }
 
+    @objc private func menuOpenInTerminal() {
+        model.openInTerminal()
+    }
+
+    @objc private func menuOpenSettings() {
+        model.openSettings()
+    }
+
     @objc private func menuToggleLoginItem() {
         do {
             if SMAppService.mainApp.status == .enabled {
                 try SMAppService.mainApp.unregister()
-                model.showToast("Removed from Login Items")
+                model.showToast(Copy.loginItemOff)
             } else {
                 try SMAppService.mainApp.register()
-                model.showToast("Added to Login Items")
+                model.showToast(Copy.loginItemOn)
             }
         } catch {
-            model.showToast("Login item setting requires signed app in Applications")
+            model.showToast(Copy.loginItemFailed)
         }
-    }
-
-    @objc private func menuOpenSettings() {
-        openSettingsWindow()
+        if !panelController.isOpen {
+            panelController.open(anchoredTo: statusItem?.button)
+        }
     }
 
     @objc private func menuQuit() {
         NSApp.terminate(nil)
     }
 
-    private func openSettingsWindow() {
+    /// Settings… (`n1`): the settings window, in place of the panel; on `section` when given
+    /// ("Change hours" opens Notifications), else where it was.
+    private func openSettingsWindow(section: SettingsSection?) {
         if panelController.isOpen {
             panelController.close()
         }
-        settingsWindowController.show()
-    }
-
-    private func openTerminal(program: String?) {
-        let bundleID: String = switch program {
-        case "iTerm.app", "iTerm2", "iterm2":
-            "com.googlecode.iterm2"
-        case "WezTerm", "wezterm":
-            "com.github.wez.wezterm"
-        case "kitty":
-            "net.kovidgoyal.kitty"
-        case "ghostty", "Ghostty":
-            "com.mitchellh.ghostty"
-        case "WarpTerminal", "Warp":
-            "dev.warp.Warp-Stable"
-        default:
-            "com.apple.Terminal"
+        if let section {
+            settingsModel.section = section
         }
-
-        let targetURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
-            ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal")
-        guard let url = targetURL else { return }
-        let config = NSWorkspace.OpenConfiguration()
-        config.activates = true
-        NSWorkspace.shared.openApplication(at: url, configuration: config)
-        panelController.close()
+        settingsWindowController.show()
     }
 }

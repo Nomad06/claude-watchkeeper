@@ -1,4 +1,3 @@
-import AppKit
 import Combine
 import Foundation
 
@@ -13,86 +12,183 @@ public enum PanelRoute: Sendable, Equatable {
     case logbook
 }
 
+/// What the panel draws (`m2`–`m5`), decided by the model so the rules can be tested.
+public enum PanelScreen: Sendable, Equatable {
+    case agentDown
+    case nothingRunning
+    case sessions
+    case detail(sid: String)
+    case logbook
+}
+
+/// A key the panel handles, already mapped from the keyboard event.
+public enum PanelKey: Sendable, Equatable {
+    case up, down, left, right
+    case enter, space, escape
+    case sessionsTab, logbookTab, search, settings
+}
+
+public enum KeyResult: Sendable, Equatable {
+    case handled
+    case ignored
+    case closePanel
+}
+
 @MainActor
 public final class AppModel: ObservableObject {
     @Published public var snapshot: Snapshot
+    @Published public var truncated: Bool
     @Published public var now: Int64
     @Published public var agentReachable: Bool
     @Published public var route: PanelRoute = .sessions
     @Published public var selectedSessionID: String?
     @Published public var toast: String?
+    @Published public var notice: SettingsNotice?
 
-    // Detail screen state
+    // Session detail
     @Published public var detailHistory: [HistorySegment] = []
-    @Published public var detailTurns: [TranscriptTurn] = []
 
-    // Logbook screen state
+    // Logbook
     @Published public var logbookDate: String
     @Published public var logbookEntries: [LogbookEntry] = []
     @Published public var logbookDays14: [LogbookDayCount] = []
-    @Published public var selectedLogbookSID: String?
+    @Published public var selectedLogbookID: String?
     @Published public var canResumeInNewTab: Bool = false
     @Published public var searchOpen: Bool = false
     @Published public var searchQuery: String = ""
     @Published public var searchResults: [LogbookEntry] = []
     @Published public var todayClosedCount: Int = 0
+    /// `logbook_after` (settings.md), read from the agent; 60 until it answers.
     @Published public var logbookAfterMinutes: Int = 60
 
+    /// The panel asks to close (after a jump), or to open (to show a notice or an error from the
+    /// right-click menu, which has no panel of its own).
     public var onRequestClose: (() -> Void)?
-    public var onOpenSettings: (() -> Void)?
-    public var onOpenInTerminal: ((String?) -> Void)?
+    public var onRequestOpen: (() -> Void)?
+    /// Settings… (right-click, the sliders button, ⌘,): the app opens the settings window (`n1`),
+    /// on the given section, or where it was when nil.
+    public var onOpenSettings: ((SettingsSection?) -> Void)?
     public var onPostNotification: ((BannerPayload) -> Void)?
-    public var onDismissNotification: ((String) -> Void)?
+    public var onWithdrawNotification: ((String) -> Void)?
 
     public let timeZone: TimeZone
     private let client: (any AgentTransport)?
+    private let pasteboard: Pasteboard
+    private let system: SystemActions
+    private let clock: () -> Int64
     private var clockTimer: Timer?
 
     public init(
         client: (any AgentTransport)? = nil,
+        pasteboard: Pasteboard,
+        system: SystemActions,
         snapshot: Snapshot = .empty,
-        now: Int64 = Int64(Date().timeIntervalSince1970),
+        truncated: Bool = false,
+        now: Int64? = nil,
         agentReachable: Bool = true,
-        timeZone: TimeZone = .current
+        timeZone: TimeZone = .current,
+        clock: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970) }
     ) {
         self.client = client
+        self.pasteboard = pasteboard
+        self.system = system
+        self.clock = clock
         self.snapshot = snapshot
-        self.now = now
+        self.truncated = truncated
+        let start = now ?? clock()
+        self.now = start
         self.agentReachable = agentReachable
         self.timeZone = timeZone
-        self.logbookDate = Format.dayString(epoch: now, timeZone: timeZone)
+        self.logbookDate = Format.dayString(epoch: start, timeZone: timeZone)
         self.selectedSessionID = snapshot.sessions.first?.sid
     }
+
+    // MARK: Derived
 
     public var todayString: String {
         Format.dayString(epoch: now, timeZone: timeZone)
     }
 
     public var waitingCount: Int {
-        snapshot.sessions.filter { $0.group == 1 }.count
+        Presentation.waitingCount(snapshot.sessions)
     }
 
-    public var selectedDetailSession: Session? {
-        guard case .detail(let sid) = route else { return nil }
-        return snapshot.sessions.first(where: { $0.sid == sid })
+    public var isPaused: Bool {
+        (snapshot.signals.pausedUntil ?? 0) > now
     }
+
+    /// The session groups; none while the agent is down, since the last list may be stale and
+    /// its controls would need the agent (rule 3).
+    public var groups: [SessionGroup] {
+        guard agentReachable else { return [] }
+        return Presentation.groups(snapshot.sessions, now: now)
+    }
+
+    public var cards: [PanelCard] {
+        Presentation.cards(
+            snapshot: snapshot,
+            now: now,
+            agentReachable: agentReachable,
+            notice: notice,
+            timeZone: timeZone
+        )
+    }
+
+    public var hasErrorProblem: Bool {
+        !agentReachable || snapshot.problems.contains(where: \.isError)
+    }
+
+    /// `m5` "nothing running": no session, and nothing that needs fixing.
+    public var isNothingRunning: Bool {
+        snapshot.sessions.isEmpty && !hasErrorProblem
+    }
+
+    /// What the panel shows: while the agent is down, only the agent-down card, whatever the
+    /// route (no stale rows, no session detail, no logbook).
+    public var screen: PanelScreen {
+        if !agentReachable { return .agentDown }
+        switch route {
+        case .detail(let sid):
+            return session(sid) == nil ? sessionsScreen : .detail(sid: sid)
+        case .logbook:
+            return .logbook
+        case .sessions:
+            return sessionsScreen
+        }
+    }
+
+    private var sessionsScreen: PanelScreen {
+        isNothingRunning ? .nothingRunning : .sessions
+    }
+
+    public var activeTab: PanelTab {
+        if case .logbook = route { return .logbook }
+        return .sessions
+    }
+
+    public func session(_ sid: String) -> Session? {
+        snapshot.sessions.first { $0.sid == sid }
+    }
+
+    // MARK: Agent
 
     public func start() {
         guard let client else { return }
         client.startSubscription { [weak self] event in
             Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.handleEvent(event)
+                self?.apply(event)
             }
         }
         Task {
             await loadSnapshot()
+            await loadLogbookAfter()
             await loadLogbook(date: todayString)
         }
         clockTimer?.invalidate()
         clockTimer = Timer.scheduledTimer(withTimeInterval: 15.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.now = Int64(Date().timeIntervalSince1970)
+                guard let self else { return }
+                self.now = self.clock()
             }
         }
     }
@@ -103,49 +199,36 @@ public final class AppModel: ObservableObject {
         client?.stopSubscription()
     }
 
-    private func handleEvent(_ event: AgentEvent) {
-        now = Int64(Date().timeIntervalSince1970)
+    public func apply(_ event: AgentEvent) {
+        now = clock()
         switch event {
         case .connected(let ok):
             agentReachable = ok
-        case .sessions(let sessions):
+        case .sessions(let sessions, let cut):
             agentReachable = true
-            snapshot = Snapshot(
-                sessions: sessions,
-                signals: snapshot.signals,
-                problems: snapshot.problems,
-                truncated: snapshot.truncated
-            )
-            if selectedSessionID == nil || !sessions.contains(where: { $0.sid == selectedSessionID }) {
+            truncated = cut
+            snapshot = Snapshot(sessions: sessions, signals: snapshot.signals, problems: snapshot.problems, truncated: cut)
+            if selectedSessionID == nil || session(selectedSessionID ?? "") == nil {
                 selectedSessionID = sessions.first?.sid
             }
         case .signals(let signals):
             agentReachable = true
-            snapshot = Snapshot(
-                sessions: snapshot.sessions,
-                signals: signals,
-                problems: snapshot.problems,
-                truncated: snapshot.truncated
-            )
+            snapshot = Snapshot(sessions: snapshot.sessions, signals: signals, problems: snapshot.problems, truncated: snapshot.truncated)
         case .problems(let problems):
             agentReachable = true
-            snapshot = Snapshot(
-                sessions: snapshot.sessions,
-                signals: snapshot.signals,
-                problems: problems,
-                truncated: snapshot.truncated
-            )
+            snapshot = Snapshot(sessions: snapshot.sessions, signals: snapshot.signals, problems: problems, truncated: snapshot.truncated)
         case .postNotification(let banner):
             agentReachable = true
             onPostNotification?(banner)
-        case .dismissNotification(let id):
+        case .withdrawNotification(let id):
             agentReachable = true
-            onDismissNotification?(id)
+            onWithdrawNotification?(id)
         }
     }
 
-    public func ackNotification(id: String) async {
-        try? await client?.ack(notificationID: id)
+    /// True when the agent had already fallen back: the banner must go.
+    public func ackNotification(id: String) async -> Bool {
+        (try? await client?.ack(notificationID: id)) ?? false
     }
 
     public func openPanelTab(_ tab: PanelTab) {
@@ -156,15 +239,21 @@ public final class AppModel: ObservableObject {
         guard let client else { return }
         do {
             let snap = try await client.snapshot()
-            now = Int64(Date().timeIntervalSince1970)
+            now = clock()
             snapshot = snap
+            truncated = snap.truncated ?? false
             agentReachable = true
-            if selectedSessionID == nil {
+            if selectedSessionID == nil || session(selectedSessionID ?? "") == nil {
                 selectedSessionID = snap.sessions.first?.sid
             }
         } catch {
             agentReachable = false
         }
+    }
+
+    func loadLogbookAfter() async {
+        guard let client, let v = try? await client.configGet(key: "logbook_after"), let n = Int(v), n > 0 else { return }
+        logbookAfterMinutes = n
     }
 
     public func refreshNow() async {
@@ -173,21 +262,43 @@ public final class AppModel: ObservableObject {
             try await client.refresh()
             await loadSnapshot()
         } catch {
-            showToast("Couldn't refresh sessions")
+            showToast(Copy.refreshFailed)
         }
     }
+
+    /// "Run checks" on a needs-fixing card: the doctor's checks, then a fresh list.
+    public func runChecks() async {
+        guard let client else { return }
+        do {
+            _ = try await client.doctor()
+            try await client.refresh()
+            await loadSnapshot()
+            showToast(Copy.checksDone)
+        } catch {
+            showToast(Copy.checksFailed)
+        }
+    }
+
+    /// "Try again" while the agent can't be reached.
+    public func reconnect() async {
+        await loadSnapshot()
+        if !agentReachable {
+            showToast(Copy.agentUnreachable)
+        }
+    }
+
+    // MARK: Navigation
 
     public func openDetail(sid: String) {
         selectedSessionID = sid
         route = .detail(sid: sid)
         detailHistory = []
-        detailTurns = []
         guard let client else { return }
         Task {
-            async let segs = try? client.history(sid: sid)
-            async let tail = try? client.transcriptTail(sid: sid, turns: 10)
-            detailHistory = await segs ?? []
-            detailTurns = await tail ?? []
+            let segs = (try? await client.history(sid: sid)) ?? []
+            if case .detail(let current) = route, current == sid {
+                detailHistory = segs
+            }
         }
     }
 
@@ -201,47 +312,115 @@ public final class AppModel: ObservableObject {
         }
     }
 
+    /// The settings window loads and saves through the agent, so it is offered only while the
+    /// agent answers (rule 3): right-click Settings…, the sliders button, ⌘, and Change hours.
+    public var canOpenSettings: Bool {
+        agentReachable
+    }
+
+    /// Settings…: the settings window (`n1`), opened by the app; nothing while the agent is down.
+    public func openSettings(_ section: SettingsSection? = nil) {
+        guard canOpenSettings else { return }
+        onOpenSettings?(section)
+    }
+
+    /// "Change hours" (`m5` quiet hours): the settings window's Notifications section, where the
+    /// quiet hours are.
+    public func changeQuietHours() {
+        openSettings(.notifications)
+    }
+
+    public func showNotice(_ n: SettingsNotice) {
+        notice = n
+        route = .sessions
+    }
+
+    public func dismissNotice() {
+        notice = nil
+    }
+
+    // MARK: Session actions
+
+    public func perform(_ action: RowAction, on s: Session) {
+        switch action {
+        case .jump: Task { await jump(sid: s.sid) }
+        case .copyAttach: copyAttach(s)
+        case .details, .more: openDetail(sid: s.sid)
+        case .mute(let muted): Task { await setMute(sid: s.sid, on: !muted) }
+        }
+    }
+
+    public func perform(_ action: MoreAction, on s: Session) {
+        switch action {
+        case .copyAttach: copyAttach(s)
+        case .copyResume: Task { await copyResume(s) }
+        case .mute(let muted): Task { await setMute(sid: s.sid, on: !muted) }
+        case .openFolder: system.revealInFinder(s.cwd)
+        }
+    }
+
+    public func perform(_ action: DetailAction, on s: Session) {
+        switch action {
+        case .jump: Task { await jump(sid: s.sid) }
+        case .copyAttach: copyAttach(s)
+        case .copyResume: Task { await copyResume(s) }
+        case .mute(let muted): Task { await setMute(sid: s.sid, on: !muted) }
+        }
+    }
+
     public func jump(sid: String) async {
         guard let client else { return }
         do {
             let resp = try await client.jump(sid: sid)
-            if resp.method == "fallback" {
-                if let cmd = resp.command {
-                    if resp.copied == true {
-                        showToast("Copied attach command: \(cmd)")
-                    } else {
-                        copyToClipboard(cmd)
-                        showToast("Attach command copied: \(cmd)")
-                    }
-                } else {
-                    showToast("Brought \(resp.app ?? "terminal") to front")
-                }
-            } else {
+            guard resp.method == "fallback" else {
                 onRequestClose?()
+                return
+            }
+            if let cmd = resp.command {
+                if resp.copied != true {
+                    pasteboard.copy(cmd)
+                }
+                showToast(Copy.attachCopied(cmd))
+            } else {
+                showToast(Copy.broughtToFront(resp.app))
             }
         } catch AgentClientError.serverError(let code, _) {
             switch code {
-            case "denied":
-                showToast("Allow Automation in System Settings › Privacy & Security › Automation")
-            case "detached":
-                showToast("No tmux client attached")
-            case "gone":
-                showToast("Session is no longer open")
-            default:
-                showToast("Couldn't switch to terminal")
+            case "denied": showToast(Copy.jumpDenied)
+            case "detached": showToast(Copy.jumpDetached)
+            case "gone": showToast(Copy.jumpGone)
+            default: showToast(Copy.jumpFailed)
             }
         } catch {
-            showToast("Couldn't reach watchkeeper agent")
+            showToast(Copy.agentUnreachable)
         }
     }
 
-    public func toggleMute(sid: String, currentMuted: Bool) async {
+    /// Only offered when `short` is known (rule 3), so there is always a command to copy.
+    public func copyAttach(_ s: Session) {
+        guard let cmd = s.attachCommand else { return }
+        pasteboard.copy(cmd)
+        showToast(Copy.copied(cmd))
+    }
+
+    public func copyResume(_ s: Session) async {
+        let cmd = (try? await client?.resumeCommand(sid: s.sid)) ?? s.resumeCommand
+        pasteboard.copy(cmd)
+        showToast(Copy.copiedResume)
+    }
+
+    public func copyCommand(_ text: String) {
+        pasteboard.copy(text)
+        showToast(Copy.copiedCommand)
+    }
+
+    public func setMute(sid: String, on: Bool) async {
         guard let client else { return }
         do {
-            try await client.mute(sid: sid, on: !currentMuted)
+            try await client.mute(sid: sid, on: on)
             await loadSnapshot()
         } catch {
-            showToast("Couldn't update mute")
+            showToast(Copy.muteFailed)
         }
     }
 
@@ -251,7 +430,8 @@ public final class AppModel: ObservableObject {
             _ = try await client.pause(minutes: 60)
             await loadSnapshot()
         } catch {
-            showToast("Couldn't pause pings")
+            showToast(Copy.pauseFailed)
+            onRequestOpen?()
         }
     }
 
@@ -261,224 +441,270 @@ public final class AppModel: ObservableObject {
             try await client.resume()
             await loadSnapshot()
         } catch {
-            showToast("Couldn't resume pings")
+            showToast(Copy.resumeFailed)
+            onRequestOpen?()
         }
     }
 
-    public func notifyNow(sid: String) async {
+    /// "Notify me anyway" (m5 quiet hours): `notify_now` for each catch-up session that would be
+    /// sent. The agent answers the same for "sent now" and "already sent", so the toast says only
+    /// that a message went out. One toast holds a line per session, so no result is lost.
+    public func notifyAnyway() async {
         guard let client else { return }
-        do {
-            try await client.notifyNow(sid: sid)
-            showToast("Notification sent")
-            await loadSnapshot()
-        } catch {
-            showToast("Couldn't send notification")
+        var lines: [String] = []
+        for s in Presentation.notifyAnywayTargets(snapshot: snapshot, now: now) {
+            let folder = Format.clean(s.folder)
+            do {
+                try await client.notifyNow(sid: s.sid)
+                lines.append(Copy.notifySent(folder))
+            } catch AgentClientError.serverError(let code, _) {
+                lines.append(Copy.notifyError(code, folder: folder))
+            } catch {
+                lines.append(Copy.agentUnreachable)
+            }
         }
-    }
-
-    public func runDoctorChecks() async {
-        guard let client else { return }
-        do {
-            _ = try await client.doctor()
-            try await client.refresh()
-            await loadSnapshot()
-        } catch {
-            showToast("Doctor check failed")
+        if !lines.isEmpty {
+            showToast(lines.joined(separator: "\n"))
         }
+        await loadSnapshot()
     }
 
-    public func copyAttachCommand(session: Session) async {
-        if let cmd = session.attachCommand {
-            copyToClipboard(cmd)
-            showToast("Copied: \(cmd)")
-            return
-        }
-        guard let client else { return }
-        do {
-            let cmd = try await client.attachCommand(sid: session.sid)
-            copyToClipboard(cmd)
-            showToast("Copied: \(cmd)")
-        } catch {
-            showToast("No attach command available")
-        }
-    }
-
-    public func copyResumeCommand(session: Session) async {
-        if let client, let cmd = try? await client.resumeCommand(sid: session.sid) {
-            copyToClipboard(cmd)
-            showToast("Copied resume command")
-            return
-        }
-        copyToClipboard(session.resumeCommand)
-        showToast("Copied resume command")
-    }
-
-    public func copyText(_ text: String, feedback: String) {
-        copyToClipboard(text)
-        showToast(feedback)
-    }
-
-    public func openFolderInFinder(_ path: String) {
-        guard !path.isEmpty else { return }
-        NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path)
-    }
-
+    /// "Open in Terminal": the terminal of the most recently started session, else Terminal.
     public func openInTerminal() {
-        let program = snapshot.sessions.first?.terminal?.program
-        onOpenInTerminal?(program)
+        let recent = snapshot.sessions.max { ($0.startedAt ?? $0.since ?? 0) < ($1.startedAt ?? $1.since ?? 0) }
+        if system.openTerminal(program: recent?.terminal?.program) {
+            onRequestClose?()
+        } else {
+            showToast(Copy.terminalNotFound)
+        }
+    }
+
+    // MARK: Logbook
+
+    public var logbookList: [LogbookEntry] {
+        searchOpen && !searchQuery.trimmingCharacters(in: .whitespaces).isEmpty ? searchResults : logbookEntries
+    }
+
+    public var selectedLogbookEntry: LogbookEntry? {
+        logbookList.first { $0.id == selectedLogbookID }
     }
 
     public func loadLogbook(date: String) async {
         logbookDate = date
         guard let client else { return }
-        let fromDate = Format.shiftDay(dateString: todayString, byDays: -13, timeZone: timeZone)
-        async let dayEntries = try? client.logbook(date: date)
-        async let range = try? client.logbookRange(from: fromDate, to: todayString)
-        let entries = await dayEntries ?? []
-        let days = await range ?? []
+        let from = Format.shiftDay(dateString: todayString, byDays: -13, timeZone: timeZone)
+        let entries = (try? await client.logbook(date: date)) ?? []
+        let days = (try? await client.logbookRange(from: from, to: todayString)) ?? []
         logbookEntries = entries
         logbookDays14 = days
         if date == todayString {
             todayClosedCount = entries.count
-        } else if let todayRow = days.first(where: { $0.date == todayString }) {
-            todayClosedCount = todayRow.entries
-        }
-        if let sel = selectedLogbookSID, entries.contains(where: { $0.sid == sel }) {
-            await checkResumeCapability(sid: sel)
-        } else if let first = entries.first {
-            selectedLogbookSID = first.sid
-            await checkResumeCapability(sid: first.sid)
         } else {
-            selectedLogbookSID = nil
+            todayClosedCount = days.first { $0.date == todayString }?.entries ?? todayClosedCount
+        }
+        let keep = selectedLogbookID.flatMap { id in entries.first { $0.id == id } }
+        if let e = keep ?? entries.first {
+            await selectLogbookEntry(e)
+        } else {
+            selectedLogbookID = nil
             canResumeInNewTab = false
         }
     }
 
-    public func selectLogbookEntry(sid: String) async {
-        selectedLogbookSID = sid
-        await checkResumeCapability(sid: sid)
+    public func shiftLogbookDay(_ delta: Int) async {
+        let target = Format.shiftDay(dateString: logbookDate, byDays: delta, timeZone: timeZone)
+        guard target <= todayString else { return }
+        selectedLogbookID = nil
+        await loadLogbook(date: target)
     }
 
-    private func checkResumeCapability(sid: String) async {
-        guard let client else {
-            canResumeInNewTab = false
-            return
-        }
-        do {
-            let resp = try await client.openInNewTab(sid: sid, check: true)
+    public func selectLogbookEntry(_ e: LogbookEntry) async {
+        selectedLogbookID = e.id
+        canResumeInNewTab = false
+        guard let client, let resp = try? await client.openInNewTab(sid: e.sid, check: true) else { return }
+        if selectedLogbookID == e.id {
             canResumeInNewTab = resp.ok && resp.method != nil
-        } catch {
-            canResumeInNewTab = false
         }
     }
 
-    public func resumeInNewTab(sid: String) async {
+    public func resumeInNewTab(_ e: LogbookEntry) async {
         guard let client else { return }
         do {
-            let resp = try await client.openInNewTab(sid: sid, check: false)
+            let resp = try await client.openInNewTab(sid: e.sid, check: false)
             if resp.ok {
                 onRequestClose?()
             } else {
-                showToast("Couldn't resume in new tab")
+                showToast(Copy.resumeTabFailed)
             }
         } catch AgentClientError.serverError(let code, _) where code == "running" {
-            showToast("Session is already running")
+            showToast(Copy.resumeTabRunning)
         } catch {
-            showToast("Couldn't resume in new tab")
+            showToast(Copy.resumeTabFailed)
         }
     }
 
-    public func openTodayLogbookFile() async {
+    public func copyLogbookResume(_ e: LogbookEntry) {
+        pasteboard.copy(e.resumeCmd)
+        showToast(Copy.copiedResume)
+    }
+
+    /// Opens the file of the selected entry's own day (a search hit can be from another day),
+    /// else the shown day's.
+    public func openLogbookFile() async {
         guard let client else { return }
+        let date = selectedLogbookEntry?.day(timeZone: timeZone) ?? logbookDate
         do {
-            let info = try await client.logbookPath(date: logbookDate)
-            if info.exists {
-                NSWorkspace.shared.open(URL(fileURLWithPath: info.path))
-            } else {
-                showToast("No logbook file for this day")
+            let info = try await client.logbookPath(date: date)
+            if info.exists, system.openFile(URL(fileURLWithPath: info.path)) {
+                return
             }
+            showToast(info.exists ? Copy.logbookFileFailed : Copy.noLogbookFile)
         } catch {
-            showToast("Couldn't open logbook file")
+            showToast(Copy.logbookFileFailed)
+        }
+    }
+
+    public func toggleSearch() {
+        searchOpen.toggle()
+        if !searchOpen {
+            searchQuery = ""
+            searchResults = []
         }
     }
 
     public func performLogbookSearch() async {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else {
+        guard !q.isEmpty, let client else {
             searchResults = []
             return
         }
-        guard let client else { return }
-        do {
-            searchResults = try await client.logbookSearch(query: q, days: 30)
-        } catch {
-            searchResults = []
+        searchResults = (try? await client.logbookSearch(query: q, days: 30)) ?? []
+    }
+
+    // MARK: Keyboard
+
+    /// Every key the panel handles (`m2`–`m5`). The panel maps events to `PanelKey` and closes
+    /// itself on `.closePanel`.
+    public func handle(_ key: PanelKey) -> KeyResult {
+        // Agent down: the panel shows only the agent-down card, so only Esc works (the settings
+        // window needs the agent too).
+        if !agentReachable {
+            switch key {
+            case .escape:
+                if notice != nil {
+                    notice = nil
+                    return .handled
+                }
+                return .closePanel
+            default:
+                return .ignored
+            }
+        }
+        switch key {
+        case .sessionsTab:
+            switchTab(.sessions)
+            return .handled
+        case .logbookTab:
+            switchTab(.logbook)
+            return .handled
+        case .settings:
+            openSettings()
+            return .handled
+        case .search:
+            if activeTab != .logbook { switchTab(.logbook) }
+            toggleSearch()
+            return .handled
+        case .escape:
+            if case .detail = route {
+                route = .sessions
+                return .handled
+            }
+            if route == .logbook {
+                // The Logbook shows no notice: Esc closes the search, then the panel.
+                if searchOpen {
+                    toggleSearch()
+                    return .handled
+                }
+                return .closePanel
+            }
+            if notice != nil {
+                notice = nil
+                return .handled
+            }
+            return .closePanel
+        case .up, .down:
+            moveSelection(delta: key == .up ? -1 : 1)
+            return .handled
+        case .left, .right:
+            guard route == .logbook else { return .ignored }
+            Task { await shiftLogbookDay(key == .left ? -1 : 1) }
+            return .handled
+        case .enter:
+            return activateSelected() ? .handled : .ignored
+        case .space:
+            guard route == .sessions, let sid = selectedSessionID, session(sid) != nil else { return .ignored }
+            openDetail(sid: sid)
+            return .handled
         }
     }
 
     public func moveSelection(delta: Int) {
         switch route {
         case .sessions:
-            let sids = snapshot.sessions.map(\.sid)
+            let sids = groups.flatMap(\.rows).map(\.id)
             guard !sids.isEmpty else { return }
-            if let cur = selectedSessionID, let idx = sids.firstIndex(of: cur) {
-                let next = max(0, min(sids.count - 1, idx + delta))
-                selectedSessionID = sids[next]
-            } else {
+            guard let cur = selectedSessionID, let i = sids.firstIndex(of: cur) else {
                 selectedSessionID = sids.first
+                return
             }
+            selectedSessionID = sids[max(0, min(sids.count - 1, i + delta))]
         case .logbook:
-            let list = searchOpen && !searchResults.isEmpty ? searchResults : logbookEntries
-            let sids = list.map(\.sid)
-            guard !sids.isEmpty else { return }
-            if let cur = selectedLogbookSID, let idx = sids.firstIndex(of: cur) {
-                let next = max(0, min(sids.count - 1, idx + delta))
-                Task { await selectLogbookEntry(sid: sids[next]) }
-            } else if let first = sids.first {
-                Task { await selectLogbookEntry(sid: first) }
-            }
+            let list = logbookList
+            guard !list.isEmpty else { return }
+            let i = list.firstIndex { $0.id == selectedLogbookID }.map { $0 + delta } ?? 0
+            let e = list[max(0, min(list.count - 1, i))]
+            Task { await selectLogbookEntry(e) }
         case .detail:
             break
         }
     }
 
-    public func activateSelected() {
+    /// ↵: the selected row's first action; in detail its first button; in the logbook, resume.
+    @discardableResult
+    public func activateSelected() -> Bool {
         switch route {
         case .sessions:
-            guard let sid = selectedSessionID,
-                  let s = snapshot.sessions.first(where: { $0.sid == sid }) else { return }
-            if s.capabilities.jump != nil {
-                Task { await jump(sid: s.sid) }
+            guard let sid = selectedSessionID, let s = session(sid) else { return false }
+            if let a = Presentation.primaryAction(s) {
+                perform(a, on: s)
             } else {
-                openDetail(sid: s.sid)
+                openDetail(sid: sid)
             }
+            return true
         case .detail(let sid):
-            if let s = snapshot.sessions.first(where: { $0.sid == sid }), s.capabilities.jump != nil {
-                Task { await jump(sid: sid) }
-            }
+            guard let s = session(sid) else { return false }
+            guard let a = Presentation.detail(s, now: now, timeZone: timeZone).permissionAction else { return false }
+            perform(a, on: s)
+            return true
         case .logbook:
-            if let sid = selectedLogbookSID {
-                if canResumeInNewTab {
-                    Task { await resumeInNewTab(sid: sid) }
-                } else if let entry = logbookEntries.first(where: { $0.sid == sid }) {
-                    copyText(entry.resumeCmd, feedback: "Copied resume command")
-                }
+            guard let e = selectedLogbookEntry else { return false }
+            if canResumeInNewTab {
+                Task { await resumeInNewTab(e) }
+            } else {
+                copyLogbookResume(e)
             }
+            return true
         }
     }
 
-    private func copyToClipboard(_ text: String) {
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.setString(text, forType: .string)
-    }
+    // MARK: Toast
 
     public func showToast(_ message: String) {
         toast = message
-        Task {
+        Task { [weak self] in
             try? await Task.sleep(nanoseconds: 2_500_000_000)
-            if toast == message {
-                toast = nil
+            if self?.toast == message {
+                self?.toast = nil
             }
         }
     }

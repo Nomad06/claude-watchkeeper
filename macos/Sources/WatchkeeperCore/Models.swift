@@ -439,7 +439,7 @@ public struct Signals: Codable, Sendable, Equatable {
 
     public var channelSummary: String {
         let onLabels = channels.filter(\.on).map(\.label)
-        return onLabels.isEmpty ? "Off" : onLabels.joined(separator: " + ")
+        return onLabels.isEmpty ? Copy.channelsOff : onLabels.joined(separator: " + ")
     }
 }
 
@@ -456,6 +456,10 @@ public struct Problem: Codable, Sendable, Equatable, Identifiable {
         case fixCommand = "fix_command"
         case action
     }
+
+    /// Only `error` problems mean "needs fixing" (red `!`, danger card). `warn` and `info`
+    /// show as the m5 "i" cards.
+    public var isError: Bool { severity == "error" }
 
     public init(
         id: String,
@@ -523,7 +527,14 @@ public struct LogbookEntry: Codable, Sendable, Equatable, Identifiable {
     public let summary: LogbookSummary?
     public let summaryModel: String?
 
-    public var id: String { "\(sid)-\(startedAt ?? 0)-\(endedAt ?? 0)" }
+    /// Unique across days: a session can have an idle entry one day and an ended entry the next.
+    public var id: String { "\(sid)@\(endedAt ?? startedAt ?? 0)" }
+
+    /// The local day (`yyyy-MM-dd`) the entry belongs to: the day it ended, else the day it started.
+    public func day(timeZone: TimeZone) -> String? {
+        guard let at = endedAt ?? startedAt else { return nil }
+        return Format.dayString(epoch: at, timeZone: timeZone)
+    }
 
     public enum CodingKeys: String, CodingKey {
         case sid, folder, cwd, mission, state, reason, next
@@ -663,6 +674,13 @@ public struct BannerPayload: Codable, Sendable, Equatable, Identifiable {
     public let kind: String
     public let wait: Int64
     public let folder: String
+    /// Epoch milliseconds after which the agent no longer waits for the ack.
+    public let deadlineMs: Int64?
+
+    public enum CodingKeys: String, CodingKey {
+        case id, thread, sid, title, subtitle, body, category, sound, level, state, kind, wait, folder
+        case deadlineMs = "deadline_ms"
+    }
 
     public init(
         id: String,
@@ -677,7 +695,8 @@ public struct BannerPayload: Codable, Sendable, Equatable, Identifiable {
         state: String = "needs-you",
         kind: String = "needs-you",
         wait: Int64 = 600,
-        folder: String
+        folder: String,
+        deadlineMs: Int64? = nil
     ) {
         self.id = id
         self.thread = thread
@@ -692,6 +711,7 @@ public struct BannerPayload: Codable, Sendable, Equatable, Identifiable {
         self.kind = kind
         self.wait = wait
         self.folder = folder
+        self.deadlineMs = deadlineMs
     }
 }
 
@@ -723,12 +743,14 @@ public struct SettingItem: Codable, Sendable, Equatable, Identifiable {
 }
 
 public struct FolderRule: Codable, Sendable, Equatable, Identifiable {
-    public var id: String { "\(folder)-\(when)-\(channels.joined(separator: ","))" }
+    public var id: String { "\(folder)-\(when)-\(channels?.joined(separator: ",") ?? "notify")" }
     public var folder: String
     public var when: String
-    public var channels: [String]
+    /// nil: the rule has no channels of its own and uses `notify`
+    /// (settings.md §3). `rules_get` sends it as null.
+    public var channels: [String]?
 
-    public init(folder: String, when: String, channels: [String] = []) {
+    public init(folder: String, when: String, channels: [String]? = nil) {
         self.folder = folder
         self.when = when
         self.channels = channels
@@ -765,15 +787,24 @@ public struct DataStats: Codable, Sendable, Equatable {
 }
 
 public enum Format {
-    /// Replaces ASCII control chars with spaces (matches `fmt::clean`).
+    /// Every control character (C0, DEL, C1) and bidi control becomes a space, as `fmt::clean`
+    /// does in Rust, so session text can't reorder or break a line.
     public static func clean(_ text: String) -> String {
-        String(text.map { ch in
-            let scalars = ch.unicodeScalars
-            if scalars.allSatisfy({ $0.value < 0x20 || $0.value == 0x7F }) {
-                return " "
+        var out = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars {
+            switch scalar.value {
+            case 0x00...0x1F, 0x7F...0x9F, 0x202A...0x202E, 0x2066...0x2069:
+                out.append(" ")
+            default:
+                out.append(scalar)
             }
-            return ch
-        })
+        }
+        return String(out)
+    }
+
+    /// A number of minutes in the `12m`, `1h 5m` form (rule 10).
+    public static func duration(minutes: Int) -> String {
+        age(seconds: Int64(minutes) * 60)
     }
 
     /// Formats elapsed seconds like `12m`, `1h 5m`, or `0m` (< 60s -> `0m`, matching `fmt::age`).
@@ -840,11 +871,7 @@ public enum Format {
         display.locale = Locale(identifier: "en_US_POSIX")
         display.timeZone = timeZone
         display.dateFormat = "EEE d MMM"
-        let formatted = display.string(from: date)
-        if dateString == todayString {
-            return "Today · \(formatted)"
-        }
-        return formatted
+        return Copy.dayTitle(display.string(from: date), isToday: dateString == todayString)
     }
 
     public static func shortDay(dateString: String, timeZone: TimeZone = .current) -> String {
@@ -870,13 +897,5 @@ public enum Format {
         cal.timeZone = timeZone
         guard let shifted = cal.date(byAdding: .day, value: delta, to: date) else { return dateString }
         return parser.string(from: shifted)
-    }
-
-    public static func channelWord(_ ch: String) -> String {
-        switch ch {
-        case "desktop": "Mac"
-        case "slack": "Slack"
-        default: ch
-        }
     }
 }

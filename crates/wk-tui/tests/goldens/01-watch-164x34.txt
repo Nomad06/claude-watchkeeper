@@ -1,34 +1,34 @@
  watchkeeper   1 Watch   2 Logbook   3 Signals   4 Settings                                                              signals Mac + Slack · 7/20 today  14:32:08
- 8 sessions   ▲ 2 need you  ■ 1 blocked  ✓ 2 done  ○ 1 idle  ● 2 working  ~ 4 stale                                                       group: state  filter: all
-  STATE             AGE FOLDER           MISSION                                 NEXT                                           PINGS                           ID
- needs you · 3 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
-▶ ▲ NEEDS YOU       12m docs             update API reference                    approve the new endpoint table                 ✓10m · 30m at 14:50           7c2e
-  ▲ NEEDS YOU        3m billing          permission? upgrade Stripe SDK          Bash(npm run migrate)                          first at 14:39                b41a
-  ■ BLOCKED        ~41m infra            nightly backup job                      needs S3 write access                          ✓10m · ✓30m · 1h 30m at 15…   0d9f
- done · 2 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
-  ✓ DONE         ~1h 5m site             pricing page copy                       review wording on mobile                       —                             3b77
-  ✓ DONE           ~20m web-app          fix login redirect                      open the PR                                    —                             a5e3
- idle · 1 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
-  ○ IDLE           ~48m data-pipeline    null date parsing                       rerun backfill tomorrow                        logbook at 14:44              e812
- working · 2 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
-  ● WORKING          6m api              flaky reconnect test                    watch 20 test runs                             —                             6f1c
-  ● WORKING          2m mobile           offline sync queue                      —                                              —                             91c0
+  8 sessions   ▲ 2 need you   ■ 1 blocked   ✓ 2 done   ○ 1 idle   ● 2 working   ~ 4 stale hasn't changed for 15m+                     group: state ▾   filter: all
+       STATE          AGE     FOLDER          MISSION                                    NEXT                                       PINGS                   ID
+   needs you · 3 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+   ▶   ▲ NEEDS YOU    12m     docs            update API reference                       approve the new endpoint table             ✓10m · 30m at 14:50     7c2e
+       ▲ NEEDS YOU    3m      billing         permission? upgrade Stripe SDK             Bash(npm run migrate)                      first at 14:39          b41a
+       ■ BLOCKED      ~41m    infra           nightly backup job                         needs S3 write access                      ✓10m ✓30m · 1h 30m at…  0d9f
+   done · 2 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+       ✓ DONE         ~1h 5m  site            pricing page copy                          review wording on mobile                   —                       3b77
+       ✓ DONE         ~20m    web-app         fix login redirect                         open the PR                                —                       a5e3
+   idle · 1 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+       ○ IDLE         ~48m    data-pipeline   null date parsing                          rerun backfill tomorrow                    logbook at 14:44        e812
+   working · 2 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+       ● WORKING      6m      api             flaky reconnect test                       watch 20 test runs                         —                       6f1c
+       ● WORKING      2m      mobile          offline sync queue                         —                                          —                       91c0
+
+  ┌ docs · update API reference ──────────────────────────────────────────────────────────────────────── ~/code/docs · 7c2e91f0 · started 13:58 · iTerm2 · tab 3 ┐
+  │ state   ▲ needs you · asked a question 12m ago                                                                                                               │
+  │ next    approve the new endpoint table                                                                                                                       │
+  │ pings   ✓ 10m sent 14:30 → Mac, Slack · 30m at 14:50 · 1h 30m at 15:50 · replying cancels them                                                               │
+  │ ── last reply ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+  │ I've regenerated the endpoint table from openapi.yaml. Two endpoints changed shape, /v2/invoices and /v2/refunds.                                            │
+  │ Should I mark the old ones deprecated, or remove them from the reference?                                                                                    │
+  │ ⟦mission: update API reference⟧ ⟦state: needs-you⟧ ⟦next: approve the new endpoint table⟧                                                                    │
+  │                                                                                                                                                              │
+  │  ↵  jump to terminal   o  open session   a  copy attach command   y  copy resume command   m  mute pings                                                     │
+  └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 
 
 
 
 
 
-
-
-
-┌ docs · update API reference ────────────────────────────────────────────────────────────────────────────── ~/code/docs · 7c2e91f0 · started 13:58 · iTerm2 tab 3 ┐
-│ state  ▲ needs you · asked a question 12m ago                                                                                                                    │
-│ next   approve the new endpoint table                                                                                                                            │
-│ pings  ✓ 10m sent 14:30 → Mac, Slack · 30m at 14:50 · 1h 30m at 15:50                                                                                            │
-│ — last reply ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────  │
-│ I've regenerated the endpoint table from openapi.yaml. Two endpoints changed shape, /v2/invoices and /v2/refunds.                                                │
-│ Should I mark the old ones deprecated, or remove them from the reference?                                                                                        │
-│                                                                                                                                                                  │
-└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-  ↑↓  move   ↵  jump   o  open   n  next   /  filter   g  group   p  pause   m  mute   :  cmds   ?  help   q  quit
+  ↑↓  move   ↵  jump   o  open   n  next waiting   /  filter   g  group   p  pause pings   :  commands   ?  help   q  quit
