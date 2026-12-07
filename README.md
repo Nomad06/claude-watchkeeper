@@ -53,27 +53,28 @@ What the installer sets up:
 
 ## Three ways to watch
 
+Screenshots are from the design, with sample data.
+
 ### 1. Menu bar app (`Watchkeeper.app`, macOS 13+)
 
 Lives in your menu bar with instant status counts and opens with a click or `⌥⌘W`:
 
-| Sessions & quick actions | Session detail & permission prompt | Notification Settings |
-|---|---|---|
-| ![Menu bar sessions view](docs/design/menubar/screenshots/m2-sessions.png) | ![Menu bar session detail and permission](docs/design/menubar/screenshots/m3-session-and-permission.png) | ![Menu bar settings window](docs/design/menubar/screenshots/n1-notification-settings.png) |
+| Menu bar icon | Logbook |
+|---|---|
+| ![Menu bar icon states](docs/design/menubar/screenshots/m1-icon.png) | ![Menu bar logbook view](docs/design/menubar/screenshots/m4-logbook.png) |
 
 - Jump straight to the session's `tmux`, `iTerm2`, `Terminal`, `WezTerm`, or `kitty` tab, or copy `claude attach <id>` elsewhere.
-- Browse the 14-day Logbook chart, search closed sessions, open stale sessions in a new tab, and configure all notifications live with a real-time Mac/Slack banner preview.
-- With opt-in `reply=1`, reply directly to waiting sessions or click **Allow once**, **Always allow in `<folder>`**, or **Deny** with an optional explanation.
+- Browse the 14-day Logbook chart, search closed sessions, resume a closed session in a new tab, and configure all notifications live with a real-time Mac/Slack banner preview.
 
 ### 2. Terminal app & CLI (`watchkeeper`)
 
 Run `watchkeeper` with no arguments inside any terminal (`macOS` or `Linux`, works over SSH, adapts to `< 80`, `80–119`, and `≥ 120` column layouts, and respects `NO_COLOR`):
 
-| Watch (`01`) | Session detail (`02`) | Permission prompt (`03`) | Logbook (`05`) |
-|---|---|---|---|
-| ![TUI Watch screen](docs/design/tui/screenshots/01-watch.png) | ![TUI Session detail](docs/design/tui/screenshots/02-session.png) | ![TUI Permission prompt](docs/design/tui/screenshots/03-permission-prompt.png) | ![TUI Logbook screen](docs/design/tui/screenshots/05-logbook.png) |
+| Logbook (`05`) | Signals (`06`) |
+|---|---|
+| ![TUI Logbook screen](docs/design/tui/screenshots/05-logbook.png) | ![TUI Signals screen](docs/design/tui/screenshots/06-signals.png) |
 
-- **Keys:** `1`–`4` switch views (`Watch`, `Logbook`, `Signals`, `Settings`), `:` opens the Command Palette, `?` opens keyboard help, `↑`/`↓` (`j`/`k`) move selection or scroll, `↵` jumps to the terminal (or opens the permission prompt when `reply=1`), `o` opens session detail (`^j` jump), `n` jumps to the longest-waiting session, `r` composes a reply (when `reply=1`), `p` pauses pings for 1h, `m` mutes a session, `a`/`y` copy attach/resume commands (`pbcopy`/`wl-copy`/`xclip` locally or OSC 52 over SSH), `/` filters or searches, `g` toggles Watch grouping (`state`/`folder`), and `q` quits.
+- **Keys:** `1`–`4` switch views (`Watch`, `Logbook`, `Signals`, `Settings`), `:` opens the Command Palette, `?` opens keyboard help, `↑`/`↓` (`j`/`k`) move selection or scroll, `↵` jumps to the terminal (or resumes a closed session in a new tab from the Logbook), `o` opens session detail (`^j` jump), `n` jumps to the longest-waiting session, `p` pauses pings for 1h, `m` mutes a session, `a`/`y` copy attach/resume commands (`pbcopy`/`wl-copy`/`xclip` locally or OSC 52 over SSH), `/` filters or searches, `g` toggles Watch grouping (`state`/`folder`), and `q` quits.
 
 CLI commands (scriptable with `--json` where shown):
 
@@ -83,7 +84,7 @@ watchkeeper status             # sessions waiting or blocked (use --all or --jso
 watchkeeper next               # jump to the session waiting longest
 watchkeeper jump <sid|folder>  # focus the session's terminal tab/pane
 watchkeeper sessions --json    # every open session, capabilities, and last question
-watchkeeper config list        # list all 20 settings (supports get KEY / set KEY VALUE)
+watchkeeper config list        # list all 19 settings (supports get KEY / set KEY VALUE)
 watchkeeper doctor [--json]    # verify hooks, agent, app, Slack credentials, and tools
 watchkeeper agent              # background notification/logbook daemon (agent.sock)
 ```
@@ -106,22 +107,20 @@ PS1='$(watchkeeper status --prompt=bash) '"$PS1"                # bash
 
 A `~` prefix means nobody has interacted with the session for longer than `stale_minutes` (default `15`).
 
-**Jump & opt-in reply support by terminal:**
+**Jump support by terminal:**
 
-| Terminal | `jump` / `next` | `open_in_new_tab` | Opt-in `reply=1` |
-|---|---|---|---|
-| `tmux` | switches client, window, pane | `tmux new-window` | `send-keys -l` + `Enter` |
-| `iTerm2` (macOS) | selects session tab & activates | fallback resume cmd | `write text` via `osascript` `argv` |
-| `WezTerm` | activates pane (+ activates app on macOS) | `wezterm cli spawn` | `wezterm cli send-text --no-paste` |
-| `kitty` (`listen_on`) | focuses window (+ activates app on macOS) | `kitty @ launch` | `kitty @ send-text --stdin` |
-| `Terminal.app` (macOS) | selects matching TTY tab & activates | fallback resume cmd | unsupported (`claude attach` offered) |
-| Ghostty, Warp, VS Code, SSH without sockets | activates app (macOS) + copies `claude attach` | fallback resume cmd | unsupported (`claude attach` offered) |
+| Terminal | `jump` / `next` | `open_in_new_tab` |
+|---|---|---|
+| `tmux` | switches client, window, pane | `tmux new-window` |
+| `iTerm2` (macOS) | selects session tab & activates | fallback resume cmd |
+| `WezTerm` | activates pane (+ activates app on macOS) | `wezterm cli spawn` |
+| `kitty` (`listen_on`) | focuses window (+ activates app on macOS) | `kitty @ launch` |
+| `Terminal.app` (macOS) | selects matching TTY tab & activates | fallback resume cmd |
+| Ghostty, Warp, VS Code, SSH without sockets | activates app (macOS) + copies `claude attach` | fallback resume cmd |
 
 ### 3. Notifications (Mac, Linux & Slack)
 
-![Mac notification banners](docs/design/menubar/screenshots/n2-desktop-notifications.png)
-
-- **Mac banners (`UNUserNotificationCenter`) & Linux `notify-send`:** fires after `notify_after` minutes (default `10`), with reminders at `30` and `90` minutes (`notify_steps` lets you customize per-step channels + Time Sensitive/focus), plus automatic dismissal as soon as you reply. With `reply=1`, Mac banners include inline **Reply**, **Allow once**, and **Deny** actions on capable sessions. Set `native_notifications=off` for basic AppleScript notifications, or `notify_done=1` to also alert on finished turns.
+- **Mac banners (`UNUserNotificationCenter`) & Linux `notify-send`:** fires after `notify_after` minutes (default `10`), with reminders at `30` and `90` minutes (`notify_steps` lets you customize per-step channels + Time Sensitive/focus). Mac banners go away as soon as you answer the session in its terminal, and offer **Jump** and **Mute** (a permission prompt offers **Show**; a finished turn offers **Jump** and **Logbook**). Set `native_notifications=off` for basic AppleScript notifications, or `notify_done=1` to also alert on finished turns.
 
 ![Slack app mode messages](docs/design/menubar/screenshots/n3-slack-messages.png)
 
@@ -136,16 +135,6 @@ curl -fsSL https://raw.githubusercontent.com/Nomad06/claude-watchkeeper/main/ins
 
 ---
 
-## Opt-in replies & permission answers (`reply=1`)
-
-Disabled by default (`reply=0`). Enable it with `watchkeeper config set reply 1` or in **Watchkeeper › Settings › General**:
-
-- Every send shows the exact text or rule and target terminal before executing.
-- Choosing **Always allow** computes a project rule (e.g. `Bash(npm run migrate:*)`) server-side, atomically updates `<project>/.claude/settings.local.json` while preserving all existing keys, and approves the active prompt.
-- Neither `reply_sent` nor `prompt_answered` events log the reply or deny-reason text (`{sid, via}` and `{sid, choice}` only).
-
----
-
 ## Migrating from 0.2
 
 Watchkeeper `1.0` upgrades existing `0.2.x` installs in place:
@@ -153,7 +142,7 @@ Watchkeeper `1.0` upgrades existing `0.2.x` installs in place:
 1. **Run the one-line installer again** (same command above).
 2. **Legacy SwiftBar cleanup:** any installed `watchkeeper.30s.sh` / `watchkeeper.10s.sh` SwiftBar plugin stub is removed automatically (`SwiftBar.app` itself is kept under `--yes` and only removed if you confirm interactively).
 3. **Settings & history preserved:** your `~/.claude/watchkeeper/config`, `sessions/`, daily `logbook/`, and macOS Keychain `slack-webhook` stay intact and continue working unchanged.
-4. **New opt-in features stay off by default:** `slack_mode` stays `webhook`, `digest` stays `off`, and `reply` stays `0` until you opt in.
+4. **New opt-in features stay off by default:** `slack_mode` stays `webhook` and `digest` stays `off` until you opt in.
 
 ---
 
@@ -166,7 +155,7 @@ When a session ends or sits idle for `logbook_after` minutes (default `60`), Wat
 ## Privacy
 
 - **Local-only by default:** no account, no analytics, no telemetry. Watchkeeper makes network connections only for Slack messages/Socket Mode if enabled, or Haiku logbook summaries (`logbook_summary=ai`) if enabled.
-- **No transcripts or secrets leaked:** event logs never record reply text, deny reasons, or transcript turns. Slack messages contain only the folder name, wait time, mission, and next step (or folder + wait time only with `notify_detail=minimal`), and Slack has zero reply/approve capability.
+- **No transcripts or secrets leaked:** event logs never record transcript turns. Slack messages contain only the folder name, wait time, mission, and next step (or folder + wait time only with `notify_detail=minimal`), and Slack has zero reply/approve capability.
 - **Secrets stay locked down:** Slack webhooks and bot/app tokens live in the macOS Keychain (or `0600` files under `~/.claude/watchkeeper/secrets/` on Linux), never in config files or process command lines.
 - **Private local IPC:** `agent.sock` lives under `~/.claude/watchkeeper/` with owner-only `0700`/`0600` permissions.
 - **Verified downloads:** the installer verifies every downloaded binary and `Watchkeeper.app.zip` against published `SHA256SUMS` before replacing anything.
@@ -193,13 +182,12 @@ To pause Watchkeeper inside Claude Code without uninstalling, run `/plugin`.
 
 ## Settings reference (`~/.claude/watchkeeper/config`)
 
-All 20 `key=value` settings (view/edit anytime with `watchkeeper config list` or **Watchkeeper › Settings**):
+All 19 `key=value` settings (view/edit anytime with `watchkeeper config list` or **Watchkeeper › Settings**):
 
 | Group | Key | Default | Meaning |
 |---|---|---|---|
 | Watch | `stale_minutes` | `15` | Minutes before showing `~` stale indicator |
 | Watch | `enforce_footer` | `0` | `1` = ask Claude once when a session drops the status line |
-| Watch | `reply` | `0` | `1` = opt-in replies and permission answers in supported terminals |
 | Signals | `notify` | `desktop` | `desktop`, `slack`, `desktop,slack`, or `none` |
 | Signals | `notify_on` | `question,permission,blocked` | States that trigger notifications |
 | Signals | `notify_after` | `10` | Minutes before the first ping |
@@ -234,11 +222,11 @@ No. Hooks target `< 10 ms` p50 and fail open after a bounded `50 ms` agent wait 
 **What happens after my Mac wakes from sleep?**
 Each waiting session sends at most one catch-up ping (capped by `notify_daily_max`), never a burst of missed reminders.
 
-**Why aren't Reply / Allow / Deny buttons showing for my Terminal.app / Ghostty / VS Code session?**
-With `reply=1`, Watchkeeper only enables direct input for terminals that expose a safe non-focus-stealing target API (`tmux`, `iTerm2` on macOS, `WezTerm`, and `kitty` with `listen_on`). Everywhere else, controls stay hidden and `Jump` / `claude attach` is offered instead.
+**Can I reply to a session or answer a permission prompt from Watchkeeper?**
+Not in 1.0. It is planned and awaits the maintainer's decision.
 
 **Can I run Watchkeeper on Linux / over SSH?**
-Yes. Hooks, the background `systemd --user` agent, the `watchkeeper` TUI/CLI (including OSC 52 clipboard over SSH and `tmux` jump/reply), `notify-send`, and Slack work on Linux without `Watchkeeper.app`.
+Yes. Hooks, the background `systemd --user` agent, the `watchkeeper` TUI/CLI (including OSC 52 clipboard over SSH and `tmux` jump), `notify-send`, and Slack work on Linux without `Watchkeeper.app`.
 
 ---
 
