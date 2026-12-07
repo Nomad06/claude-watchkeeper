@@ -163,6 +163,6 @@ fn set_default_and_empty_are_written_as_values() {
         "notify=desktop\nquiet_hours=\nlogbook_summary=ai\n"
     );
     let (_, out, _) = run(&fx, &["config", "list"]);
-    assert!(out.ends_with("logbook_summary    ai              Haiku writes a 4-line summary (uses your plan)\n\n• changed from the default\n"));
-    assert!(out.contains("   quiet_hours        "));
+    assert!(out.ends_with("logbook_summary      ai              Haiku writes a 4-line summary (uses your plan)\n\n• changed from the default\n"));
+    assert!(out.contains("   quiet_hours          "));
 }

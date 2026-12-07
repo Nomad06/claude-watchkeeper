@@ -111,7 +111,7 @@ pub const QUIET_ALL_DAY_UNSET: &str = "no quiet days (e.g. sat,sun)";
 pub const NOTIFY_SOUND_REFUSED: &str =
     "Use a system sound name (letters, digits, . _ - only) or none";
 pub const NOTIFY_SOUND_DESCRIPTION: &str = "Mac banner sound (or none)";
-pub const NATIVE_NOTIFICATIONS_DESCRIPTION: &str = "Mac app banners (auto, on, or off)";
+pub const NATIVE_NOTIFICATIONS_DESCRIPTION: &str = "Mac app banners (auto or off)";
 
 pub fn quiet_all_day_set(days: &str) -> String {
     format!("no pings all day on {days}")

@@ -120,9 +120,17 @@ fn clip(v: &str) -> String {
     }
 }
 
-/// The settings grid of `tui/07`: `2ch 18ch 15ch 1fr`, 1ch gaps.
+/// The settings grid of `tui/07`: `2ch 18ch 15ch 1fr`, 1ch gaps. The key
+/// column grows to the longest key (`native_notifications` is 20), so the
+/// value column stays in line.
 fn grid(rows: &[Row], p: Paint) -> Vec<String> {
     let dim = |t: &str| render::color(p, style::TEXT_DIM, t);
+    let key_w = rows
+        .iter()
+        .map(|r| r.st.key.chars().count())
+        .max()
+        .unwrap_or(0)
+        .max(18);
     let mut lines = Vec::new();
     let mut group = "";
     for r in rows {
@@ -140,7 +148,7 @@ fn grid(rows: &[Row], p: Paint) -> Vec<String> {
         };
         lines.push(format!(
             "{mark} {} {} {}",
-            fmt::pad(r.st.key, 18),
+            fmt::pad(r.st.key, key_w),
             fmt::pad(&clip(&r.value), 15),
             dim(&r.description)
         ));
