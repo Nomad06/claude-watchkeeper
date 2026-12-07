@@ -889,14 +889,19 @@ fn compact_screen_follows_the_template() {
         lines[0],
         "watchkeeper  ▲2 ■1 ✓2 ○1 ●2 ~4             Mac+Slack  14:32"
     );
+    // The mission column stays at the template's column 24, even when an
+    // age (`~1h 5m`) widens the age column.
+    assert_eq!(col_on_row(&text, 2, "update API reference"), Some(24));
     assert!(lines[1].starts_with("────"));
     // One line per session; the next step under the ones that wait.
     for needle in [
-        "▶▲ 12m    docs           update API reference",
+        "▶▲ 12m    docs          update API reference",
         "          → approve the new endpoint table",
-        " ▲ 3m     billing        permission? upgrade Stripe SDK",
-        " ■ ~41m   infra          nightly backup job",
-        " ● 6m     api            flaky reconnect test",
+        " ▲ 3m     billing       permission? upgrade Stripe SDK",
+        " ■ ~41m   infra         nightly backup job",
+        " ✓ ~1h 5m site          pricing page copy",
+        " ○ ~48m   data-pipeline null date parsing",
+        " ● 6m     api           flaky reconnect test",
         "pings ✓10m · 30m at 14:50 · 1h 30m at 15:50",
     ] {
         assert!(lines.contains(&needle), "{needle:?} missing:\n{text}");

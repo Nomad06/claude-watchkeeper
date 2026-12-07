@@ -181,7 +181,6 @@ fn render_compact_watch(state: &AppState, area: Rect, buf: &mut Buffer, mode: Co
     }
 
     let w = usize::from(inner.width);
-    let folder_w = 15usize;
     let ages: Vec<String> = rows
         .iter()
         .map(|s| {
@@ -201,6 +200,9 @@ fn render_compact_watch(state: &AppState, area: Rect, buf: &mut Buffer, mode: Co
         .unwrap_or(0)
         .max(6);
     let indent = 3 + age_w;
+    // The mission column stays at the template's column 24: a wider age
+    // column takes its room from the folder column (15 as drawn).
+    let folder_w = 24usize.saturating_sub(indent).max(8);
 
     // Lines: (session index, is the next-step line).
     let mut lines: Vec<(usize, bool)> = Vec::new();
@@ -269,7 +271,10 @@ fn render_compact_watch(state: &AppState, area: Rect, buf: &mut Buffer, mode: Co
                 Span::styled(s.state.glyph(), sty(s.state.color(), bg, mode)),
                 Span::styled(" ", sty(tokens::color::TEXT, bg, mode)),
                 Span::styled(pad_right(&ages[idx], age_w), sty(age_col, bg, mode)),
-                Span::styled(pad_right(&s.folder, folder_w), folder_style),
+                Span::styled(
+                    pad_right(&truncate_chars(&s.folder, folder_w - 1), folder_w),
+                    folder_style,
+                ),
             ];
             let mut room = w.saturating_sub(indent + folder_w);
             if s.reason == "permission" {
