@@ -1129,6 +1129,27 @@ fn tool_rows_show_no_full_path() {
 }
 
 #[test]
+fn tool_rows_show_relative_paths_as_written() {
+    let mut st = session_state();
+    let mut t = turn("assistant", at(14, 25), "");
+    t.tools = vec![
+        ToolCallItem {
+            path: Some("src/lib".into()),
+            ..tool("Grep", "v2")
+        },
+        ToolCallItem {
+            path: Some(".".into()),
+            ..tool("Glob", "*.md")
+        },
+    ];
+    st.detail_turns.push(t);
+    let text = screen_text(&st, 164, 34);
+    assert!(text.contains("● Grep  \"v2\" in src/lib"), "{text}");
+    assert!(text.contains("● Glob  *.md in ."), "{text}");
+    assert!(!text.contains("…/lib"), "{text}");
+}
+
+#[test]
 fn logbook_screen_follows_the_template() {
     let mut st = design_state();
     st.tab = Tab::Logbook;

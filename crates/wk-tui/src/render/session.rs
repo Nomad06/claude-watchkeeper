@@ -361,7 +361,9 @@ fn tool_input(c: &ToolCallItem, cwd: &str, home: Option<&str>) -> String {
             Some("") => ".".into(),
             Some(r) if r.starts_with('/') && !base.is_empty() => r[1..].to_string(),
             // Rule 10: `~/…` under the home folder, else `…/name`.
-            _ => display_dir(p, home),
+            _ if p.starts_with('/') => display_dir(p, home),
+            // Already relative (`src/lib`, `.`): as written.
+            _ => p.to_string(),
         }
     };
     match c.name.as_str() {
