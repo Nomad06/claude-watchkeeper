@@ -27,18 +27,18 @@ Open a terminal, paste this line, and press Enter:
 curl -fsSL https://raw.githubusercontent.com/Nomad06/claude-watchkeeper/main/install.sh | bash
 ```
 
-**Fresh Mac with only `/bin/bash`, `curl`, and Claude Code:** the one-liner installs the plugin, `watchkeeper` binary, background `launchd` agent, and `Watchkeeper.app` (`~/Applications/Watchkeeper.app`) without SwiftBar or `jq`. Because the legacy bash timers need `jq`, they do not run on a Mac without `jq` — if the background agent ever stops, `launchd` (`KeepAlive`) restarts it automatically and it catches up cleanly from the saved session files.
+**Fresh Mac with only `/bin/bash`, `curl`, and Claude Code:** the one-liner installs the plugin, the `watchkeeper` command, the background agent (a `launchd` LaunchAgent) and `Watchkeeper.app` (`~/Applications/Watchkeeper.app`), with no SwiftBar and no `jq`. The bash timers, which send pings when the agent isn't running, need `jq`, so they can't run on such a Mac. If the agent goes down (it crashed or was killed), `launchd` starts it again (`KeepAlive`), and it catches up from the saved session files.
 
 What the installer sets up:
 
 1. Checks that [Claude Code](https://claude.com/claude-code) is installed.
 2. Adds the `watchkeeper` plugin to Claude Code.
-3. Downloads the signed release binary `watchkeeper` (verified against published `SHA256SUMS`) into `~/.claude/watchkeeper/bin` and links `~/.local/bin/watchkeeper`.
+3. Downloads the checksum-verified `watchkeeper` binary (checked against the release's published `SHA256SUMS`) into `~/.claude/watchkeeper/bin` and links `~/.local/bin/watchkeeper`.
 4. Starts `watchkeeper agent` as a login service (`LaunchAgent` on macOS, `systemd --user` on Linux; pass `--no-agent` to use the bash timers instead).
 5. On macOS, downloads `Watchkeeper.app` (verified against `SHA256SUMS`) into `~/Applications/Watchkeeper.app` and removes any legacy SwiftBar watchkeeper stub (pass `--no-menubar` to skip the app).
 6. Asks how you want to be notified (`Mac notifications`, `Mac + Slack`, `Slack only`, `No notifications`, or interactive `Slack app` mode).
 
-> On Linux, `Watchkeeper.app` is skipped automatically; hooks, `watchkeeper` TUI/CLI, `notify-send`, Slack, and the `systemd` agent all work natively. Note that if your data directory path exceeds 92 bytes (too long for a Unix domain socket path), the installer falls back to downloading a verified private `jq` for the bash timers.
+> On Linux, `Watchkeeper.app` is skipped automatically; hooks, `watchkeeper` TUI/CLI, `notify-send`, Slack, and the `systemd` agent all work natively. When the computer has no `jq` and the agent runs, the installer doesn't download `jq`, so there are no bash timers: if the agent goes down, `systemd` starts it again (`Restart=on-failure`) and it catches up from the files. If your data directory path exceeds 92 bytes (too long for a Unix domain socket path), the installer falls back to downloading a verified private `jq` for the bash timers.
 
 <details>
 <summary>Prefer installing from inside Claude Code (status lines only)?</summary>
@@ -140,9 +140,11 @@ curl -fsSL https://raw.githubusercontent.com/Nomad06/claude-watchkeeper/main/ins
 Watchkeeper `1.0` upgrades existing `0.2.x` installs in place:
 
 1. **Run the one-line installer again** (same command above).
-2. **Legacy SwiftBar cleanup:** any installed `watchkeeper.30s.sh` / `watchkeeper.10s.sh` SwiftBar plugin stub is removed automatically (`SwiftBar.app` itself is kept under `--yes` and only removed if you confirm interactively).
+2. **Legacy SwiftBar cleanup:** the installed `watchkeeper.30s.sh` SwiftBar plugin stub is removed automatically (`SwiftBar.app` itself is kept under `--yes` and only removed if you confirm interactively).
 3. **Settings & history preserved:** your `~/.claude/watchkeeper/config`, `sessions/`, daily `logbook/`, and macOS Keychain `slack-webhook` stay intact and continue working unchanged.
 4. **New opt-in features stay off by default:** `slack_mode` stays `webhook` and `digest` stays `off` until you opt in.
+5. **`jq` and the bash timers:** the upgrade keeps the `jq` your 0.2 install used (your own, or the private copy in `~/.claude/watchkeeper/bin`), so the bash timers stay as the fallback. On a Mac with no `jq` at all, the bash timers can't run after the upgrade: if the agent goes down (it crashed or was killed), `launchd` starts it again (`KeepAlive`) and it catches up from the saved session files.
+6. **Uninstalling later:** a plain `--uninstall` (without `--purge`) also removes the `notify=` line from `config` (the rest of the file stays), so the next install sets up notifications again.
 
 ---
 
@@ -164,13 +166,13 @@ When a session ends or sits idle for `logbook_after` minutes (default `60`), Wat
 
 ## Uninstall
 
-Remove Watchkeeper cleanly (`Watchkeeper.app`, `watchkeeper` binary & `~/.local/bin/watchkeeper` link, background agent service, Claude Code plugin, and all stored Slack tokens):
-
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Nomad06/claude-watchkeeper/main/install.sh | bash -s -- --uninstall
 ```
 
-Pass `--purge` to also delete `~/.claude/watchkeeper/` (`sessions/`, `events/`, `logbook/`, and `config`):
+This removes `~/Applications/Watchkeeper.app`, the `watchkeeper` command and its `~/.local/bin/watchkeeper` link, the agent's login service, the Claude Code plugin, your Slack webhook link and app tokens (from the Keychain and from `~/.claude/watchkeeper/secrets/`), and the `notify=` line in `config`. It keeps your sessions, events, logbook, the rest of `config`, and the private `jq` if the installer added one.
+
+Pass `--purge` to also delete the whole `~/.claude/watchkeeper/` folder (`sessions/`, `events/`, `logbook/`, `config`, and the private `jq`):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Nomad06/claude-watchkeeper/main/install.sh | bash -s -- --uninstall --purge
@@ -211,7 +213,7 @@ All 19 `key=value` settings (view/edit anytime with `watchkeeper config list` or
 ## FAQ
 
 **Do I need SwiftBar or `jq`?**
-No. On macOS, `Watchkeeper.app` replaces SwiftBar completely, and the native `watchkeeper` binary + `launchd` agent run without `jq`. Without `jq`, the bash fallback timers do not run if you ever kill the agent manually — `launchd` (`KeepAlive`) restarts the agent automatically and catches up from session files.
+No. On macOS, `Watchkeeper.app` replaces SwiftBar completely, and the native `watchkeeper` binary + `launchd` agent run without `jq`. Without `jq` there are no bash fallback timers: if the agent goes down (it crashed or was killed), `launchd` starts it again (`KeepAlive`) and it catches up from the saved session files.
 
 **I don't see anything in the menu bar.**
 On notched MacBooks, menu bar items can hide behind the notch. Check that `Watchkeeper.app` is running (`~/Applications/Watchkeeper.app`), or press `⌥⌘W` to open the popover.
