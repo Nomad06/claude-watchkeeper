@@ -460,12 +460,12 @@ fn render_session_row(
     Paragraph::new(Line::from(spans)).render(row_rect, buf);
 }
 
-/// `✓ 10m sent 14:30 → Mac, Slack  ·  30m at 14:50  ·  1h 30m at 15:50`.
+/// `✓ 10m sent 14:30 → Mac, Slack · 30m at 14:50 · 1h 30m at 15:50`.
 fn preview_pings(steps: &[PingStepItem], tz: Option<i32>, mode: ColorMode) -> Vec<Span<'static>> {
     let mut out = Vec::new();
     for (i, st) in steps.iter().enumerate() {
         if i > 0 {
-            out.push(Span::styled("  ·  ", sty(tokens::color::TEXT, None, mode)));
+            out.push(Span::styled(" · ", sty(tokens::color::TEXT, None, mode)));
         }
         if let Some(sent_at) = st.sent_at {
             let chs: Vec<&str> = st
@@ -574,7 +574,7 @@ fn preview_lines(
         pings.extend(preview_pings(&s.ping_steps, state.tz_offset_secs, mode));
         if s.ping_steps.iter().any(|st| st.sent_at.is_none()) {
             pings.push(Span::styled(
-                "  · replying cancels them",
+                " · replying cancels them",
                 sty(tokens::color::TEXT_DIM, None, mode),
             ));
         }

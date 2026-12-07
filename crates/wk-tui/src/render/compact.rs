@@ -40,8 +40,8 @@ pub fn render_compact(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
                 render_key_bar(
                     &[
                         ("esc", "back", false),
+                        ("↑↓", "scroll", false),
                         ("l", "logbook", false),
-                        ("q", "quit", false),
                     ],
                     chunks[3],
                     buf,
@@ -59,7 +59,6 @@ pub fn render_compact(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
                 &[
                     ("←→", "day", false),
                     ("↑↓", "entry", false),
-                    ("1", "watch", false),
                     ("q", "quit", false),
                 ],
                 chunks[3],

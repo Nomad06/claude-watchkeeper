@@ -17,7 +17,7 @@
   ┌ docs · update API reference ──────────────────────────────────────────────────────────────────────── ~/code/docs · 7c2e91f0 · started 13:58 · iTerm2 · tab 3 ┐
   │ state   ▲ needs you · asked a question 12m ago                                                                                                               │
   │ next    approve the new endpoint table                                                                                                                       │
-  │ pings   ✓ 10m sent 14:30 → Mac, Slack  ·  30m at 14:50  ·  1h 30m at 15:50  · replying cancels them                                                          │
+  │ pings   ✓ 10m sent 14:30 → Mac, Slack · 30m at 14:50 · 1h 30m at 15:50 · replying cancels them                                                               │
   │ ── last reply ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
   │ I've regenerated the endpoint table from openapi.yaml. Two endpoints changed shape, /v2/invoices and /v2/refunds.                                            │
   │ Should I mark the old ones deprecated, or remove them from the reference?                                                                                    │
@@ -31,4 +31,4 @@
 
 
 
-  ↑↓  move   o  open   /  filter   g  group   2  logbook   q  quit
+  ↑↓  move   o  open   /  filter   g  group   q  quit

@@ -177,12 +177,12 @@ pub fn render(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
         Tab::Watch => {
             if state.open_sid.is_some() {
                 session::render_full(state, chunks[1], buf, mode);
+                // tui/02's key bar, less what needs M7 or M9.
                 render_key_bar(
                     &[
                         ("esc", "back", false),
                         ("↑↓", "scroll", false),
                         ("l", "logbook", false),
-                        ("q", "quit", false),
                     ],
                     chunks[2],
                     buf,
@@ -190,13 +190,13 @@ pub fn render(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
                 );
             } else {
                 watch::render_full(state, chunks[1], buf, mode);
+                // tui/01's key bar, less what needs M7 or M9.
                 render_key_bar(
                     &[
                         ("↑↓", "move", false),
                         ("o", "open", true),
                         ("/", "filter", false),
                         ("g", "group", false),
-                        ("2", "logbook", false),
                         ("q", "quit", false),
                     ],
                     chunks[2],
@@ -207,12 +207,12 @@ pub fn render(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
         }
         Tab::Logbook => {
             logbook::render_full(state, chunks[1], buf, mode);
+            // tui/05's key bar, less what needs M7 (resume, copy, open file,
+            // commands) and the 30-day search `/` stands for there.
             render_key_bar(
                 &[
                     ("←→", "day", false),
                     ("↑↓", "entry", false),
-                    ("/", "filter", false),
-                    ("1", "watch", false),
                     ("q", "quit", false),
                 ],
                 chunks[2],

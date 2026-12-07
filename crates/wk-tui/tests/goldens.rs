@@ -861,7 +861,7 @@ fn watch_screen_follows_the_template() {
         "✓10m ✓30m · 1h 30m at",
         "~/code/docs · 7c2e91f0 · started 13:58 · iTerm2 · tab 3",
         "state   ▲ needs you · asked a question 12m ago",
-        "  ·  1h 30m at 15:50  · replying cancels them",
+        "pings   ✓ 10m sent 14:30 → Mac, Slack · 30m at 14:50 · 1h 30m at 15:50 · replying cancels them",
         "── last reply ──",
         "⟦mission: update API reference⟧ ⟦state: needs-you⟧ ⟦next: approve the new endpoint table⟧",
         " o  open session",
@@ -1240,4 +1240,39 @@ fn a_footer_from_an_older_reply_is_not_shown() {
     st.open_sid = Some(st.data.sessions[0].sid.clone());
     let session = screen_text(&st, 164, 34);
     assert!(!session.contains("footer    "), "{session}");
+}
+
+#[test]
+fn key_bars_carry_only_the_designs_words() {
+    // Each template's key bar, less the keys that don't work before M7.
+    let last = |st: &AppState| {
+        screen_text(st, 164, 34)
+            .lines()
+            .nth(33)
+            .unwrap()
+            .to_string()
+    };
+    let watch = design_state();
+    assert_eq!(
+        last(&watch),
+        "  ↑↓  move   o  open   /  filter   g  group   q  quit"
+    );
+    assert_eq!(
+        last(&session_state()),
+        "  esc  back   ↑↓  scroll   l  logbook"
+    );
+    let mut logbook = design_state();
+    logbook.tab = Tab::Logbook;
+    assert_eq!(last(&logbook), "  ←→  day   ↑↓  entry   q  quit");
+}
+
+#[test]
+fn logbook_resume_shows_the_short_session_id() {
+    let mut st = design_state();
+    st.tab = Tab::Logbook;
+    let text = screen_text(&st, 164, 34);
+    assert!(
+        text.contains("resume  cd ~/code/api && claude -r 6f1c2a9e…  "),
+        "{text}"
+    );
 }

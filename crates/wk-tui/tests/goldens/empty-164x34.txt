@@ -31,4 +31,4 @@
 
 
 
-  ↑↓  move   o  open   /  filter   g  group   2  logbook   q  quit
+  ↑↓  move   o  open   /  filter   g  group   q  quit

@@ -421,7 +421,7 @@ pub fn display_dir(cwd: &str, home: Option<&str>) -> String {
     }
 }
 
-/// The resume command as the screens show it: `cd ~/code/docs && claude -r <id>`.
+/// The resume command as the screens show it: `cd ~/code/docs && claude -r 7c2e91f0…`.
 /// Copying (M7) uses the real command, with the full path.
 pub fn display_resume(cwd: &str, sid: &str, home: Option<&str>) -> String {
     let plain = |s: &str| {
@@ -437,10 +437,17 @@ pub fn display_resume(cwd: &str, sid: &str, home: Option<&str>) -> String {
     } else {
         quote(&dir)
     };
-    let sid = if logbook::safe_id(sid) {
-        sid.to_string()
+    // The first 8 characters of the id, as the templates show it.
+    let short: String = sid.chars().take(8).collect();
+    let short = if short.len() < sid.len() {
+        format!("{short}…")
     } else {
-        quote(sid)
+        short
+    };
+    let sid = if logbook::safe_id(sid) {
+        short
+    } else {
+        quote(&short)
     };
     format!("cd {dir} && claude -r {sid}")
 }
@@ -1003,6 +1010,11 @@ mod tests {
         assert_eq!(
             display_resume("/home/you/my docs", "7c2e91f0", home),
             "cd ~/'my docs' && claude -r 7c2e91f0"
+        );
+        // As the templates show it: the first 8 characters of the id.
+        assert_eq!(
+            display_resume("/home/you/code/api", "6f1c2a9e-3d4b-4c5e", home),
+            "cd ~/code/api && claude -r 6f1c2a9e…"
         );
     }
 
