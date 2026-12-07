@@ -37,6 +37,12 @@ export WATCHKEEPER_SOURCE="$REPO_DIR"
 export WATCHKEEPER_SYNC="$T/sync.log"
 export WATCHKEEPER_CLAUDE="$T/fakebin/claude"
 export TMPDIR="$T/tmp"
+export WATCHKEEPER_SYSTEM_APPS="$T/system-apps"   # never the real /Applications
+export WATCHKEEPER_TRASH_DIR="$T/trash"
+case "$WATCHKEEPER_SYSTEM_APPS" in
+  "$T"/*) ;;
+  *) echo "tests/install.sh: refusing to run with a real /Applications" >&2; exit 1 ;;
+esac
 case "$WATCHKEEPER_DIR" in
   "$T"/*) ;;
   *) echo "tests/install.sh: refusing to run outside a temporary folder" >&2; exit 1 ;;
@@ -66,7 +72,11 @@ cat > "$T/fakebin/uname" <<XEOF4
 if [ "\$*" = "-s" ]; then echo "\${FAKE_UNAME_S:-$HOST_OS}"; exit 0; fi
 exec "$real_uname" "\$@"
 XEOF4
-chmod 755 "$T/fakebin/launchctl" "$T/fakebin/systemctl" "$T/fakebin/uname"
+cat > "$T/fakebin/sw_vers" <<XEOF6
+#!/bin/sh
+echo "\${FAKE_MACOS_VERSION:-14.5}"
+XEOF6
+chmod 755 "$T/fakebin/launchctl" "$T/fakebin/systemctl" "$T/fakebin/uname" "$T/fakebin/sw_vers"
 cat > "$T/fakebin/claude" <<XEOF2
 #!/bin/sh
 printf '%s\n' "\$*" >> "$T/calls/claude"
@@ -128,8 +138,11 @@ make_fake_app_zip() {
   local rel="$1" stage="$T/app-stage"
   rm -rf "$stage"
   mkdir -p "$stage/Watchkeeper.app/Contents/MacOS"
-  printf 'fake-info-plist\n' > "$stage/Watchkeeper.app/Contents/Info.plist"
-  printf '#!/bin/sh\nexit 0\n' > "$stage/Watchkeeper.app/Contents/MacOS/Watchkeeper"
+  printf '<plist><dict><key>CFBundleIdentifier</key><string>io.watchkeeper.app</string></dict></plist>\n' \
+    > "$stage/Watchkeeper.app/Contents/Info.plist"
+  # Records how the installer runs it (uninstall: --unregister-login-item).
+  printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/calls/watchkeeper-app"\nexit 0\n' "$T" \
+    > "$stage/Watchkeeper.app/Contents/MacOS/Watchkeeper"
   chmod 755 "$stage/Watchkeeper.app/Contents/MacOS/Watchkeeper"
   if command -v ditto >/dev/null 2>&1; then
     ditto -c -k --keepParent "$stage/Watchkeeper.app" "$rel/Watchkeeper.app.zip"
@@ -633,13 +646,43 @@ exit 0
 XEOF5
   chmod 755 "$T/fakebin/defaults"
 
-  run_menubar() {
+  run_menubar() {  # run_menubar DATA_DIR RELEASE_DIR [ARGS...]: install with the menu bar app
     local wk="$1" rel="$2"
+    shift 2
     mkdir -p "$wk"
     if [ ! -f "$wk/config" ]; then printf 'notify=desktop\n' > "$wk/config"; fi
-    OUT=$(WATCHKEEPER_NO_LAUNCH=1 WATCHKEEPER_DIR="$wk" WATCHKEEPER_RELEASE_URL="file://$rel" bash "$REPO_DIR/install.sh" --yes </dev/null 2>&1)
+    OUT=$(WATCHKEEPER_NO_LAUNCH=1 WATCHKEEPER_DIR="$wk" WATCHKEEPER_RELEASE_URL="file://$rel" bash "$REPO_DIR/install.sh" --yes "$@" </dev/null 2>&1)
     RC=$?
   }
+  plant_stub() { mkdir -p "$SB_PLUG"; printf '#!/bin/bash\n# installed-by: claude-watchkeeper\n' > "$SB_PLUG/watchkeeper.30s.sh"; }
+
+  # The SwiftBar stub goes only once the app is in place (I5b): a failed download keeps it.
+  rm -rf "${T:?}/tampered-app"
+  mkdir -p "$T/tampered-app"
+  cp "$REL/$ASSET" "$REL/Watchkeeper.app.zip" "$REL/SHA256SUMS" "$T/tampered-app/"
+  printf 'corrupt' >> "$T/tampered-app/Watchkeeper.app.zip"
+  run_menubar "$WK" "$T/tampered-app"
+  check "macOS app fails: exit code" "$RC" "0"
+  check "macOS app fails: SwiftBar stub kept" "$(has "$SB_PLUG/watchkeeper.30s.sh")" "yes"
+
+  # --no-agent: no app (it would only say the agent is down), the SwiftBar stub stays (I5a).
+  run_menubar "$WK" "$REL" --no-agent
+  check "macOS --no-agent: exit code" "$RC" "0"
+  check "macOS --no-agent: no app" "$(has "$APP_DST")" "no"
+  check "macOS --no-agent: SwiftBar stub kept" "$(has "$SB_PLUG/watchkeeper.30s.sh")" "yes"
+  contains "macOS --no-agent: says why" "$OUT" "--no-agent installs no menu bar app"
+
+  # The agent didn't start: no app either.
+  FAKE_LAUNCHCTL_RC=1 run_menubar "$WK" "$REL"
+  check "macOS agent down: no app" "$(has "$APP_DST")" "no"
+  contains "macOS agent down: says why" "$OUT" "which isn't running, so it was not installed"
+
+  # macOS 12: no app (I6), a clear message.
+  FAKE_MACOS_VERSION=12.7.4 run_menubar "$WK" "$REL"
+  check "macOS 12: exit code" "$RC" "0"
+  check "macOS 12: no app" "$(has "$APP_DST")" "no"
+  check "macOS 12: SwiftBar stub kept" "$(has "$SB_PLUG/watchkeeper.30s.sh")" "yes"
+  contains "macOS 12: says why" "$OUT" "needs macOS 13 or later"
 
   run_menubar "$WK" "$REL"
   check "macOS app: exit code" "$RC" "0"
@@ -674,10 +717,35 @@ XEOF5
   check "macOS, no jq: no network" "$(has "$T/net.log")" "no"
   contains "macOS, no jq: says not needed" "$OUT" "jq is not needed"
 
-  # Uninstall removes Watchkeeper.app
+  # macOS with --no-menubar and no jq: jq after all, as the doctor expects (spec §7).
+  D24b="$S/d24b"
+  rm -f "$T/fakebin/jq" "$T/net.log"
+  export WATCHKEEPER_JQ_DIRS="$T/nojq"
+  run_menubar "$D24b" "$REL" --no-menubar
+  unset WATCHKEEPER_JQ_DIRS
+  ln -s "$real_jq" "$T/fakebin/jq"
+  contains "macOS --no-menubar, no jq: jq download tried" "$(cat "$T/net.log" 2>/dev/null)" "jq-$JQ_VERSION"
+
+  # Uninstall removes Watchkeeper.app from ~/Applications and /Applications, after taking it
+  # out of Login Items; another app of that name is left alone (M10).
+  plant_stub
+  run_menubar "$WK" "$REL"
+  check "macOS app again: installed" "$(has "$APP_DST")" "yes"
+  mkdir -p "$WATCHKEEPER_SYSTEM_APPS"
+  cp -R "$APP_DST" "$WATCHKEEPER_SYSTEM_APPS/"
+  rm -f "$T/calls/watchkeeper-app"
   run_install "$REL" --uninstall
   check "macOS app uninstall: exit code" "$RC" "0"
   check "macOS app uninstall: app gone" "$(has "$APP_DST")" "no"
+  check "macOS app uninstall: /Applications copy gone" "$(has "$WATCHKEEPER_SYSTEM_APPS/Watchkeeper.app")" "no"
+  check "macOS app uninstall: login item removed by each copy" "$(calls watchkeeper-app)" \
+    "$(printf '%s\n%s' --unregister-login-item --unregister-login-item)"
+  mkdir -p "$WATCHKEEPER_SYSTEM_APPS/Watchkeeper.app/Contents"
+  printf '<string>com.example.other</string>\n' > "$WATCHKEEPER_SYSTEM_APPS/Watchkeeper.app/Contents/Info.plist"
+  run_install "$REL" --uninstall
+  check "macOS uninstall: someone else's app kept" "$(has "$WATCHKEEPER_SYSTEM_APPS/Watchkeeper.app")" "yes"
+  contains "macOS uninstall: says so" "$OUT" "is not Watchkeeper's app; left alone"
+  rm -rf "${WATCHKEEPER_SYSTEM_APPS:?}/Watchkeeper.app"
   rm -f "$T/fakebin/defaults"
 fi
 
