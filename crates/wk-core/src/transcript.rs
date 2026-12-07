@@ -300,6 +300,10 @@ pub fn turns_detailed_from<R: Read + Seek>(r: R, n: usize) -> Vec<Turn> {
                         format!("{}\n{clean}", turn.text)
                     };
                     turn.text = limit_reply(joined);
+                    // Timed by its latest text, as `last_reply_at` is.
+                    if at.is_some() {
+                        turn.at = at;
+                    }
                 }
                 if footer.is_some() {
                     turn.footer = footer;
@@ -886,6 +890,57 @@ mod tests {
         );
         assert_eq!(locate(d.path(), "../s1", None), None);
         assert_eq!(locate(d.path(), "s2", None), None);
+    }
+
+    #[test]
+    fn a_detailed_turn_is_timed_by_its_last_text_like_the_tail() {
+        let d = tempdir();
+        let at = |t: &str| json!(format!("2026-12-04T14:20:{t}.000Z"));
+        let entry = |t: &str, id: &str, block: Value| json!({"type":"assistant","timestamp":at(t),"message":{"id":id,"content":[block]}});
+        let think = json!({"type":"thinking","thinking":"plan","signature":"x"});
+        let text = |s: &str| json!({"type":"text","text":s});
+        let shapes: Vec<(&str, Vec<Value>)> = vec![
+            // Thinking, then the text, a few seconds later.
+            (
+                "thinking then text",
+                vec![
+                    entry("01", "m1", think.clone()),
+                    entry("05", "m1", text("Done.\n⟦state: done⟧")),
+                ],
+            ),
+            // A tool call, then the text that follows it in the same message.
+            (
+                "tool then text",
+                vec![
+                    entry("01", "m1", think),
+                    entry(
+                        "02",
+                        "m1",
+                        json!({"type":"tool_use","id":"r1","name":"Read",
+                            "input":{"file_path":"/w/a.md"}}),
+                    ),
+                    entry("07", "m1", text("Read it.")),
+                ],
+            ),
+            // Two text entries of one message; then a footer-only entry,
+            // which the tail skips too.
+            (
+                "text, text, footer",
+                vec![
+                    entry("01", "m1", text("First part.")),
+                    entry("04", "m1", text("Second part.")),
+                    entry("09", "m1", text("⟦mission: m⟧ ⟦state: done⟧ ⟦next: n⟧")),
+                ],
+            ),
+        ];
+        for (name, lines) in shapes {
+            let p = write(d.path(), "s.jsonl", &lines);
+            let tail = read_tail(&p);
+            let turns = turns_detailed(&p, 5);
+            let last = turns.last().unwrap();
+            assert!(tail.last_reply_at.is_some(), "{name}");
+            assert_eq!(last.at, tail.last_reply_at, "{name}");
+        }
     }
 
     #[test]
