@@ -90,9 +90,10 @@ public enum StatusItemPresentation: Sendable, Equatable {
     }
 }
 
-/// Draws the status item (`m1`, tokens `native.menu_bar`). The anchor and side icons use the
-/// menu bar's own label color, as a template image would; the pill, wait, check and badge keep
-/// their token colors, which a template image can't.
+/// Draws the status item (`m1`, tokens `native.menu_bar`). The anchor alone is a template image
+/// (plan §4 M4, RF-21), so the menu bar tints it. With other parts the image can't be a template,
+/// because the pill, wait, check and badge keep their token colors; there the anchor, count and
+/// side icons are drawn in the menu bar's own label color, as a template would be.
 public enum StatusItemRenderer {
     public static func render(
         presentation: StatusItemPresentation,
@@ -148,12 +149,16 @@ public enum StatusItemRenderer {
 
         let icon = Tokens.Sizes.menuBarIcon
         let total = pad + icon + parts.reduce(0) { $0 + gap + width($1) } + pad
+        // A template keeps only the alpha, so the anchor alone is drawn opaque and the menu bar
+        // tints it; with other parts it is drawn in the label color itself.
+        let isTemplate = parts.isEmpty
+        let anchorColor = isTemplate ? NSColor.black : fg
         let image = NSImage(size: NSSize(width: ceil(total), height: height), flipped: false) { bounds in
             var x = pad
             IconDrawing.stroke(
                 IconPaths.anchor, box: 16,
                 in: CGRect(x: x, y: (bounds.height - icon) / 2, width: icon, height: icon),
-                lineWidth: Tokens.Sizes.menuIconStroke, color: fg
+                lineWidth: Tokens.Sizes.menuIconStroke, color: anchorColor
             )
             x += icon
             for part in parts {
@@ -193,7 +198,7 @@ public enum StatusItemRenderer {
             }
             return true
         }
-        image.isTemplate = false
+        image.isTemplate = isTemplate
         image.accessibilityDescription = presentation.accessibilityLabel
         return image
     }

@@ -144,6 +144,23 @@ final class StatusItemTests: XCTestCase {
         XCTAssertEqual(StatusItemPresentation.resolve(snapshot: snap2, now: now, agentReachable: true), .waiting(count: 2, longestStaleWait: "41m"))
     }
 
+    /// RF-21 (plan §4 M4 "template anchor"): the anchor alone is a template image, so the menu
+    /// bar tints it; every state with a pill, badge, check, count, bell or moon keeps drawing the
+    /// anchor in the menu bar's label color next to its colored parts.
+    func testOnlyTheAnchorAloneIsATemplateImage() {
+        let cases: [StatusItemPresentation] = [
+            .clear, .open(count: 2), .waiting(count: 3, longestStaleWait: nil),
+            .waiting(count: 3, longestStaleWait: "41m"), .done(count: 2), .paused(waitingCount: 0),
+            .paused(waitingCount: 3), .quiet(waitingCount: 1), .needsFixing,
+        ]
+        for c in cases {
+            for mode in [MenuBarAppearance.light, .dark] {
+                let image = StatusItemRenderer.render(presentation: c, appearance: mode)
+                XCTAssertEqual(image.isTemplate, c == .clear, "\(c) \(mode)")
+            }
+        }
+    }
+
     func testRendersNonEmptyImagesForLightAndDark() {
         let cases: [StatusItemPresentation] = [
             .needsFixing,

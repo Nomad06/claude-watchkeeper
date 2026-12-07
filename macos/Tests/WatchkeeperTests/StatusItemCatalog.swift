@@ -47,10 +47,23 @@ struct StatusItemCatalogView: View {
         .background(Color.white)
     }
 
+    /// The menu bar tints a template image with its label color; do the same here, since the
+    /// catalog draws the image itself.
+    static func asOnMenuBar(_ image: NSImage, _ a: MenuBarAppearance) -> NSImage {
+        guard image.isTemplate else { return image }
+        let color = StatusItemRenderer.labelColor(a)
+        return NSImage(size: image.size, flipped: false) { rect in
+            image.draw(in: rect)
+            color.set()
+            rect.fill(using: .sourceIn)
+            return true
+        }
+    }
+
     private func strip(_ p: StatusItemPresentation, _ a: MenuBarAppearance) -> some View {
         HStack {
             Spacer(minLength: 0)
-            Image(nsImage: StatusItemRenderer.render(presentation: p, appearance: a))
+            Image(nsImage: Self.asOnMenuBar(StatusItemRenderer.render(presentation: p, appearance: a), a))
         }
         .padding(.horizontal, 12)
         .frame(width: 160, height: 28)
