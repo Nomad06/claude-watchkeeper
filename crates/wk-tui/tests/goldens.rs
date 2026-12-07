@@ -562,6 +562,20 @@ fn color_modes_respect_no_color_and_ansi256_tokens() {
         tokens::color::BORDER_FAINT.ansi256,
         tokens::color::BORDER.ansi256
     );
+    // Native plan Part A item 8: dialogs (tui/03 draws border_faint on
+    // surface), tabs and the selected row keep their contrast in ansi256.
+    let c = |t: tokens::ColorToken| t.ansi256;
+    use tokens::color::{BACKGROUND, BORDER, BORDER_FAINT, SELECTION, SURFACE, TAB_BAR};
+    for (a, b, what) in [
+        (BACKGROUND, SURFACE, "background/surface"),
+        (BACKGROUND, TAB_BAR, "background/tab_bar"),
+        (SURFACE, TAB_BAR, "surface/tab_bar"),
+        (SELECTION, BORDER_FAINT, "selection/border_faint"),
+        (SURFACE, BORDER_FAINT, "surface/border_faint"),
+        (BORDER, BORDER_FAINT, "border/border_faint"),
+    ] {
+        assert_ne!(c(a), c(b), "{what} share an ansi256 value");
+    }
 
     // TrueColor -> emits Rgb matching tokens.json.
     let tc_buf = render_to_buffer(&st, 164, 34, ColorMode::TrueColor);

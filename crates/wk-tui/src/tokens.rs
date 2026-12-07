@@ -74,13 +74,13 @@ pub mod color {
         r: 58,
         g: 52,
         b: 44,
-        ansi256: 236,
+        ansi256: 238,
     };
     pub const BORDER_FAINT: ColorToken = ColorToken {
         r: 44,
         g: 40,
         b: 34,
-        ansi256: 235,
+        ansi256: 236,
     };
     pub const SELECTION: ColorToken = ColorToken {
         r: 46,
@@ -116,7 +116,7 @@ pub mod color {
         r: 74,
         g: 68,
         b: 58,
-        ansi256: 238,
+        ansi256: 239,
     };
     pub const ACCENT: ColorToken = ColorToken {
         r: 242,
