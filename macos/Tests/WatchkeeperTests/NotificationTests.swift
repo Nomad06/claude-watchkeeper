@@ -37,8 +37,6 @@ private final class MockSettingsTransport: AgentTransport, @unchecked Sendable {
     func openInNewTab(sid: String, check: Bool) async throws -> OpenTabResponse {
         OpenTabResponse(ok: true, method: "mock", error: nil)
     }
-    func reply(sid: String, text: String, via: String) async throws -> String { "tmux" }
-    func answer(sid: String, choice: String, reason: String?, via: String) async throws -> String { "tmux" }
     func attachCommand(sid: String) async throws -> String { "claude attach \(sid)" }
     func resumeCommand(sid: String) async throws -> String { "claude -r \(sid)" }
     func mute(sid: String, on: Bool) async throws {}
@@ -105,13 +103,13 @@ private final class MockSettingsTransport: AgentTransport, @unchecked Sendable {
 
 @MainActor
 final class NotificationTests: XCTestCase {
-    func testBannerCategoriesMatchDefaultAndOptInVariants() {
-        let forbiddenWhenDisabled = Set(["Reply", "Allow once", "Always allow", "Deny"])
-        for cat in [BannerCategoryID.session, .permission, .finished, .info] {
+    func testBannerCategoriesContainNoPreM9ReplyOrPermissionActions() {
+        let forbiddenTitles = Set(["Reply", "Allow once", "Always allow", "Deny"])
+        for cat in BannerCategoryID.allCases {
             for (_, title) in cat.actions {
                 XCTAssertFalse(
-                    forbiddenWhenDisabled.contains(title),
-                    "Default category \(cat.rawValue) must not expose action '\(title)'"
+                    forbiddenTitles.contains(title),
+                    "Category \(cat.rawValue) must not expose pre-M9 action '\(title)'"
                 )
             }
         }
@@ -119,9 +117,6 @@ final class NotificationTests: XCTestCase {
         XCTAssertEqual(BannerCategoryID.permission.actions.map(\.id), [.show])
         XCTAssertEqual(BannerCategoryID.finished.actions.map(\.id), [.jump, .logbook])
         XCTAssertTrue(BannerCategoryID.info.actions.isEmpty)
-
-        XCTAssertEqual(BannerCategoryID.sessionReply.actions.map(\.id), [.reply, .jump, .mute])
-        XCTAssertEqual(BannerCategoryID.permissionAnswer.actions.map(\.id), [.allowOnce, .deny, .show])
     }
 
     func testBannerContentSpecCoversAllN2Variants() {
@@ -248,46 +243,6 @@ final class NotificationTests: XCTestCase {
         XCTAssertEqual(model.detailMode, "minimal")
         XCTAssertNil(model.previewBanner.subtitle)
         XCTAssertEqual(model.previewBanner.body, "Waiting 10m")
-
-        // Opt-in reply toggle persists and updates SettingsModel
-        XCTAssertFalse(model.replyEnabled)
-        await model.setSetting("reply", "1")
-        XCTAssertTrue(model.replyEnabled)
-        XCTAssertEqual(transport.values["reply"], "1")
-
-        let replyBanner = BannerContentSpec.from(payload: BannerPayload(
-            id: "n-reply",
-            thread: "sid-r",
-            sid: "sid-r",
-            title: "docs needs you",
-            subtitle: nil,
-            body: "Waiting 5m",
-            category: "WK_SESSION_REPLY",
-            sound: nil,
-            level: "active",
-            state: "needs-you",
-            kind: "needs-you",
-            wait: 300,
-            folder: "docs"
-        ), isDark: false)
-        XCTAssertEqual(replyBanner.category, .sessionReply)
-
-        let permBanner = BannerContentSpec.from(payload: BannerPayload(
-            id: "n-perm",
-            thread: "sid-p",
-            sid: "sid-p",
-            title: "billing wants permission",
-            subtitle: nil,
-            body: "Bash: npm run migrate",
-            category: "WK_PERMISSION_ANSWER",
-            sound: nil,
-            level: "active",
-            state: "needs-you",
-            kind: "permission",
-            wait: 120,
-            folder: "billing"
-        ), isDark: false)
-        XCTAssertEqual(permBanner.category, .permissionAnswer)
 
         // Change notify_sound -> updates preview sound
         await model.setSetting("notify_sound", "Submarine")

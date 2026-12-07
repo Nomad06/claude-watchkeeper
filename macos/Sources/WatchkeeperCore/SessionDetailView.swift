@@ -5,12 +5,6 @@ public struct SessionDetailView: View {
     public let session: Session
     public var animatePulse: Bool
 
-    @State private var replyDraft = ""
-    @State private var confirmingReply = false
-    @State private var denyReasonDraft = ""
-    @State private var showingDenyComposer = false
-    @State private var confirmingAlwaysAllow = false
-
     public init(model: AppModel, session: Session, animatePulse: Bool = true) {
         self.model = model
         self.session = session
@@ -25,9 +19,6 @@ public struct SessionDetailView: View {
                 permissionCard(perm)
             } else if let q = session.question, !q.isEmpty {
                 questionCard(q)
-            }
-            if session.permission == nil && session.capabilities.reply {
-                replyCard
             }
             historyCard
             if let pings = session.pings {
@@ -143,66 +134,8 @@ public struct SessionDetailView: View {
                     .foregroundColor(Tokens.Colors.textDim)
             }
 
-            if session.capabilities.answer {
-                let targetName = session.terminal?.label ?? session.terminal?.program ?? "terminal"
-                VStack(alignment: .leading, spacing: 6) {
-                    WKActionButton("Allow once", systemImage: "checkmark", kind: .accent, fullWidth: true) {
-                        Task { await model.answerPermission(sid: session.sid, choice: "allow_once", via: "app") }
-                    }
-                    if let rule = perm.alwaysRule, !rule.isEmpty {
-                        let ruleFile = perm.ruleFile ?? ".claude/settings.local.json"
-                        if confirmingAlwaysAllow {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("Add \(rule) to \(ruleFile) and allow?")
-                                    .font(.system(size: Tokens.TypeScale.meta))
-                                    .foregroundColor(Tokens.Colors.textSecondary)
-                                HStack(spacing: 8) {
-                                    WKActionButton("Confirm always allow", kind: .accent) {
-                                        confirmingAlwaysAllow = false
-                                        Task { await model.answerPermission(sid: session.sid, choice: "always_allow", via: "app") }
-                                    }
-                                    WKActionButton("Cancel", kind: .secondary) {
-                                        confirmingAlwaysAllow = false
-                                    }
-                                }
-                            }
-                            .padding(8)
-                            .background(Tokens.Colors.codeBlock)
-                            .cornerRadius(Tokens.Radii.strip)
-                        } else {
-                            WKActionButton("Always allow in \(Format.clean(session.folder))", systemImage: "checkmark.shield", kind: .secondary, fullWidth: true) {
-                                confirmingAlwaysAllow = true
-                            }
-                        }
-                    }
-
-                    if showingDenyComposer {
-                        VStack(alignment: .leading, spacing: 6) {
-                            TextField("Reason for Claude (optional)", text: $denyReasonDraft)
-                                .textFieldStyle(.roundedBorder)
-                                .font(.system(size: Tokens.TypeScale.bodySmall))
-                            HStack(spacing: 8) {
-                                WKActionButton("Confirm deny (\(targetName))", kind: .danger) {
-                                    let reason = denyReasonDraft
-                                    showingDenyComposer = false
-                                    denyReasonDraft = ""
-                                    Task { await model.answerPermission(sid: session.sid, choice: "deny", reason: reason, via: "app") }
-                                }
-                                WKActionButton("Cancel", kind: .secondary) {
-                                    showingDenyComposer = false
-                                }
-                            }
-                        }
-                    } else {
-                        WKActionButton("Deny and tell Claude why…", systemImage: "xmark", kind: .danger, fullWidth: true) {
-                            showingDenyComposer = true
-                        }
-                    }
-                }
-            }
-
             if session.capabilities.jump != nil {
-                WKActionButton("Jump to the terminal instead", systemImage: "arrow.up.forward.app", kind: session.capabilities.answer ? .secondary : .accent, fullWidth: true) {
+                WKActionButton("Jump to the terminal instead", systemImage: "arrow.up.forward.app", kind: .accent, fullWidth: true) {
                     Task { await model.jump(sid: session.sid) }
                 }
             } else {
@@ -217,60 +150,6 @@ public struct SessionDetailView: View {
         .overlay(
             RoundedRectangle(cornerRadius: Tokens.Radii.card)
                 .stroke(Tokens.Colors.warningBorder, lineWidth: 1)
-        )
-    }
-
-    private var replyCard: some View {
-        let targetName = session.terminal?.label ?? session.terminal?.program ?? "terminal"
-        let trimmed = replyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        return VStack(alignment: .leading, spacing: 8) {
-            SectionHeaderLabel("Reply to \(targetName)")
-            TextField("Type a reply to \(Format.clean(session.folder))…", text: $replyDraft, axis: .vertical)
-                .lineLimit(2...5)
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: Tokens.TypeScale.bodySmall))
-
-            if confirmingReply && !trimmed.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Send to \(targetName): \"\(trimmed)\"")
-                        .font(.system(size: Tokens.TypeScale.meta))
-                        .foregroundColor(Tokens.Colors.textSecondary)
-                        .lineLimit(3)
-                    HStack(spacing: 8) {
-                        WKActionButton("Confirm send", systemImage: "paperplane.fill", kind: .accent) {
-                            let payload = trimmed
-                            confirmingReply = false
-                            replyDraft = ""
-                            Task { await model.sendReply(sid: session.sid, text: payload, via: "app") }
-                        }
-                        WKActionButton("Edit", kind: .secondary) {
-                            confirmingReply = false
-                        }
-                    }
-                }
-                .padding(8)
-                .background(Tokens.Colors.codeBlock)
-                .cornerRadius(Tokens.Radii.strip)
-            } else {
-                HStack {
-                    Text("Sends directly to \(targetName)")
-                        .font(.system(size: Tokens.TypeScale.meta))
-                        .foregroundColor(Tokens.Colors.textDim)
-                    Spacer()
-                    WKActionButton("Send reply", systemImage: "paperplane", kind: .accent) {
-                        if !trimmed.isEmpty {
-                            confirmingReply = true
-                        }
-                    }
-                }
-            }
-        }
-        .padding(12)
-        .background(Tokens.Colors.surface)
-        .cornerRadius(Tokens.Radii.card)
-        .overlay(
-            RoundedRectangle(cornerRadius: Tokens.Radii.card)
-                .stroke(Tokens.Colors.border, lineWidth: 1)
         )
     }
 

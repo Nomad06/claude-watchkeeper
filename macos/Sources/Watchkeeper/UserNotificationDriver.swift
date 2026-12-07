@@ -31,35 +31,12 @@ final class UserNotificationDriver: NSObject, UNUserNotificationCenterDelegate {
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         let categories = Set(BannerCategoryID.allCases.map { cat -> UNNotificationCategory in
-            let actions: [UNNotificationAction] = cat.actions.map { act in
-                switch act.id {
-                case .reply:
-                    return UNTextInputNotificationAction(
-                        identifier: act.id.rawValue,
-                        title: act.title,
-                        options: [],
-                        textInputButtonTitle: "Send",
-                        textInputPlaceholder: "Reply to session…"
-                    )
-                case .deny:
-                    return UNNotificationAction(
-                        identifier: act.id.rawValue,
-                        title: act.title,
-                        options: [.destructive]
-                    )
-                case .allowOnce, .mute:
-                    return UNNotificationAction(
-                        identifier: act.id.rawValue,
-                        title: act.title,
-                        options: []
-                    )
-                case .jump, .show, .logbook:
-                    return UNNotificationAction(
-                        identifier: act.id.rawValue,
-                        title: act.title,
-                        options: [.foreground]
-                    )
-                }
+            let actions = cat.actions.map { act in
+                UNNotificationAction(
+                    identifier: act.id.rawValue,
+                    title: act.title,
+                    options: (act.id == .mute) ? [] : [.foreground]
+                )
             }
             return UNNotificationCategory(
                 identifier: cat.rawValue,
@@ -152,26 +129,13 @@ final class UserNotificationDriver: NSObject, UNUserNotificationCenterDelegate {
     ) async {
         let actionID = response.actionIdentifier
         let sid = response.notification.request.content.userInfo["sid"] as? String
-        let userText = (response as? UNTextInputNotificationResponse)?.userText
         await MainActor.run {
-            self.handleAction(actionID: actionID, sid: sid, userText: userText)
+            self.handleAction(actionID: actionID, sid: sid)
         }
     }
 
-    private func handleAction(actionID: String, sid: String?, userText: String?) {
+    private func handleAction(actionID: String, sid: String?) {
         switch actionID {
-        case BannerActionID.reply.rawValue:
-            if let sid, let text = userText, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Task { await appModel?.sendReply(sid: sid, text: text, via: "banner") }
-            }
-        case BannerActionID.allowOnce.rawValue:
-            if let sid {
-                Task { await appModel?.answerPermission(sid: sid, choice: "allow_once", via: "banner") }
-            }
-        case BannerActionID.deny.rawValue:
-            if let sid {
-                Task { await appModel?.answerPermission(sid: sid, choice: "deny", via: "banner") }
-            }
         case BannerActionID.mute.rawValue:
             if let sid {
                 Task { await appModel?.toggleMute(sid: sid, currentMuted: false) }

@@ -69,7 +69,6 @@ pub struct BannerOpts<'a> {
     pub last_reminder_time: Option<&'a str>,
     pub question: Option<&'a str>,
     pub permission_cmd: Option<&'a str>,
-    pub can_reply: bool,
 }
 
 pub struct SendCtx<'a> {
@@ -381,13 +380,7 @@ pub fn banner_for_session(opts: &BannerOpts<'_>) -> Banner {
     let category = if state == "done" {
         "WK_FINISHED"
     } else if is_permission {
-        if opts.can_reply {
-            "WK_PERMISSION_ANSWER"
-        } else {
-            "WK_PERMISSION"
-        }
-    } else if opts.can_reply {
-        "WK_SESSION_REPLY"
+        "WK_PERMISSION"
     } else {
         "WK_SESSION"
     }
@@ -624,7 +617,6 @@ pub fn demo_banners(kind: &str, sound: Option<&str>) -> Option<Vec<Banner>> {
             last_reminder_time: rem,
             question: q,
             permission_cmd: None,
-            can_reply: false,
         })
     };
     let several = Banner {
@@ -1244,7 +1236,6 @@ mod tests {
             last_reminder_time: None,
             question: None,
             permission_cmd: None,
-            can_reply: false,
         });
         assert_eq!(b.id, "wk.s1");
         assert_eq!(b.thread, "wk.s1");
@@ -1254,21 +1245,6 @@ mod tests {
         assert_eq!(b.category, "WK_SESSION");
         assert_eq!(b.sound.as_deref(), Some("Glass"));
         assert_eq!(b.level, "active");
-
-        let b_reply = banner_for_session(&BannerOpts {
-            sid: "s1",
-            file: map,
-            now: S0 + 600,
-            level: 1,
-            focus: false,
-            minimal: false,
-            sound: Some("Glass"),
-            last_reminder_time: None,
-            question: None,
-            permission_cmd: None,
-            can_reply: true,
-        });
-        assert_eq!(b_reply.category, "WK_SESSION_REPLY");
 
         let q = banner_for_session(&BannerOpts {
             sid: "s1",
@@ -1281,7 +1257,6 @@ mod tests {
             last_reminder_time: None,
             question: Some("Deprecate the old endpoints, or remove them?"),
             permission_cmd: None,
-            can_reply: false,
         });
         assert_eq!(q.subtitle, None);
         assert_eq!(q.body, "Deprecate the old endpoints, or remove them?");
@@ -1297,7 +1272,6 @@ mod tests {
             last_reminder_time: Some("15:50"),
             question: None,
             permission_cmd: None,
-            can_reply: false,
         });
         assert_eq!(rem.title, "docs is still waiting · 30m");
         assert_eq!(rem.body, "Last reminder at 15:50");
@@ -1315,7 +1289,6 @@ mod tests {
             last_reminder_time: None,
             question: Some("hidden question"),
             permission_cmd: None,
-            can_reply: false,
         });
         assert_eq!(min.title, "docs needs you");
         assert_eq!(min.subtitle, None);
@@ -1333,48 +1306,10 @@ mod tests {
             last_reminder_time: None,
             question: None,
             permission_cmd: Some("secret cmd"),
-            can_reply: false,
         });
         assert_eq!(pmin.title, "docs wants to run a command");
         assert_eq!(pmin.subtitle, None);
         assert_eq!(pmin.body, "Waiting 10m");
-        assert_eq!(pmin.category, "WK_PERMISSION");
-
-        let p_reply = banner_for_session(&BannerOpts {
-            sid: "s1",
-            file: map,
-            now: S0 + 600,
-            level: 1,
-            focus: false,
-            minimal: false,
-            sound: Some("Glass"),
-            last_reminder_time: None,
-            question: None,
-            permission_cmd: Some("npm test"),
-            can_reply: true,
-        });
-        assert_eq!(p_reply.category, "WK_PERMISSION_ANSWER");
-
-        let done_val = json!({
-            "cwd": "/tmp/docs",
-            "state": "done",
-            "updated_at": S0,
-            "started_at": S0 - 60,
-        });
-        let done_reply = banner_for_session(&BannerOpts {
-            sid: "s1",
-            file: done_val.as_object().unwrap(),
-            now: S0 + 60,
-            level: 1,
-            focus: false,
-            minimal: false,
-            sound: None,
-            last_reminder_time: None,
-            question: None,
-            permission_cmd: None,
-            can_reply: true,
-        });
-        assert_eq!(done_reply.category, "WK_FINISHED");
 
         let demo = demo_banners("all", Some("Ping")).unwrap();
         assert_eq!(demo.len(), 9);

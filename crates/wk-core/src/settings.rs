@@ -46,10 +46,9 @@ const fn s(key: &'static str, default: &'static str, group: &'static str, rule: 
 }
 
 /// In the order of the settings screen.
-pub static ALL: [Setting; 20] = [
+pub static ALL: [Setting; 19] = [
     s("stale_minutes", "15", "watch", Rule::Minutes),
     s("enforce_footer", "0", "watch", Rule::Bool),
-    s("reply", "0", "watch", Rule::Bool),
     s("notify", "desktop", "signals", Rule::Channels),
     s(
         "notify_on",
@@ -149,7 +148,6 @@ pub fn describe(s: &Setting, value: &str) -> String {
     match s.key {
         "stale_minutes" => "mark a session stale after this many minutes".into(),
         "enforce_footer" => "1 = if Claude forgets the status line, ask once".into(),
-        "reply" => copy::REPLY_DESCRIPTION.into(),
         "notify" => "desktop, slack, desktop,slack or none".into(),
         "notify_after" => "minutes a session waits before the first ping".into(),
         "notify_repeat" => "reminders, minutes since it started waiting".into(),

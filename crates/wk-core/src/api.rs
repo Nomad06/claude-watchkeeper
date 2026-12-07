@@ -357,8 +357,6 @@ mod tests {
             target: None,
             listed: true,
             jump: None,
-            reply_capable: false,
-            answer_capable: false,
             tail: Tail::default(),
         }
     }
