@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -32,7 +32,9 @@ pub(crate) type BannerJump = Arc<dyn Fn(String) + Send + Sync>;
 
 /// How long the sender waits for a Jump banner's id. `notify-send` prints
 /// it as soon as the banner shows; if it holds it back until it exits, the
-/// banner counts as shown once this passes with `notify-send` still running.
+/// banner counts as shown once this passes with `notify-send` still running,
+/// and later banners go without the button for the rest of the run (C1):
+/// without the id the session's next banner couldn't replace this one.
 const LINUX_ID_WAIT: Duration = Duration::from_secs(1);
 
 /// The stack of a thread that reads one `notify-send`'s output.
@@ -45,7 +47,10 @@ struct Shown {
     nid: Option<u32>,
     /// A needs-you or blocked banner, not a finished one.
     waiting: bool,
-    waiter: Option<(u64, Child)>,
+    /// Which banner of the session this is: a reader writes the id only
+    /// while its own banner is still the current one (C4).
+    gen: u64,
+    waiter: Option<Child>,
 }
 
 type Registry = Arc<Mutex<HashMap<String, Shown>>>;
@@ -76,15 +81,18 @@ fn end(child: Option<Child>) {
     }
 }
 
-/// Takes the waiter of `id` when it is still generation `gen`.
+/// The entry of `id` while it is still banner `gen`.
+fn current<'a>(
+    g: &'a mut MutexGuard<'_, HashMap<String, Shown>>,
+    id: &str,
+    gen: u64,
+) -> Option<&'a mut Shown> {
+    g.get_mut(id).filter(|e| e.gen == gen)
+}
+
+/// Takes the waiter of `id` while it is still banner `gen`.
 fn take_waiter(reg: &Registry, id: &str, gen: u64) -> Option<Child> {
-    let mut g = lock(reg);
-    let e = g.get_mut(id)?;
-    if e.waiter.as_ref().is_some_and(|(n, _)| *n == gen) {
-        e.waiter.take().map(|(_, c)| c)
-    } else {
-        None
-    }
+    current(&mut lock(reg), id, gen)?.waiter.take()
 }
 
 /// Posts waiting for an `ack`, and the acks that came in time.
@@ -105,6 +113,8 @@ pub(crate) struct NativeDeliverer {
     cv: Condvar,
     linux: Registry,
     linux_caps: OnceLock<LinuxCaps>,
+    /// A Jump banner's id came too late once: no more buttons this run.
+    jump_off: AtomicBool,
     spawn: Spawn,
     gen: AtomicU64,
     several: Mutex<Vec<String>>,
@@ -137,6 +147,7 @@ impl NativeDeliverer {
             cv: Condvar::new(),
             linux: Arc::new(Mutex::new(HashMap::new())),
             linux_caps: OnceLock::new(),
+            jump_off: AtomicBool::new(false),
             spawn: Box::new(|_| Err(std::io::ErrorKind::Unsupported.into())),
             gen: AtomicU64::new(0),
             several: Mutex::new(Vec::new()),
@@ -182,7 +193,7 @@ impl NativeDeliverer {
                 .filter(|e| e.waiting)
                 .and_then(|e| e.waiter.take())
         };
-        end(waiter.map(|(_, c)| c));
+        end(waiter);
         self.broadcast(
             &json!({"event": "withdraw_notification", "withdraw_notification": {"id": id}})
                 .to_string(),
@@ -261,7 +272,7 @@ impl NativeDeliverer {
             ids.iter().filter_map(|id| g.remove(id)).collect()
         };
         for e in gone {
-            end(e.waiter.map(|(_, c)| c));
+            end(e.waiter);
         }
     }
 
@@ -275,26 +286,33 @@ impl NativeDeliverer {
             g.get_mut(&b.id).map(|e| (e.nid, e.waiter.take()))
         };
         let replace = replace.and_then(|(nid, waiter)| {
-            end(waiter.map(|(_, c)| c));
+            end(waiter);
             nid
         });
         if let (Some(on_jump), Some(sid)) = (jump, b.sid.as_deref()) {
             let caps = *self.linux_caps.get_or_init(|| LinuxCaps::probe(sc.run));
-            if caps.action && self.linux_jump_banner(b, sid, caps, replace, on_jump) {
+            if caps.action
+                && !self.jump_off.load(Ordering::Relaxed)
+                && self.linux_jump_banner(b, sid, caps, replace, on_jump)
+            {
                 return true;
             }
         }
         let (ok, nid) = notify::linux_banner(sc, b, replace);
         if ok {
-            self.remember(b, nid, None);
+            self.remember(b, nid, self.next_gen(), None);
         }
         ok
     }
 
-    /// Notes a Linux banner of a session, and its waiter.
-    fn remember(&self, b: &Banner, nid: Option<u32>, waiter: Option<(u64, Child)>) {
+    fn next_gen(&self) -> u64 {
+        self.gen.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// Notes a Linux banner of a session, banner `gen`, and its waiter.
+    fn remember(&self, b: &Banner, nid: Option<u32>, gen: u64, waiter: Option<Child>) {
         let Some(sid) = b.sid.clone() else {
-            end(waiter.map(|(_, c)| c));
+            end(waiter);
             return;
         };
         lock(&self.linux).insert(
@@ -303,6 +321,7 @@ impl NativeDeliverer {
                 sid,
                 nid,
                 waiting: b.state != "done",
+                gen,
                 waiter,
             },
         );
@@ -328,10 +347,10 @@ impl NativeDeliverer {
             end(Some(child));
             return false;
         };
-        let gen = self.gen.fetch_add(1, Ordering::Relaxed);
+        let gen = self.next_gen();
         // `-r` keeps the old id; a printed one replaces this when it comes.
         let kept = replace.filter(|_| caps.replace_id);
-        self.remember(b, kept, Some((gen, child)));
+        self.remember(b, kept, gen, Some(child));
         let (tx, rx) = mpsc::channel::<Seen>();
         let (reg, id, sid, on_jump) = (
             Arc::clone(&self.linux),
@@ -348,7 +367,9 @@ impl NativeDeliverer {
                     if line == notify::LINUX_JUMP {
                         on_jump(sid.clone());
                     } else if let Ok(nid) = line.parse::<u32>() {
-                        if let Some(e) = lock(&reg).get_mut(&id) {
+                        // Only while this banner is still the session's
+                        // current one: a replaced banner's id is stale.
+                        if let Some(e) = current(&mut lock(&reg), &id, gen) {
                             e.nid = Some(nid);
                         }
                         let _ = tx.send(Seen::Id);
@@ -366,7 +387,15 @@ impl NativeDeliverer {
             return false;
         }
         match rx.recv_timeout(LINUX_ID_WAIT) {
-            Ok(Seen::Id | Seen::Exited(true)) | Err(RecvTimeoutError::Timeout) => true,
+            Ok(Seen::Id | Seen::Exited(true)) => true,
+            Err(RecvTimeoutError::Timeout) => {
+                // Asked for the id and it didn't come: plain banners from now
+                // on, so `-p`/`-r` keep replacing (C1).
+                if caps.print_id {
+                    self.jump_off.store(true, Ordering::Relaxed);
+                }
+                true
+            }
             Ok(Seen::Exited(false)) | Err(RecvTimeoutError::Disconnected) => {
                 end(take_waiter(&self.linux, &b.id, gen));
                 false
@@ -378,7 +407,7 @@ impl NativeDeliverer {
     fn linux_shown(&self, id: &str) -> Option<(Option<u32>, Option<u32>)> {
         lock(&self.linux)
             .get(id)
-            .map(|e| (e.nid, e.waiter.as_ref().map(|(_, c)| c.id())))
+            .map(|e| (e.nid, e.waiter.as_ref().map(Child::id)))
     }
 
     fn set_several(&self, sids: Vec<String>) {
@@ -1485,6 +1514,99 @@ mod tests {
             "then plain: {c:?}"
         );
         assert_eq!(nd.linux_shown("wk.s-1"), Some((None, None)));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// The probe answers `help`; a plain banner prints the id `9`.
+    fn id_runner<'a>(
+        calls: &'a RefCell<Vec<String>>,
+    ) -> impl Fn(&Spec, Duration) -> Result<Vec<u8>, RunError> + 'a {
+        move |s: &Spec, _t: Duration| {
+            calls.borrow_mut().push(s.args.join(" "));
+            if s.args == ["--help"] {
+                Ok(FULL_HELP.as_bytes().to_vec())
+            } else {
+                Ok(b"9\n".to_vec())
+            }
+        }
+    }
+
+    /// C1: a `notify-send` that holds the id back (it may flush it only when
+    /// it exits) leaves the next banner nothing to replace. After one such
+    /// banner the agent stops adding the button: plain banners keep `-p`/`-r`.
+    #[test]
+    fn no_id_in_time_turns_the_button_off_for_the_run() {
+        let d = tmp("linux-jump-off");
+        let b = api_banner(&d, "needs-you");
+        let (tx, _rx) = mpsc::channel();
+        let on_jump = jump_to(tx);
+        let calls = RefCell::new(Vec::new());
+        let run = id_runner(&calls);
+        let sc = SendCtx {
+            run: &run,
+            root: &d,
+            mac: false,
+            keychain: false,
+        };
+        let (nd, log) = linux_deliverer(&d, "exec sleep 30");
+        assert!(
+            nd.linux_send(&sc, &b, Some(&on_jump)),
+            "shown: still running"
+        );
+        let first = nd.linux_shown("wk.s-1").unwrap().1.unwrap();
+
+        assert!(nd.linux_send(&sc, &b, Some(&on_jump)));
+        assert!(!alive(first), "the replace ended the first waiter");
+        assert!(nd.linux_send(&sc, &b, Some(&on_jump)));
+        assert_eq!(log_lines(&log).len(), 1, "no button after the first");
+        let c = calls.borrow().clone();
+        assert_eq!(c.len(), 3, "{c:?}");
+        assert!(c[1].starts_with("-a Watchkeeper -p -h "), "{c:?}");
+        assert!(c[2].starts_with("-a Watchkeeper -p -r 9 -h "), "{c:?}");
+        assert_eq!(nd.linux_shown("wk.s-1"), Some((Some(9), None)));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// C4: an id that a replaced banner's `notify-send` prints late is that
+    /// banner's, not the new one's: the reader keeps it only while its banner
+    /// is still the session's current one.
+    #[test]
+    fn a_late_id_never_overwrites_the_newer_banners() {
+        let d = tmp("linux-jump-late");
+        let b = api_banner(&d, "needs-you");
+        let (tx, _rx) = mpsc::channel();
+        let on_jump = jump_to(tx);
+        let calls = RefCell::new(Vec::new());
+        let run = id_runner(&calls);
+        let sc = SendCtx {
+            run: &run,
+            root: &d,
+            mac: false,
+            keychain: false,
+        };
+        // The id comes after the wait, from a child that outlives the kill.
+        let printed = d.join("printed");
+        let (nd, _) = linux_deliverer(
+            &d,
+            &format!(
+                "(sleep 1.4; echo 7; : >'{}') &\nexec sleep 30",
+                printed.display()
+            ),
+        );
+        assert!(nd.linux_send(&sc, &b, Some(&on_jump)));
+        assert!(nd.linux_send(&sc, &b, Some(&on_jump)));
+        assert_eq!(nd.linux_shown("wk.s-1"), Some((Some(9), None)));
+        let end = Instant::now() + Duration::from_secs(5);
+        while !printed.exists() {
+            assert!(Instant::now() < end, "the late id never came");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(
+            nd.linux_shown("wk.s-1"),
+            Some((Some(9), None)),
+            "the newer banner's id stays"
+        );
         std::fs::remove_dir_all(d).unwrap();
     }
 
