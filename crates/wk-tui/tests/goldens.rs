@@ -1104,6 +1104,59 @@ fn folders_outside_home_show_no_full_path() {
     }
 }
 
+/// The attach and resume commands show whole (wrapped onto more rows), or
+/// not at all: never a command cut short.
+fn assert_whole_commands_or_none(text: &str) {
+    let rows: Vec<Vec<char>> = text.lines().map(|l| l.chars().collect()).collect();
+    // Columns `a..b` of a row, as text (box edges and padding trimmed).
+    let cut = |r: &[char], a: usize, b: usize| -> String {
+        let s: String = r.iter().skip(a).take(b.saturating_sub(a)).collect();
+        s.trim_end().trim_end_matches('│').trim().to_string()
+    };
+    for (label, whole) in [
+        ("attach   ", "claude attach 7c2e"),
+        ("resume   ", "cd ~/code/docs && claude -r 7c2e91f0…"),
+    ] {
+        let want: Vec<char> = label.chars().collect();
+        let found = rows.iter().enumerate().find_map(|(y, r)| {
+            (0..r.len())
+                .find(|&x| r[x..].starts_with(&want))
+                .map(|x| (y, x))
+        });
+        let Some((y, col)) = found else { continue };
+        let start = col + want.len();
+        // The value's rows: the label row, then rows with a blank label
+        // column and something in the value column.
+        let mut parts = vec![cut(&rows[y], start, usize::MAX)];
+        for r in &rows[y + 1..] {
+            let blank_label = cut(r, col, start).is_empty();
+            let value = cut(r, start, usize::MAX);
+            if !blank_label || value.is_empty() {
+                break;
+            }
+            parts.push(value);
+        }
+        let joined = parts.join(" ");
+        let joined = joined.trim();
+        assert!(
+            joined.is_empty() || joined == whole,
+            "{label}: {joined:?} is neither whole nor empty\n{text}"
+        );
+    }
+}
+
+#[test]
+fn pickup_commands_show_whole_or_not_at_all() {
+    let st = session_state();
+    let text = screen_text(&st, 80, 24);
+    assert!(text.contains("7c2e91f0…"), "{text}");
+    assert!(text.contains("┌ pick it up later"), "{text}");
+    assert_whole_commands_or_none(&text);
+    for (w, h) in [(80, 16), (80, 12), (100, 20), (164, 34), (164, 20)] {
+        assert_whole_commands_or_none(&screen_text(&st, w, h));
+    }
+}
+
 #[test]
 fn tool_rows_show_no_full_path() {
     let mut st = session_state();

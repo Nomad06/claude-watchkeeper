@@ -476,16 +476,23 @@ fn render_sidebar(
     let fit = |lines: Vec<Line<'static>>| -> Vec<Line<'static>> {
         lines.into_iter().map(|l| fit_line(l, cw)).collect()
     };
-    let all = [
-        ("session", fit(session_lines(state, s, cw, mode))),
-        ("state history", fit(history_lines(state, s, cw, mode))),
-        ("pings", fit(ping_lines(state, s, mode))),
-        ("pick it up later", fit(pickup_lines(state, s, cw, mode))),
-    ];
+    let session = fit(session_lines(state, s, cw, mode));
+    let history = fit(history_lines(state, s, cw, mode));
+    let pings = fit(ping_lines(state, s, mode));
+    let pickup = fit(pickup_lines(state, s, cw, true, mode));
+    let labels_only = fit(pickup_lines(state, s, cw, false, mode));
     let boxes = sidebar_boxes(
-        &all.iter().map(|(_, l)| l.len()).collect::<Vec<_>>(),
+        &[session.len(), history.len(), pings.len()],
+        [pickup.len(), labels_only.len()],
         area.height,
     );
+    let pickup = if boxes.commands { pickup } else { labels_only };
+    let all = [
+        ("session", session),
+        ("state history", history),
+        ("pings", pings),
+        ("pick it up later", pickup),
+    ];
     let bottom = area.y + area.height;
     let mut y = area.y;
     for (i, (title, lines)) in all.into_iter().enumerate() {
@@ -524,33 +531,50 @@ struct SidebarBoxes {
     /// session, state history, pings, pick it up later
     show: [bool; 4],
     gap: u16,
+    /// Pick it up later with its commands (else labels only).
+    commands: bool,
 }
 
 /// The first layout, in order of preference, whose boxes fit in `height`
-/// rows; `rows` is the content rows of each box.
-fn sidebar_boxes(rows: &[usize], height: u16) -> SidebarBoxes {
-    const TRIES: [([bool; 4], u16); 5] = [
+/// rows. `rows` is the content rows of session, state history and pings;
+/// `pickup` of pick it up later with its commands, then with labels only.
+/// The commands win over pings and history; labels only come last.
+fn sidebar_boxes(rows: &[usize; 3], pickup: [usize; 2], height: u16) -> SidebarBoxes {
+    const TRIES: [([bool; 4], u16); 6] = [
         ([true, true, true, true], 1),
         ([true, true, true, true], 0),
         ([true, false, true, true], 1),
         ([true, false, true, true], 0),
+        ([true, false, false, true], 1),
         ([true, false, false, true], 0),
     ];
-    for (show, gap) in TRIES {
-        let n = show.iter().filter(|v| **v).count();
-        let need: usize = rows
-            .iter()
-            .zip(show)
-            .filter(|(_, v)| *v)
-            .map(|(r, _)| r + 2)
-            .sum::<usize>()
-            + usize::from(gap) * n.saturating_sub(1);
-        if need <= usize::from(height) {
-            return SidebarBoxes { show, gap };
+    for commands in [true, false] {
+        let p = pickup[usize::from(!commands)];
+        let rows = [rows[0], rows[1], rows[2], p];
+        for (show, gap) in TRIES {
+            let n = show.iter().filter(|v| **v).count();
+            let need: usize = rows
+                .iter()
+                .zip(show)
+                .filter(|(_, v)| *v)
+                .map(|(r, _)| r + 2)
+                .sum::<usize>()
+                + usize::from(gap) * n.saturating_sub(1);
+            if need <= usize::from(height) {
+                return SidebarBoxes {
+                    show,
+                    gap,
+                    commands,
+                };
+            }
         }
     }
     let (show, gap) = TRIES[TRIES.len() - 1];
-    SidebarBoxes { show, gap }
+    SidebarBoxes {
+        show,
+        gap,
+        commands: false,
+    }
 }
 
 /// A `label     value` row: the label 9ch, then 1ch apart.
@@ -783,12 +807,43 @@ fn ping_lines(state: &AppState, s: &SessionItem, mode: ColorMode) -> Vec<Line<'s
     lines
 }
 
+/// `s` in rows of at most `w` columns, broken at spaces; a word wider than a
+/// row is split across rows. Empty when `w` is 0.
+fn wrap_words(s: &str, w: usize) -> Vec<String> {
+    if w == 0 {
+        return Vec::new();
+    }
+    let mut rows: Vec<String> = Vec::new();
+    let mut row = String::new();
+    for word in s.split_whitespace() {
+        let mut word: Vec<char> = word.chars().collect();
+        let used = row.chars().count();
+        if used > 0 && used + 1 + word.len() <= w {
+            row.push(' ');
+            row.extend(&word);
+            continue;
+        }
+        if used > 0 {
+            rows.push(std::mem::take(&mut row));
+        }
+        while word.len() > w {
+            rows.push(word.drain(..w).collect());
+        }
+        row = word.into_iter().collect();
+    }
+    if !row.is_empty() {
+        rows.push(row);
+    }
+    rows
+}
+
 /// attach, resume (the folder form, rule 10) and when the logbook entry comes.
 /// Values take the whole row: the copy keys (M7) aren't shown yet.
 fn pickup_lines(
     state: &AppState,
     s: &SessionItem,
     cw: usize,
+    commands: bool,
     mode: ColorMode,
 ) -> Vec<Line<'static>> {
     let label = |l: &str| {
@@ -799,23 +854,34 @@ fn pickup_lines(
     };
     let val_w = cw.saturating_sub(9);
     let mut lines = Vec::new();
+    // A command shows whole, wrapped under its label when it is too long for
+    // one row; without `commands`, only the label (never a command cut short).
+    let mut command = |name: &str, cmd: &str| {
+        let rows = if commands {
+            wrap_words(cmd, val_w)
+        } else {
+            Vec::new()
+        };
+        if rows.is_empty() {
+            lines.push(Line::from(label(name)));
+        }
+        for (i, row) in rows.into_iter().enumerate() {
+            let head = if i == 0 {
+                label(name)
+            } else {
+                Span::raw(" ".repeat(9))
+            };
+            lines.push(Line::from(vec![
+                head,
+                Span::styled(row, sty(tokens::color::TEXT, None, mode)),
+            ]));
+        }
+    };
     if let Some(cmd) = &s.attach_cmd {
-        lines.push(Line::from(vec![
-            label("attach"),
-            Span::styled(
-                truncate_chars(cmd, val_w),
-                sty(tokens::color::TEXT, None, mode),
-            ),
-        ]));
+        command("attach", cmd);
     }
     let resume = display_resume(&s.cwd, &s.sid, state.home_dir.as_deref());
-    lines.push(Line::from(vec![
-        label("resume"),
-        Span::styled(
-            truncate_chars(&resume, val_w),
-            sty(tokens::color::TEXT, None, mode),
-        ),
-    ]));
+    command("resume", &resume);
     lines.push(Line::from(vec![
         label("logbook"),
         Span::styled(
