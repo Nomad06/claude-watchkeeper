@@ -119,6 +119,15 @@ final class PresentationTests: XCTestCase {
         XCTAssertEqual(quiet.cards, [.quiet(until: "08:00", catchup: "docs will get one message at 08:00 if it is still waiting.", canNotify: true)])
     }
 
+    /// Round 1: until the settings window (M5), Settings… and the daily-limit card give the
+    /// command that changes a setting, and say how to see them all.
+    func testSettingsWordsGiveTheConfigCommand() {
+        XCTAssertEqual(SettingsNotice.general.command, "watchkeeper config set <key> <value>")
+        XCTAssertTrue(SettingsNotice.general.detail.contains("watchkeeper config list"))
+        XCTAssertTrue(Copy.dailyLimitDetail.contains("watchkeeper config set notify_daily_max"))
+        XCTAssertFalse(Copy.dailyLimitDetail.contains("in Settings"), "there is no settings window to raise it in")
+    }
+
     /// "Notify me anyway" shows only when a ping would really go out.
     func testNotifyAnywayTargets() {
         let quiet = F.m5Quiet()

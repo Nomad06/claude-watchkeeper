@@ -146,7 +146,9 @@ public enum Copy {
     public static let resume = "Resume"
     public static func afterPingsToday(_ n: Int) -> String { "After \(n) pings today" }
     public static let dailyLimitTitle = "Daily limit reached"
-    public static let dailyLimitDetail = "Pings start again tomorrow. Raise the limit in Settings."
+    /// The design says "Raise the limit in Settings."; until the settings window (M5) the card
+    /// gives the command instead.
+    public static let dailyLimitDetail = "Pings start again tomorrow. Raise the limit with watchkeeper config set notify_daily_max <number>."
     public static func quietUntil(_ clock: String) -> String { "Quiet until \(clock)" }
     public static func quietCatchup(_ folders: [String], _ clock: String) -> String? {
         switch folders.count {
@@ -169,8 +171,8 @@ public enum Copy {
 
     // MARK: Settings notice (no settings window until M5)
     public static let settingsNoticeTitle = "Settings"
-    public static let settingsNoticeDetail = "There is no settings window yet. Change settings in a terminal:"
-    public static let settingsNoticeCommand = "watchkeeper config list"
+    public static let settingsNoticeDetail = "There is no settings window yet. In a terminal, watchkeeper config list shows every setting; change one with:"
+    public static let settingsNoticeCommand = "watchkeeper config set <key> <value>"
     public static let quietNoticeTitle = "Quiet hours"
     public static let quietNoticeDetail = "Change them in a terminal, for example to 22:00–08:00:"
     public static let quietNoticeCommand = "watchkeeper config set quiet_hours 22-8"
