@@ -58,6 +58,7 @@ The source of truth for how the state is computed today is `scripts/watchkeeper.
 | `state/pings/<sid>@<stamp>@<key>` | the ping ledger (§6.7), written by the agent and by `dispatch.sh`; files older than 8 days are removed | M2 |
 | `state/agent_since` | epoch seconds of the agent's first start, written once (§6.1) | M2 |
 | `state/agent.lock` | the agent's single-instance lock | M2 |
+| `state/digest-YYYYMMDD` | that day's Slack daily summary, taken by the agent (`O_EXCL`): `{at}` while sending, then `{at} sent`, `{at} empty` or `{at} failed:<n>`. A failed send is tried again 5 minutes later, 3 tries in all. Kept 8 days. | M8 |
 
 Secrets never live in these files. Today the Slack webhook link is in the macOS Keychain, or on Linux in a file only the user can read. The new Slack app tokens go to the same place.
 
@@ -214,7 +215,9 @@ Surfaces must cope with a missing optional field by hiding the part that needs i
 | `muted` | `sid`, `on` | agent |
 | `reply_sent` | `sid`, `via`: `tui` / `menu` / `banner` (never the text) | agent (M9) |
 | `prompt_answered` | `sid`, `choice`: `allow_once` / `always_allow` / `deny` | agent (M9) |
-| `slack_posted` | `sid`, `ts`, `thread_ts` (app mode, so updates can find the message) | agent (M8) |
+| `slack_posted` | `sid`, `stamp`, `channel`, `ts`, `thread_ts`, `folder`, `state`, `reason`, `first_wait`, `token?` (app mode, so updates can find the message). `token` is the random value of the message's Mute button, present only when the button was posted; a click is mapped back to `sid` through this event, so the session id never goes to Slack. | agent (M8) |
+| `slack_answered` | `sid`, `stamp`, `ts` (the first message was edited and the thread told) | agent (M8) |
+| `digest_sent` | `date`, `count`, `ok` | agent (M8) |
 
 `dispatch.sh` writes no events; it writes the ledger. The agent counts its own `ping_*` and `logbook` events as taken steps, so a wiped ledger never re-sends (§6.7).
 
@@ -249,9 +252,9 @@ Before M2 this lived only in `scripts/dispatch.sh` (sleeping background timers).
 5. **Quiet catch-up.** Skipped pings are not lost to quiet hours. When quiet hours or a quiet day end, a session that is still waiting gets **one** catch-up ping, and only if its latest step was skipped for quiet. It uses that step's channels. Mute, rules, pause and the daily cap still apply. A step that comes due exactly when quiet ends takes its place. Steps skipped for pause or the daily cap are not caught up.
 6. **The logbook.** An idle entry is written at `stamp + logbook_after·60` after a `Stop`, unless the state is `working` or `ended`. An ended entry is written as soon as the state is `ended`. Each is taken once, through the ledger.
 7. **The ledger.**
-   - It lives at `state/pings/<sid>@<stamp>@<key>`. The `key` is `n<level>` (a step), `q<level>` (the quiet catch-up for that step), `l` (the idle logbook entry) or `e` (the ended entry).
+   - It lives at `state/pings/<sid>@<stamp>@<key>`. The `key` is `n<level>` (a step), `q<level>` (the quiet catch-up for that step), `l` (the idle logbook entry), `e` (the ended entry) or (M8) `sa` (the Slack "answered" edit of an app-mode thread).
    - **Taking a step** means creating its file exclusively (`O_EXCL`; bash `set -C`). The agent writes `{at}`, then replaces it with `{at} {outcome}` once settled. `dispatch.sh` writes `{at} bash` and never settles. Both senders take a step before they send or write, so they never both act.
-   - The outcome is `sent:desktop`, `sent:slack` or `sent:desktop+slack`; `failed`, `paused`, `quiet_hours`, `daily_cap`, `muted` or `rule` (the skip reasons); `skipped` (the session changed before the send); `bash`; or `done` (a logbook entry the agent wrote).
+   - The outcome is `sent:desktop`, `sent:slack` or `sent:desktop+slack`; `failed`, `paused`, `quiet_hours`, `daily_cap`, `muted` or `rule` (the skip reasons); `skipped` (the session changed before the send); `bash`; or `done` (a logbook entry the agent wrote, or a Slack thread marked answered). An `sa` claim whose send failed holds `failed:<n>` (`n` tries so far); the agent takes it again 5 minutes later, 3 tries in all. `sa` is taken only once the session got a real answer (it is no longer waiting, and not ended or gone), and its file is kept while the thread is still open.
    - **Events count too.** The agent also reads the `ping_sent`, `ping_skipped` and `logbook` events it wrote (every daily events file from the oldest live stamp's local day through today). Each event for `(sid, stamp, level)` counts as a taken step, and a `ping_*` event with `catch_up: true` counts as that level's catch-up. A missing or wiped ledger therefore never re-sends.
    - **A kill between claim and send:** at service start the agent removes its own unsettled claims for live sessions (content `{at}` alone), and those steps are retried in the first tick. `dispatch.sh` claims are never retried, and `agent --once` never retries.
    - **Pruning:** the agent removes files whose session file is gone or has another `updated_at`; both the agent and `dispatch.sh` remove files older than 8 days.
@@ -287,6 +290,8 @@ The checks, in order, with their exact words (the `doctor` command implements th
 | `menu_bar` | macOS, and `/Applications/Watchkeeper.app` or `{home}/Applications/Watchkeeper.app` exists | `menu bar` · `Watchkeeper.app is running` (`/usr/bin/pgrep -x Watchkeeper` exits 0) | warn `menu bar` · `Watchkeeper.app is not running. Open it from Applications.` |
 | `desktop` | always | macOS `Mac notifications` · `on`; Linux `Desktop notifications` · `on` | info, same title · `off` when `notify` has no `desktop` (`macos` counts as `desktop`); Linux warn `Desktop notifications` · `notify-send is missing` |
 | `slack` | `notify` has `slack` | `Slack link` · `in Keychain`, or `in a secret file` | error `Slack link is missing` · `Run the installer with --notifications to connect it again.`; warn `Slack link` · `the secret file can be read by others`, fix `chmod 600 {path}` |
+| `slack` (M8, `slack_mode=app`, in place of the row above) | `notify` has `slack` | `Slack app` · `in Keychain`, or `in a secret file` (bot token, app-level token and channel all found) | error `Slack app tokens are missing` · `Run the installer with --notifications to connect it again.`; warn `Slack app` · `the secret file can be read by others`, fix `chmod 600 {path}` |
+| `slack_fallback` (M8) | `notify` has `slack` and `slack_mode=app` | `Slack link for the bash timers` · `in Keychain`, or `in a secret file` | info `No Slack link for the bash timers` · `While the agent is down, Slack gets no pings. To add one, run the installer with --notifications, choose 2 or 3, then 5 or 6.`; warn `Slack link for the bash timers` · `the secret file can be read by others`, fix `chmod 600 {path}` |
 | `before_install` | the `sessions_before_install` problem is in the list | — | info `{n} sessions started before install` (`1 session …`) · `They show up fully after a restart, or resume them with claude -r.` |
 
 In the `agent` row, `{label}` is the LaunchAgent label from `IMPLEMENTATION.md` §4 M2. The service file is `{home}/Library/LaunchAgents/{label}.plist`, or `{home}/.config/systemd/user/watchkeeper-agent.service`.
