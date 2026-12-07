@@ -448,8 +448,6 @@ fn open_tab_prepare(st: &AgentState, req: &Map<String, Value>) -> Result<Handled
         return Err(not_found());
     }
     let target = most_recent_terminal(root).ok_or(Fail("unsupported", None))?;
-    let host = jump::Host::here();
-    let method = jump::new_tab_method(&target, &host).ok_or(Fail("unsupported", None))?;
     let cwd = log_entry
         .as_ref()
         .and_then(|v| v.get("cwd"))
@@ -461,6 +459,10 @@ fn open_tab_prepare(st: &AgentState, req: &Map<String, Value>) -> Result<Handled
                 .and_then(Value::as_str)
         })
         .unwrap_or("");
+    // Before the folder check: tmux refuses some folders outright (RF-7b),
+    // and `check` gives the same answer as a real call.
+    let host = jump::Host::here();
+    let method = jump::new_tab_method(&target, &host, cwd).ok_or(Fail("unsupported", None))?;
     if !Path::new(cwd).is_absolute() || !Path::new(cwd).is_dir() {
         return Err(not_found());
     }

@@ -334,7 +334,7 @@ Each milestone is one branch `m<N>-<slug>` and one PR that can ship on its own. 
 
 | Terminal | How | Needs | From the agent | New tab |
 |----------|-----|-------|----------------|---------|
-| tmux (any emulator, also over SSH) | `tmux [-S socket] switch-client`, `select-window`, `select-pane` with the recorded pane id | `tmux_pane`, `tmux_socket` (when recorded) and `tmux` on `PATH`; and either a recorded `tty`, which the pane's tty must equal, else `gone`, or, with no `tty` recorded, the sid listed by a good poll | The client switches; the window hosting it may stay behind | `tmux new-window -c folder -- claude -r sid`; tmux expands `-c` as a format, so each `#` in the folder goes as `##` (a literal `#`) |
+| tmux (any emulator, also over SSH) | `tmux [-S socket] switch-client`, `select-window`, `select-pane` with the recorded pane id | `tmux_pane`, `tmux_socket` (when recorded) and `tmux` on `PATH`; and either a recorded `tty`, which the pane's tty must equal, else `gone`, or, with no `tty` recorded, the sid listed by a good poll | The client switches; the window hosting it may stay behind | `tmux new-window -c folder -- claude -r sid`; tmux expands `-c` as a format, so each `#` in the folder goes as `##` (a literal `#`). A folder that contains `#[` (tmux keeps a `#` run before `[` as it is) or ends in `;` (tmux splits commands there) can't reach tmux literally: `unsupported` |
 | iTerm2 | AppleScript: find the session whose unique id matches, select it, activate | `iterm_session` (the part after the first `:`), macOS, `osascript` | Yes | `unsupported` |
 | Terminal.app | AppleScript: find the tab whose `tty` matches | `tty`, macOS, `osascript`, and the sid listed by a good poll (a reused tty would match someone else's tab) | Yes, once the agent has a good poll from the last 60 s that lists the sid | `unsupported` |
 | WezTerm | `wezterm cli activate-pane --pane-id`; on macOS then `open -b` to bring the app to the front | `wezterm_pane`, `wezterm` on `PATH`; and either a recorded `tty`, which the pane's tty must equal, else `gone`, or, with no `tty` recorded, the sid listed by a good poll | Yes | `wezterm cli spawn --cwd folder -- claude -r sid` |
@@ -385,7 +385,7 @@ An adapter that fails answers its error and does not fall back:
 | failed | the tool is missing, timed out or returned anything else |
 | running | `open_in_new_tab` only: the session is already running |
 
-`open_in_new_tab` resumes a session that isn't running, in a new tab of the terminal recorded by the most recent session file that has a `terminal`. It never uses AppleScript, and runs a new process by argv without typing into anything. Answers, first that applies: `not_found` (an unsafe sid, or no logbook entry and no session file), `unsupported` (no new-tab method for that terminal), `not_found` (the folder isn't an absolute existing folder), `running`, then run and answer `{ok, method}` or `failed`.
+`open_in_new_tab` resumes a session that isn't running, in a new tab of the terminal recorded by the most recent session file that has a `terminal`. It never uses AppleScript, and runs a new process by argv without typing into anything. Answers, first that applies: `not_found` (an unsafe sid, or no logbook entry and no session file), `unsupported` (no new-tab method for that terminal, or tmux and a folder it can't take literally), `not_found` (the folder isn't an absolute existing folder), `running`, then run and answer `{ok, method}` or `failed`.
 
 AppleScript gets only the unique id or the tty, as an argument.
 

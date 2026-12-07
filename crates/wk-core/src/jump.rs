@@ -612,8 +612,19 @@ pub fn jump(
     }
 }
 
-pub fn new_tab_method(t: &Target, h: &Host) -> Option<Method> {
+/// Whether tmux can take `cwd` literally as `new-window -c`. It expands `-c`
+/// as a format, where `##` is a literal `#`, except that a `#` run right
+/// before `[` stays as it is; and its parser splits commands at an argument
+/// that ends in `;`, even after `--`.
+fn tmux_takes(cwd: &str) -> bool {
+    !cwd.contains("#[") && !cwd.ends_with(';')
+}
+
+/// The new-tab method for the most recent terminal `t` and the folder `cwd`.
+/// It never touches an existing pane, so it needs no tty and no listing.
+pub fn new_tab_method(t: &Target, h: &Host, cwd: &str) -> Option<Method> {
     match method(t, h, true) {
+        Some(Method::Tmux) if !tmux_takes(cwd) => None,
         Some(m @ (Method::Tmux | Method::Wezterm | Method::Kitty)) => Some(m),
         _ => None,
     }
@@ -627,10 +638,11 @@ pub fn open_tab(
     claude: &str,
     sid: &str,
 ) -> Result<Method, JumpError> {
-    match new_tab_method(t, h).ok_or(JumpError::Unsupported)? {
+    match new_tab_method(t, h, cwd).ok_or(JumpError::Unsupported)? {
         Method::Tmux => {
             // tmux expands `-c` as a format (`#T`, `#{…}`, `#(…)` runs a
-            // command); `##` is its literal `#`.
+            // command); `##` is its literal `#`. `new_tab_method` has refused
+            // the folders where that isn't so (`tmux_takes`).
             let dir = cwd.replace('#', "##");
             tmux_call(
                 run,
@@ -838,8 +850,14 @@ mod tests {
         );
         assert!(!rec.calls.borrow().iter().any(|c| c.0 == "tmux"));
         // The new tab doesn't touch an existing pane, so it needs neither.
-        assert_eq!(new_tab_method(&tmux, &all), Some(Method::Tmux));
-        assert_eq!(new_tab_method(&wez, &all), Some(Method::Wezterm));
+        assert_eq!(
+            new_tab_method(&tmux, &all, "/home/u/api"),
+            Some(Method::Tmux)
+        );
+        assert_eq!(
+            new_tab_method(&wez, &all, "/home/u/api"),
+            Some(Method::Wezterm)
+        );
     }
 
     #[test]
@@ -1755,41 +1773,50 @@ end run";
         }
     }
 
-    /// I-3: tmux expands `new-window -c` as a format, so `#T` would become the
-    /// pane title and `#(…)` would run a command. `##` is tmux's literal `#`.
-    /// WezTerm and kitty take the folder as it is.
+    /// I-3, RF-7b: tmux expands `new-window -c` as a format, so `#T` would
+    /// become the pane title and `#(…)` would run a command. `##` is tmux's
+    /// literal `#`, except right before `[`, where tmux keeps the `#` run as
+    /// it is; and tmux splits commands at an argument that ends in `;`. tmux
+    /// gets no folder it can't take literally: `unsupported`, nothing runs.
+    /// WezTerm and kitty take every folder as it is.
     #[test]
     fn open_tab_tmux_folder_is_literal() {
         let all = all_host();
         let claude = "/opt/fake/claude";
         let sid = "l-2";
+        let tmux = target(json!({"tmux_pane": "%7"}));
         for (cwd, tmux_c) in [
-            ("/home/u/C#Tools", "/home/u/C##Tools"),
-            ("/home/u/#(x)", "/home/u/##(x)"),
+            ("/home/u/C#Tools", Some("/home/u/C##Tools")),
+            ("/home/u/#(x)", Some("/home/u/##(x)")),
             (
                 "/home/u/C#x/#(id)/#{pane_id}",
-                "/home/u/C##x/##(id)/##{pane_id}",
+                Some("/home/u/C##x/##(id)/##{pane_id}"),
             ),
-            ("/home/u/api", "/home/u/api"),
+            ("/home/u/x;y", Some("/home/u/x;y")),
+            ("/home/u/api", Some("/home/u/api")),
+            ("/home/u/a#[b]", None),
+            ("/home/u/a##[b", None),
+            ("/home/u/x;", None),
         ] {
             let rec = Rec::new(|_, _| Ok(vec![]));
             let run = |s: &Spec, d| rec.run(s, d);
-            assert_eq!(
-                open_tab(
-                    &run,
-                    &all,
-                    &target(json!({"tmux_pane": "%7"})),
-                    cwd,
-                    claude,
-                    sid
-                ),
-                Ok(Method::Tmux)
-            );
-            assert_eq!(
-                rec.calls.borrow()[0].1,
-                ["new-window", "-c", tmux_c, "--", claude, "-r", sid],
-                "{cwd}"
-            );
+            let got = open_tab(&run, &all, &tmux, cwd, claude, sid);
+            match tmux_c {
+                Some(c) => {
+                    assert_eq!(got, Ok(Method::Tmux), "{cwd}");
+                    assert_eq!(new_tab_method(&tmux, &all, cwd), Some(Method::Tmux));
+                    assert_eq!(
+                        rec.calls.borrow()[0].1,
+                        ["new-window", "-c", c, "--", claude, "-r", sid],
+                        "{cwd}"
+                    );
+                }
+                None => {
+                    assert_eq!(got, Err(JumpError::Unsupported), "{cwd}");
+                    assert_eq!(new_tab_method(&tmux, &all, cwd), None, "{cwd}");
+                    assert!(rec.calls.borrow().is_empty(), "{cwd}");
+                }
+            }
 
             let rec = Rec::new(|_, _| Ok(vec![]));
             let run = |s: &Spec, d| rec.run(s, d);
