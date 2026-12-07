@@ -124,6 +124,18 @@ pub const OP_CANT_SAVE: &str =
 // The test ping (`dispatch.sh test-notify`).
 pub const TEST_TITLE: &str = "⚓ Watchkeeper";
 pub const TEST_BODY: &str = "Test notification: this is how a waiting session will look.";
+/// The test banner through the Mac app.
+pub const TEST_BANNER_TITLE: &str = "Watchkeeper";
+pub const TEST_BANNER_SUBTITLE: &str = "Notifications are working";
+
+// `watchkeeper agent --demo`: neutral example words (the design's sample
+// data stays in the tests, CLAUDE.md rule 2).
+pub const DEMO_FOLDERS: [&str; 3] = ["demo", "demo-2", "demo-3"];
+pub const DEMO_MISSION: &str = "example mission";
+pub const DEMO_NEXT: &str = "example next step";
+pub const DEMO_BLOCKER: &str = "Needs something only you can give";
+pub const DEMO_QUESTION: &str = "Example question from the last reply?";
+pub const DEMO_COMMAND: &str = "echo example";
 pub const TEST_SLACK: &str = "⚓ *Watchkeeper* is connected. You will get a message here when a Claude Code session waits for you.";
 
 pub const JUMP_ITS_TERMINAL: &str = "its terminal";

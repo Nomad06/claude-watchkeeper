@@ -382,14 +382,7 @@ fn test_notify_slack_no_link() {
         json!({"id": 2, "ok": true})
     );
     let shown = std::fs::read_to_string(a.fakes().sent_log()).unwrap();
-    if cfg!(target_os = "macos") {
-        assert!(shown.contains("⚓ Watchkeeper"), "{shown}");
-    } else {
-        assert!(
-            shown.contains("Watchkeeper") && shown.contains("Notifications are working"),
-            "{shown}"
-        );
-    }
+    assert!(shown.contains("⚓ Watchkeeper"), "{shown}");
     let tests: Vec<Value> = events(&a.data(), TODAY)
         .into_iter()
         .filter(|e| e["kind"] == "test_sent")
@@ -1317,13 +1310,15 @@ fn native_post_notification_ack_and_fallback() {
     let notif = &ev["notification"];
     assert_eq!(notif["id"], "wk.demo-needs-you");
     assert_eq!(notif["thread"], "wk.demo-needs-you");
-    assert_eq!(notif["title"], "docs needs you");
+    // Neutral demo words, never the design's sample data (rule 2).
+    assert_eq!(notif["title"], "demo needs you");
     assert_eq!(notif["category"], "WK_SESSION");
+    assert!(notif["deadline_ms"].as_u64().is_some(), "{notif}");
     sub.send(&json!({"op": "ack", "id": 11, "notification_id": "wk.demo-needs-you"}));
     let ack_reply = sub
         .read_until(Duration::from_secs(3), |v| v.get("id") == Some(&json!(11)))
         .expect("ack reply");
-    assert_eq!(ack_reply["ok"], true);
+    assert_eq!(ack_reply, json!({"id": 11, "ok": true}));
     let demo_reply = req_handle.join().unwrap().unwrap();
     assert_eq!(demo_reply["ok"], true);
     assert!(
@@ -1331,10 +1326,16 @@ fn native_post_notification_ack_and_fallback() {
         "acked native banner must not invoke osascript"
     );
 
-    // 2. Unacked post_notification -> 2s timeout falls back to osascript.
+    // 2. Unacked post_notification -> 2s timeout falls back to osascript;
+    //    the app's late ack is told so, and withdraws its own banner.
     let res = a.request(&json!({"op": "demo_notify", "id": 12, "type": "blocked"}));
     assert_eq!(res["ok"], true);
     assert_eq!(a.fakes().calls_of("osascript").len(), 1);
+    sub.send(&json!({"op": "ack", "id": 15, "notification_id": "wk.demo-blocked"}));
+    let late = sub
+        .read_until(Duration::from_secs(3), |v| v.get("id") == Some(&json!(15)))
+        .expect("late ack reply");
+    assert_eq!(late, json!({"id": 15, "ok": true, "late": true}));
 
     // 3. native_notifications=off -> skips post_notification and calls osascript directly.
     assert_eq!(
@@ -1348,8 +1349,132 @@ fn native_post_notification_ack_and_fallback() {
     assert_eq!(a.fakes().calls_of("osascript").len(), 2);
 }
 
+/// A transcript whose last assistant turn waits on a `Bash` permission prompt.
+fn pending_bash(f: &Fakes, name: &str, command: &str) -> PathBuf {
+    let t = f.data().parent().unwrap().join(name);
+    let line = json!({"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": command}}]}});
+    std::fs::write(&t, format!("{line}\n")).unwrap();
+    t
+}
+
+/// I2: the banners the agent composes for real pings carry the spec's words:
+/// a permission prompt's `{cmd}` from the transcript, a reminder's
+/// "Last reminder at {time}" (TZ=UTC), and "several at once" after both.
+#[cfg(target_os = "macos")]
 #[test]
-fn dismiss_notification_on_answer() {
+fn real_pings_post_spec_words() {
+    let a = AgentProc::start(Some(NOW));
+    let mut sub = SubConn::subscribe(&a.data());
+    assert_eq!(a.request(&json!({"op": "ack", "id": 0}))["ok"], true);
+    let f = a.fakes();
+    let t = pending_bash(f, "perm.jsonl", "npm run migrate -- --env=staging");
+    let perm = json!({"session_id": "s-perm", "cwd": "/home/u/billing", "state": "needs-you",
+        "reason": "permission", "mission": "upgrade Stripe SDK", "updated_at": NOW - 600,
+        "notified_at": NOW - 600, "started_at": NOW - 900, "transcript_path": t});
+    plant(f, "sessions/s-perm.json", &perm.to_string());
+    let rem_at = NOW - 1800;
+    let rem = json!({"session_id": "s-rem", "cwd": "/home/u/docs", "state": "needs-you",
+        "reason": "question", "mission": "update API reference",
+        "next": "approve the new endpoint table", "updated_at": rem_at,
+        "turn_ended_at": rem_at, "started_at": rem_at - 600, "transcript_path": "/nonexistent"});
+    plant(f, "sessions/s-rem.json", &rem.to_string());
+    use wk_core::ledger::{self, Key};
+    ledger::claim(&a.data(), "s-rem", rem_at, Key::Step(1), rem_at + 600).unwrap();
+    ledger::settle(
+        &a.data(),
+        "s-rem",
+        rem_at,
+        Key::Step(1),
+        rem_at + 600,
+        "sent:desktop",
+    )
+    .unwrap();
+    assert_eq!(a.request(&json!({"op": "changed", "id": 2}))["ok"], true);
+
+    let mut posts = std::collections::BTreeMap::new();
+    let mut next_id = 100;
+    while posts.len() < 3 {
+        let ev = sub
+            .read_until(Duration::from_secs(5), |v| {
+                v.get("event") == Some(&json!("post_notification"))
+            })
+            .unwrap_or_else(|| panic!("posts so far: {posts:?}"));
+        let n = ev["notification"].clone();
+        let id = n["id"].as_str().unwrap().to_string();
+        sub.send(&json!({"op": "ack", "id": next_id, "notification_id": id}));
+        next_id += 1;
+        posts.insert(id, n);
+    }
+    let words = |id: &str| {
+        let n = &posts[id];
+        (
+            n["title"].clone(),
+            n["subtitle"].clone(),
+            n["body"].clone(),
+            n["category"].clone(),
+            n["level"].clone(),
+            n["sound"].clone(),
+        )
+    };
+    assert_eq!(
+        words("wk.s-perm"),
+        (
+            json!("billing wants to run a command"),
+            json!("npm run migrate -- --env=staging"),
+            json!("upgrade Stripe SDK · waiting 10m"),
+            json!("WK_PERMISSION"),
+            json!("active"),
+            json!("Glass")
+        )
+    );
+    assert_eq!(posts["wk.s-perm"]["state"], "needs-you");
+    // Wait began 11:02 UTC; the last step (90m) falls due at 12:32.
+    assert_eq!(
+        words("wk.s-rem"),
+        (
+            json!("docs is still waiting · 30m"),
+            json!("update API reference"),
+            json!("Last reminder at 12:32"),
+            json!("WK_SESSION"),
+            json!("passive"),
+            Value::Null
+        )
+    );
+    assert_eq!(
+        words("wk.several"),
+        (
+            json!("2 sessions need you"),
+            Value::Null,
+            json!("docs 30m · billing 10m"),
+            json!("WK_INFO"),
+            json!("active"),
+            Value::Null
+        )
+    );
+    assert!(a.fakes().calls_of("osascript").is_empty());
+
+    // Answering one of them withdraws its banner and the out-of-date summary.
+    let mut answered = rem.clone();
+    answered["state"] = json!("working");
+    answered["updated_at"] = json!(NOW);
+    plant(f, "sessions/s-rem.json", &answered.to_string());
+    assert_eq!(a.request(&json!({"op": "changed", "id": 3}))["ok"], true);
+    let mut gone = Vec::new();
+    while gone.len() < 2 {
+        let ev = sub
+            .read_until(Duration::from_secs(3), |v| {
+                v.get("event") == Some(&json!("withdraw_notification"))
+            })
+            .unwrap_or_else(|| panic!("withdrawn so far: {gone:?}"));
+        gone.push(ev["id"].as_str().unwrap().to_string());
+    }
+    gone.sort();
+    assert_eq!(gone, ["wk.s-rem", "wk.several"]);
+}
+
+#[test]
+fn withdraw_notification_on_answer() {
     let a = AgentProc::start_with(Some(NOW), true, |f| {
         session(f, "s-1", "needs-you", NOW - 30);
     });
@@ -1359,15 +1484,15 @@ fn dismiss_notification_on_answer() {
         json!({"id": 0, "ok": true})
     );
 
-    // Session transitions from needs-you to working -> dismiss_notification emitted.
+    // Session transitions from needs-you to working -> withdraw_notification (§3).
     session(a.fakes(), "s-1", "working", NOW);
     let _ = a.request(&json!({"op": "changed", "id": 2}));
-    let dismissed = sub
+    let withdrawn = sub
         .read_until(Duration::from_secs(3), |v| {
-            v.get("event") == Some(&json!("dismiss_notification"))
+            v.get("event") == Some(&json!("withdraw_notification"))
         })
-        .expect("expected dismiss_notification");
-    assert_eq!(dismissed["id"], "wk.s-1");
+        .expect("expected withdraw_notification");
+    assert_eq!(withdrawn["id"], "wk.s-1");
 }
 
 #[test]

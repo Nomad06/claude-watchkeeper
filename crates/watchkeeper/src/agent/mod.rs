@@ -52,16 +52,24 @@ fn demo(kind: &str) -> i32 {
     }
     let root = paths::root();
     let cfg = Config::load(&root);
-    let Some(banners) = notify::demo_banners(kind, cfg.get("notify_sound")) else {
+    let now = wk_core::now();
+    let Some(banners) = notify::demo_banners(kind, cfg.get("notify_sound"), now) else {
         eprintln!(
-            "usage: watchkeeper agent --demo <needs-you|question|permission|blocked|reminder|focus|finished|minimal|several|all>"
+            "usage: watchkeeper agent --demo <{}|all>",
+            notify::DEMO_KINDS.join("|")
         );
         return 1;
     };
+    // The agent posts them all, waits once for the acks, then falls back one
+    // by one (10 s each at most): wait that long, so a slow answer never
+    // makes this run its own fallback too and show each banner twice.
+    let budget = Duration::from_secs(5)
+        + effects::ack_timeout()
+        + Duration::from_secs(10).saturating_mul(banners.len() as u32);
     if let Some(reply) = client::request(
         &root,
         &json!({"id": 1, "op": "demo_notify", "type": kind}),
-        Duration::from_secs(10),
+        budget,
     ) {
         if reply.get("ok").and_then(Value::as_bool) == Some(true) {
             return 0;
@@ -174,6 +182,8 @@ pub(crate) enum Msg {
 /// What a worker thread does: a step the tick took, or a deferred op.
 pub(crate) enum Work {
     Effect(Effect, i64),
+    /// The pings of one tick, in order.
+    Pings(Vec<Effect>, i64),
     Job {
         job: ops::Job,
         conn: u64,
@@ -299,6 +309,7 @@ fn worker(
                 };
                 match work {
                     Work::Effect(e, now) => effects::perform(&cx, &e, now),
+                    Work::Pings(list, now) => effects::perform_pings(&cx, &list, now),
                     Work::Job { job, conn, id, now } => {
                         let line = ops::run_job(&cx, &job, &id, now).to_string();
                         if tx.send(Msg::Reply { conn, line }).is_err() {
@@ -392,14 +403,18 @@ impl AgentState {
             self.call(conn, &req, now);
         }
         let tick = self.core.tick(now);
-        for e in tick.effects {
-            let to = match e {
-                Effect::Ping { .. } => &self.sender_tx,
-                Effect::Logbook { .. } => &self.logbook_tx,
-            };
-            // A worker that is gone leaves its claim unsettled; the next
-            // start retries it.
-            let _ = to.send(Work::Effect(e, now));
+        // The tick's pings go together, so the sender can tell when several
+        // fall due at once. A worker that is gone leaves its claims
+        // unsettled; the next start retries them.
+        let (pings, rest): (Vec<Effect>, Vec<Effect>) = tick
+            .effects
+            .into_iter()
+            .partition(|e| matches!(e, Effect::Ping { .. }));
+        if !pings.is_empty() {
+            let _ = self.sender_tx.send(Work::Pings(pings, now));
+        }
+        for e in rest {
+            let _ = self.logbook_tx.send(Work::Effect(e, now));
         }
         self.plan = tick.plan;
         self.note_changes(tick.watches, changed_at);
@@ -509,8 +524,9 @@ impl AgentState {
         wait
     }
 
-    /// Notes when a session file that isn't ended appeared or changed, and broadcasts
-    /// `dismiss_notification` when a waiting session transitions out of needs-you/blocked.
+    /// Notes when a session file that isn't ended appeared or changed, and
+    /// sends `withdraw_notification` when a waiting session stops waiting
+    /// (and for "several at once" when one of its sessions does).
     fn note_changes(&mut self, watches: Vec<Watch>, at: Option<Instant>) {
         let now: Vec<(String, i64, String)> = watches
             .iter()
@@ -531,13 +547,12 @@ impl AgentState {
             .map(|w| w.sid.clone())
             .collect();
         for sid in &self.prev_waiting {
-            if !now_waiting.contains(sid) && !self.subscribers.is_empty() {
-                let msg =
-                    json!({"event": "dismiss_notification", "id": format!("wk.{sid}")}).to_string();
-                for sub in &self.subscribers {
-                    self.out.send(*sub, msg.clone(), false);
-                }
+            if !now_waiting.contains(sid) {
+                self.native.withdraw(&format!("wk.{sid}"));
             }
+        }
+        if self.native.several_ended(&now_waiting) {
+            self.native.withdraw(notify::SEVERAL_ID);
         }
         self.prev_waiting = now_waiting;
         self.seen = Some(now);

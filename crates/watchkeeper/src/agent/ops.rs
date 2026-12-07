@@ -234,24 +234,24 @@ pub(crate) fn handle(st: &AgentState, req: &Map<String, Value>, now: i64) -> Han
         },
         // Rule 3: never fake a capability. Nothing is touched.
         "reply" | "answer" => Err(Fail("unsupported", None)),
-        "ack" => {
-            if let Some(nid) = req
-                .get("notification_id")
-                .and_then(Value::as_str)
-                .or_else(|| {
-                    req.get("id")
-                        .and_then(Value::as_str)
-                        .filter(|s| s.starts_with("wk."))
-                })
-            {
-                st.native.ack(nid);
-            }
-            ok()
-        }
+        // The notification id is `notification_id` (the transport's `id` is
+        // the request's own); a `wk.` string `id` is read too (§3). `late`
+        // means the agent had already fallen back: the app withdraws its banner.
+        "ack" => match req
+            .get("notification_id")
+            .and_then(Value::as_str)
+            .or_else(|| {
+                req.get("id")
+                    .and_then(Value::as_str)
+                    .filter(|s| s.starts_with("wk."))
+            }) {
+            Some(nid) if !st.native.ack(nid) => with(json!({"late": true})),
+            _ => ok(),
+        },
         "demo_notify" => match text(req, "type") {
             Ok(kind) => {
                 let cfg = Config::load(root);
-                match notify::demo_banners(kind, cfg.get("notify_sound")) {
+                match notify::demo_banners(kind, cfg.get("notify_sound"), now) {
                     Some(banners) => return Handled::Deferred(Job::DemoNotify(banners)),
                     None => Err(bad()),
                 }
@@ -814,16 +814,10 @@ fn test_notify(cx: &EffectCtx, ch: Channel, now: i64) -> Out {
             let cfg = Config::load(cx.root);
             let sound = cfg.get("notify_sound");
             let banner = notify::test_banner(sound);
-            if cx.mac
+            (cx.mac
                 && cfg.get("native_notifications").unwrap_or("auto") != "off"
-                && cx.native.is_some_and(|n| n.post_and_wait(&banner))
-            {
-                true
-            } else if !cx.mac && cx.native.is_some() {
-                notify::linux_banner(&sc, &banner)
-            } else {
-                notify::desktop_with_sound(&sc, copy::TEST_TITLE, copy::TEST_BODY, sound)
-            }
+                && cx.native.is_some_and(|n| n.post_and_wait(&banner)))
+                || notify::desktop_with_sound(&sc, copy::TEST_TITLE, copy::TEST_BODY, sound)
         }
         Channel::Slack => match notify::slack_link(&sc) {
             Some(url) => notify::slack_to(&sc, &url, copy::TEST_SLACK),
@@ -841,23 +835,21 @@ fn test_notify(cx: &EffectCtx, ch: Channel, now: i64) -> Out {
     }
 }
 
+/// `--demo`: on a Mac, every banner to the app at once and one wait for the
+/// acks, then AppleScript for each one the app didn't take; elsewhere `notify-send`.
 fn demo_notify_run(cx: &EffectCtx, banners: &[notify::Banner]) -> Out {
     let sc = send_ctx(cx);
-    let cfg = Config::load(cx.root);
-    let native_pref = cfg.get("native_notifications").unwrap_or("auto");
-    let mut posted = 0usize;
-    for b in banners {
-        let ok = if !cx.mac {
-            notify::linux_banner(&sc, b)
-        } else if native_pref != "off" && cx.native.is_some_and(|n| n.post_and_wait(b)) {
-            true
-        } else {
-            notify::desktop_banner_fallback(&sc, b)
-        };
-        if ok {
-            posted += 1;
-        }
-    }
+    let native_on = Config::load(cx.root).get("native_notifications") != Some("off");
+    let refs: Vec<&notify::Banner> = banners.iter().collect();
+    let acked = match cx.native {
+        Some(n) if cx.mac && native_on => n.post_all_and_wait(&refs),
+        _ => vec![false; refs.len()],
+    };
+    let posted = refs
+        .iter()
+        .zip(acked)
+        .filter(|(b, ok)| *ok || notify::desktop_banner_fallback(&sc, b))
+        .count();
     with(json!({"posted": posted}))
 }
 
@@ -926,7 +918,7 @@ fn notify_now_send(cx: &EffectCtx, c: &Claimed, now: i64) -> Out {
     let cfg = Config::load(root);
     let minimal = cfg.get("notify_detail") == Some("minimal");
     let msg = notify::message(&c.file, now, minimal);
-    let banner = super::effects::session_banner(&cfg, &c.sid, &c.file, now, c.k, minimal);
+    let banner = super::effects::session_banner(root, &cfg, &c.sid, &c.file, now, c.k, minimal);
     let sent = super::effects::send_channels(
         &send_ctx(cx),
         cx.native,
