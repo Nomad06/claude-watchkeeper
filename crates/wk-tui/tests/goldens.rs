@@ -1707,6 +1707,15 @@ fn keys_that_cannot_work_are_not_shown() {
         compact.lines().nth(23).unwrap(),
         " o  open   :  cmds   q  quit"
     );
+    // Below 80 columns there is no session screen to open, so `o` stays
+    // hidden; `↵` shows only when the selected session can jump.
+    let narrow = screen_text(&st, 60, 18);
+    assert_eq!(narrow.lines().nth(17).unwrap().trim_end(), "  q  quit");
+    let narrow = screen_text(&design_state(), 60, 18);
+    assert_eq!(
+        narrow.lines().nth(17).unwrap().trim_end(),
+        "  ↵  jump   q  quit"
+    );
 
     st.open_sid = Some(st.data.sessions[0].sid.clone());
     st.detail_sid = st.data.sessions[0].sid.clone();
@@ -1751,6 +1760,14 @@ fn copy_keys_copy_the_full_command() {
     assert!(!resume.contains('…') && !resume.contains('~'), "{resume}");
     let attach = copied(st.handle_key(KeyEvent::from(KeyCode::Char('a'))));
     assert_eq!(attach, "claude attach 7c2e");
+
+    // A command too long for an 80-column screen is still copied whole.
+    let long = format!("claude attach {}-0000-4000-8000-000000000000", s.sid);
+    st.data.sessions[0].attach_cmd = Some(long.clone());
+    let small = screen_text(&st, 80, 24);
+    assert!(!small.contains(&long), "{small}");
+    let attach = copied(st.handle_key(KeyEvent::from(KeyCode::Char('a'))));
+    assert_eq!(attach, long);
 }
 
 #[test]

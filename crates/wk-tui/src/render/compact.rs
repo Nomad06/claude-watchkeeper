@@ -1,8 +1,6 @@
 //! Compact (`80..120`, matching `08-small-terminals.png`) and narrow (`< 80`) renderers.
 
-use super::{
-    bg_style, channels_summary, fill_rect, pad_right, render_key_bar, sty, truncate_chars,
-};
+use super::{bg_style, channels_summary, fill_rect, pad_right, sty, truncate_chars};
 use crate::model::{format_day_title, format_hhmm, StateKind};
 use crate::state::{AppState, Tab};
 use crate::tokens::{self, ColorMode};
@@ -525,8 +523,11 @@ pub fn render_narrow(state: &AppState, area: Rect, buf: &mut Buffer, mode: Color
     }
     Paragraph::new(lines).render(chunks[1], buf);
 
-    render_key_bar(
-        &[("o", "open", true), ("q", "quit", false)],
+    // No session screen fits here, so no `o open` (rule 3); `↵` only when
+    // the selected session can jump.
+    super::render_key_bar_with_toast(
+        &super::visible_keys(state, &[("↵", "jump", true), ("q", "quit", false)]),
+        state.toast.as_ref(),
         chunks[2],
         buf,
         mode,

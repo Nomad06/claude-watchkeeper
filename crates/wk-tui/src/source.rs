@@ -530,12 +530,20 @@ fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
                 Duration::from_secs(2),
             )
             .is_ok();
-            if ok {
-                feedback(tx, format!("Opened {path}"), false);
-            } else {
-                feedback(tx, path, false);
-            }
+            let home = std::env::var("HOME").ok();
+            let (message, is_error) = open_file_feedback(&path, ok, home.as_deref());
+            feedback(tx, message, is_error);
         }
+    }
+}
+
+/// The toast after opening a file, with the path the short way (rule 10).
+fn open_file_feedback(path: &str, ok: bool, home: Option<&str>) -> (String, bool) {
+    let shown = crate::model::display_dir(path, home);
+    if ok {
+        (format!("Opened {shown}"), false)
+    } else {
+        (format!("Couldn't open {shown}"), true)
     }
 }
 
@@ -660,6 +668,24 @@ fn run_loop(
 mod tests {
     use super::*;
     use std::os::unix::net::UnixListener;
+
+    /// Rule 10: the toast after `o open file` names the file the short way.
+    #[test]
+    fn open_file_feedback_never_shows_the_full_path() {
+        let home = Some("/home/you");
+        let path = "/home/you/.config/wk/logbook/2026-12-04.md";
+        assert_eq!(
+            open_file_feedback(path, true, home),
+            (
+                "Opened ~/.config/wk/logbook/2026-12-04.md".to_string(),
+                false
+            )
+        );
+        assert_eq!(
+            open_file_feedback("/srv/wk/config", false, home),
+            ("Couldn't open …/config".to_string(), true)
+        );
+    }
 
     /// RF-25: the terminal app shows no banners, so it subscribes with
     /// `banners: false` and the agent never waits for its ack.

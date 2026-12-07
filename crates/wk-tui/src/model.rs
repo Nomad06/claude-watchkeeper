@@ -1288,6 +1288,25 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
+    fn jump_comes_from_the_agents_capabilities() {
+        // The shape `Session::to_json` writes (spec §4).
+        let row = |jump: Value| {
+            serde_json::json!({
+                "sid": "7c2e91f0", "short": "7c2e", "cwd": "/home/you/code/docs",
+                "state": "needs_you",
+                "capabilities": {"jump": jump, "reply": false, "answer": false}
+            })
+        };
+        let word = wk_core::jump::Method::Iterm2.word();
+        let s = parse_session(&row(word.into())).unwrap();
+        assert_eq!(s.jump.as_deref(), Some(word));
+        assert_eq!(parse_session(&row(Value::Null)).unwrap().jump, None);
+        let mut bare = row(Value::Null);
+        bare.as_object_mut().unwrap().remove("capabilities");
+        assert_eq!(parse_session(&bare).unwrap().jump, None);
+    }
+
+    #[test]
     fn folders_and_resume_lines_show_no_full_path() {
         let home = Some("/home/you");
         assert_eq!(display_dir("/home/you/code/docs", home), "~/code/docs");

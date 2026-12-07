@@ -1562,6 +1562,63 @@ mod tests {
     }
 
     #[test]
+    fn filter_mode_captures_q_and_digits_instead_of_commands() {
+        let mut st = sample_state();
+        st.handle_key(key(KeyCode::Char('/')));
+        assert_eq!(st.mode, InputMode::Filter);
+
+        // 'q' and '2' type into the filter box; they don't quit or switch tabs.
+        let acts = st.handle_key(key(KeyCode::Char('q')));
+        assert!(acts.is_empty());
+        assert!(!st.should_quit);
+        st.handle_key(key(KeyCode::Char('2')));
+        assert_eq!(st.tab, Tab::Watch);
+        assert_eq!(st.watch_filter, "q2");
+
+        st.handle_key(key(KeyCode::Esc));
+        assert_eq!(st.mode, InputMode::Normal);
+        assert_eq!(st.watch_filter, "");
+    }
+
+    #[test]
+    fn navigation_tabs_detail_and_logbook_days() {
+        let mut st = sample_state();
+        st.handle_key(key(KeyCode::Down));
+        assert_eq!(st.selected_watch, 1);
+
+        let acts = st.handle_key(key(KeyCode::Char('o')));
+        assert_eq!(
+            acts,
+            vec![Action::Source(SourceCmd::LoadDetail("b41a0000".into()))]
+        );
+        assert_eq!(st.open_sid.as_deref(), Some("b41a0000"));
+
+        st.handle_key(key(KeyCode::Esc));
+        assert_eq!(st.open_sid, None);
+
+        st.handle_key(key(KeyCode::Char('g')));
+        assert_eq!(st.group_by, GroupBy::Folder);
+        assert_eq!(st.visible_watch_rows()[0].folder, "billing");
+
+        let today = st.today_date.clone();
+        let acts = st.handle_key(key(KeyCode::Char('2')));
+        assert_eq!(st.tab, Tab::Logbook);
+        assert_eq!(
+            acts,
+            vec![Action::Source(SourceCmd::LoadLogbook(today.clone()))]
+        );
+
+        let prev = crate::model::shift_ymd(&today, -1);
+        let acts = st.handle_key(key(KeyCode::Left));
+        assert_eq!(st.logbook_date, prev);
+        assert_eq!(acts, vec![Action::Source(SourceCmd::LoadLogbook(prev))]);
+
+        let acts = st.handle_key(key(KeyCode::Right));
+        assert_eq!(st.logbook_date, today);
+        assert_eq!(acts, vec![Action::Source(SourceCmd::LoadLogbook(today))]);
+    }
+
+    #[test]
     fn watch_and_detail_action_keys_dispatch_expected_commands() {
         let mut st = sample_state();
         // Enter jumps selected session (docs)

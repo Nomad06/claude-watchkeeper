@@ -1,5 +1,5 @@
-//! Session screen (`tui/02`). Read-only before M9: no reply box, and the
-//! transcript box takes its height.
+//! Session screen (`tui/02`). No reply box before M9, so the transcript box
+//! takes its height; the jump, copy and mute keys work (M7).
 
 use super::{boxed_block, fit_line, pad_right, sty, truncate_chars};
 use crate::model::{
