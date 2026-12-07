@@ -1640,18 +1640,21 @@ mod tests {
             mac: false,
             keychain: false,
         };
-        // The id comes after the wait, from a child that outlives the kill.
-        let printed = d.join("printed");
+        // The id comes only once `go` exists (after the replace), from a
+        // child that outlives the kill; it gives up after 10 s.
+        let (go, printed) = (d.join("go"), d.join("printed"));
         let (nd, _) = linux_deliverer(
             &d,
             &format!(
-                "(sleep 1.4; echo 7; : >'{}') &\nexec sleep 30",
+                "(i=0; while [ ! -e '{}' ]; do i=$((i+1)); [ $i -gt 200 ] && exit; sleep 0.05; done; echo 7; : >'{}') &\nexec sleep 30",
+                go.display(),
                 printed.display()
             ),
         );
         assert!(nd.linux_send(&sc, &b, Some(&on_jump)));
         assert!(nd.linux_send(&sc, &b, Some(&on_jump)));
         assert_eq!(nd.linux_shown("wk.s-1"), Some((Some(9), None)));
+        std::fs::write(&go, "").unwrap();
         let end = Instant::now() + Duration::from_secs(5);
         while !printed.exists() {
             assert!(Instant::now() < end, "the late id never came");
