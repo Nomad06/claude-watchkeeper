@@ -31,6 +31,18 @@ final class MemoryBaselineTests: XCTestCase {
         return (res, fp)
     }
 
+    /// I2 (round 1): plan §4 M4 wants an empty status-item app with no SwiftUI, then the same
+    /// app with one SwiftUI panel. The two baseline targets must stay that way.
+    func testBaselineTargetsSplitAppKitFromSwiftUI() throws {
+        let macos = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let base = try String(contentsOf: macos.appendingPathComponent("Sources/WatchkeeperBaseline/main.swift"), encoding: .utf8)
+        XCTAssertFalse(base.contains("import SwiftUI"), "the baseline is AppKit only")
+        XCTAssertTrue(base.contains("NSStatusItem"))
+        let panel = try String(contentsOf: macos.appendingPathComponent("Sources/WatchkeeperBaselinePanel/main.swift"), encoding: .utf8)
+        XCTAssertTrue(panel.contains("import SwiftUI") && panel.contains("NSHostingView"), "the panel variant adds one SwiftUI panel")
+    }
+
     func testPanelOpenAndClosedMemoryDelta() {
         let before = processMemoryBytes()
 

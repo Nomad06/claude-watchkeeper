@@ -2,8 +2,9 @@
 # Measure Watchkeeper.app's memory against its budget (IMPLEMENTATION §4 M4): RSS <= 30 MB with
 # the panel closed, <= 60 MB open.
 #
-# Part 1 is the M4 baseline: an empty status-item app (AppKit only), then the same app with one
-# SwiftUI panel opened and closed. Part 2 is Watchkeeper.app itself: closed, open, closed again.
+# Part 1 is the M4 baseline: WatchkeeperBaseline, an empty status-item app (AppKit only, no
+# SwiftUI), then WatchkeeperBaselinePanel, the same app with one SwiftUI panel opened and closed.
+# Part 2 is Watchkeeper.app itself: closed, open, closed again.
 #
 # Both parts put an item in the menu bar, so they need a logged-in Mac: run this by hand, not in
 # CI. Part 2 asks you to open and close the panel, and works best with the agent running.
@@ -55,10 +56,14 @@ stop() {  # stop PID
   wait "$1" 2>/dev/null || true
 }
 
-echo "Building the baseline (release)..."
+echo "Building the baseline apps (release)..."
 swift build -c release --package-path "$ROOT/macos" --product WatchkeeperBaseline >/dev/null
-BASE="$(swift build -c release --package-path "$ROOT/macos" --show-bin-path)/WatchkeeperBaseline"
+swift build -c release --package-path "$ROOT/macos" --product WatchkeeperBaselinePanel >/dev/null
+BIN_DIR="$(swift build -c release --package-path "$ROOT/macos" --show-bin-path)"
+BASE="$BIN_DIR/WatchkeeperBaseline"
+BASE_PANEL="$BIN_DIR/WatchkeeperBaselinePanel"
 [ -x "$BASE" ] || { echo "measure-rss: missing $BASE" >&2; exit 1; }
+[ -x "$BASE_PANEL" ] || { echo "measure-rss: missing $BASE_PANEL" >&2; exit 1; }
 
 echo "Baseline (no Watchkeeper code):"
 "$BASE" &
@@ -68,7 +73,7 @@ sleep "$SETTLE"
 report "status item only" "$pid"
 stop "$pid"
 
-"$BASE" --panel &   # the panel is open for the first 4 seconds
+"$BASE_PANEL" &   # the panel is open for the first 4 seconds
 pid=$!
 STARTED="$STARTED $pid"
 sleep 2
