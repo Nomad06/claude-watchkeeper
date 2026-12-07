@@ -1,8 +1,9 @@
 //! Quit signals for the full-screen terminal app.
 //!
 //! Once caught, SIGTERM and SIGHUP only record themselves. The app's event
-//! loop sees the flag, restores the screen (raw mode off, main screen back,
-//! cursor shown) and then exits by the same signal with [`reraise`].
+//! loop sees the flag at its next tick, restores the screen (raw mode off,
+//! main screen back, cursor shown) and then exits by the same signal with
+//! [`reraise`].
 
 use std::sync::atomic::{AtomicI32, Ordering};
 
@@ -13,13 +14,14 @@ extern "C" fn on_quit_signal(sig: libc::c_int) {
     PENDING.store(sig, Ordering::SeqCst);
 }
 
-/// Catch SIGTERM and SIGHUP from now on. `false` if either could not be set.
+/// Catch SIGTERM and SIGHUP from now on. All or nothing: if either can't be
+/// set, both go back to their default action and this returns `false`.
 ///
-/// No `SA_RESTART`, so a blocking read in the event loop wakes up with
-/// `EINTR` and the loop looks at [`quit_signal`] at once.
+/// The app's event loop wakes every 250 ms and looks at [`quit_signal`].
 pub fn catch_quit_signals() -> bool {
+    const QUIT: [libc::c_int; 2] = [libc::SIGTERM, libc::SIGHUP];
     let mut ok = true;
-    for sig in [libc::SIGTERM, libc::SIGHUP] {
+    for sig in QUIT {
         // SAFETY: a zeroed `sigaction` with an empty mask and a handler that
         // only stores an atomic; the old action is not needed.
         let rc = unsafe {
@@ -30,6 +32,14 @@ pub fn catch_quit_signals() -> bool {
             libc::sigaction(sig, &sa, std::ptr::null_mut())
         };
         ok &= rc == 0;
+    }
+    if !ok {
+        for sig in QUIT {
+            // SAFETY: restoring the default disposition.
+            unsafe {
+                libc::signal(sig, libc::SIG_DFL);
+            }
+        }
     }
     ok
 }
