@@ -23,7 +23,7 @@
     - The reminder track shows exactly your steps.
     - Scheduled and sent rows use the design's words, newest first.
     - The line under the tabs says when pings are paused, past the daily limit, quiet, or the agent is stopped (the Mac app's words).
-  - Signals (`06`) and Settings (`07`) are drawn on the designs' grids. Each box is as tall as its rows; a box that doesn't fit is left out rather than cut, a long list ends in "··· N more", and at 80 columns a column with no room for its words goes. Settings marks a changed value with `•`, shows the value being edited in an outlined field, and the doctor box wraps a warning's detail under it.
+  - Signals (`06`) and Settings (`07`) are drawn on the designs' grids. Each box is as tall as its rows; a box that doesn't fit is left out rather than cut, and a long list ends in "··· N more". At 80 columns the scheduled reason, the sent channels, the setting descriptions and the data notes give way to the other columns, a long name ends in `…`, and the doctor shows the checks that need you first. Settings marks a changed value with `•`, shows the value being edited in an outlined field, and the doctor box wraps a warning's detail under it.
   - While a filter, a search or a value takes your typing, the key bar shows only what `↵` and `esc` do there, since the other keys type.
   - `?` Help at 80×24 lists every global key.
   - The `notify_done` and `notify_detail` toggles change on screen only after the save succeeds.
