@@ -802,7 +802,7 @@ impl AppState {
             .filter(|e| e.reason != "idle")
             .filter(|e| !self.data.sessions.iter().any(|s| s.sid == e.sid))
             .collect();
-        closed.sort_by(|a, b| b.ended_at.cmp(&a.ended_at));
+        closed.sort_by_key(|e| std::cmp::Reverse(e.ended_at));
         for e in closed {
             let hay = format!("{} {} resume", e.folder, e.mission);
             if matches(&hay) {
