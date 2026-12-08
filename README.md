@@ -286,8 +286,7 @@ Without the agent, the bash timers send the notifications and write the logbook,
 ## Roadmap
 
 - **Reply and approve from the menu bar:** until then, the menu bar jumps to the session's terminal.
-- **More places for the logbook:** for example a Notion page or a Slack digest.
-- **Reply from Slack:** answer a waiting session without going back to the terminal.
+- **More places for the logbook:** for example a Notion page.
 
 Ideas and pull requests are welcome.
 
