@@ -92,7 +92,8 @@ impl Fixture {
             .env("FAKE_AGENTS", self.dir.join("agents.json"))
             .env("TZ", "UTC")
             .env("WATCHKEEPER_SECRET_BACKEND", "file")
-            .env("WATCHKEEPER_CLAUDE", bin.join("claude"));
+            .env("WATCHKEEPER_CLAUDE", bin.join("claude"))
+            .env("WATCHKEEPER_SYSTEM_APPS", self.dir.join("system-apps"));
         let env: Vec<(String, String)> = c
             .get_envs()
             .filter_map(|(k, v)| Some((k.to_str()?.to_string(), v?.to_str()?.to_string())))
@@ -467,6 +468,13 @@ fn guard(bin: &Path, env: &[(String, String)]) {
         claude.starts_with(bin),
         "guard: WATCHKEEPER_CLAUDE is not a fake"
     );
+    // The doctor looks for Watchkeeper.app here instead of /Applications.
+    let apps = Path::new(get("WATCHKEEPER_SYSTEM_APPS").unwrap_or(""));
+    assert!(
+        bin.parent()
+            .is_some_and(|t| apps.starts_with(t) && apps != t),
+        "guard: WATCHKEEPER_SYSTEM_APPS is not inside the test folder"
+    );
 }
 
 /// The fail-closed test guard (ruling R2-1): recording fakes for every
@@ -597,6 +605,10 @@ impl Fakes {
                 "WATCHKEEPER_CLAUDE".into(),
                 s(self.fakebin().join("claude")),
             ),
+            (
+                "WATCHKEEPER_SYSTEM_APPS".into(),
+                s(self.tmp.join("system-apps")),
+            ),
         ]
     }
 
@@ -612,6 +624,22 @@ impl Fakes {
         c.args(args).env_clear().envs(self.env()).env("TZ", "UTC");
         c
     }
+}
+
+#[test]
+#[should_panic(expected = "guard: WATCHKEEPER_SYSTEM_APPS")]
+fn guard_refuses_the_real_applications_folder() {
+    let t = tempdir();
+    let f = Fakes::new(t.path());
+    let env: Vec<(String, String)> = f
+        .env()
+        .into_iter()
+        .map(|(k, v)| match k.as_str() {
+            "WATCHKEEPER_SYSTEM_APPS" => (k, "/Applications".into()),
+            _ => (k, v),
+        })
+        .collect();
+    guard(&f.fakebin(), &env);
 }
 
 #[test]
