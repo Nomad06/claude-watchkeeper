@@ -215,6 +215,8 @@ fn event_loop<B: ratatui::backend::Backend>(
             width = area.width;
             render::render(state, area, f.buffer_mut(), mode);
         })?;
+        // Keys follow what was drawn (below 80 columns, only the list).
+        state.width = width;
 
         if let Some(Event::Key(key)) = input.next(Duration::from_millis(250))? {
             for act in state.handle_key(key) {

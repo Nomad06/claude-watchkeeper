@@ -1805,6 +1805,18 @@ fn new_tab_shows_only_where_the_check_said_yes() {
     }
 }
 
+/// I6: below 80 columns no overlay is drawn (no key there works one), so
+/// the screen stays the list the bar's keys act on.
+#[test]
+fn narrow_draws_no_overlay() {
+    for mode in [InputMode::Palette, InputMode::Help] {
+        let mut st = design_state();
+        st.mode = mode;
+        let text = screen_text(&st, 60, 18);
+        assert_eq!(text, screen_text(&design_state(), 60, 18), "{mode:?}");
+    }
+}
+
 /// I10: the data box counts the days the logbook holds, not its files
 /// (each day has a markdown file and one JSON file per session).
 #[test]

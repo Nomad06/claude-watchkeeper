@@ -136,6 +136,8 @@ pub struct AppState {
     pub home_dir: Option<String>,
     pub is_mac: bool,
     pub toast: Option<(String, bool)>,
+    /// The screen's width as last drawn (`u16::MAX` until then).
+    pub width: u16,
     /// When the toast was set (`now`).
     toast_at: i64,
     pub should_quit: bool,
@@ -210,6 +212,7 @@ impl AppState {
             home_dir: std::env::var("HOME").ok(),
             is_mac: cfg!(target_os = "macos"),
             toast: None,
+            width: u16::MAX,
             toast_at: 0,
             should_quit: false,
             stale_minutes: default_num("stale_minutes"),
@@ -818,6 +821,9 @@ impl AppState {
             self.should_quit = true;
             return vec![Action::Quit];
         }
+        if self.is_narrow() {
+            return self.handle_narrow_key(key);
+        }
 
         match self.mode {
             InputMode::Filter => return self.handle_filter_key(key),
@@ -877,6 +883,41 @@ impl AppState {
             Tab::Signals => self.handle_signals_key(key),
             Tab::Settings => self.handle_settings_key(key),
         }
+    }
+
+    /// Below 80 columns only the Watch list is drawn (`tui/08`).
+    pub fn is_narrow(&self) -> bool {
+        self.width < crate::tokens::layout::COMPACT_MIN_COLS
+    }
+
+    /// The narrow screen's `↵ jump`: on Watch, no session open, and the
+    /// selected session can jump.
+    pub fn narrow_can_jump(&self) -> bool {
+        self.tab == Tab::Watch && self.open_sid.is_none() && self.can_jump_selected()
+    }
+
+    /// The narrow screen's own keys, whatever tab or mode was open before
+    /// the resize: ↑↓ move the list, ↵ jumps, q quits; nothing else, so
+    /// no key changes a screen that isn't drawn.
+    fn handle_narrow_key(&mut self, key: KeyEvent) -> Vec<Action> {
+        let len = self.visible_watch_rows().len();
+        match key.code {
+            KeyCode::Char('q') => {
+                self.should_quit = true;
+                return vec![Action::Quit];
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.selected_watch = self.selected_watch.saturating_sub(1);
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                if self.selected_watch + 1 < len {
+                    self.selected_watch += 1;
+                }
+            }
+            KeyCode::Enter if self.narrow_can_jump() => return self.jump_selected_action(),
+            _ => {}
+        }
+        vec![]
     }
 
     fn handle_filter_key(&mut self, key: KeyEvent) -> Vec<Action> {
@@ -1519,6 +1560,46 @@ mod tests {
         assert_eq!((st.notify_done(), st.notify_minimal()), before);
         st.apply_settings_for_test("notify_done", "1");
         assert!(st.notify_done());
+    }
+
+    /// I6: below 80 columns only the Watch list is drawn, so only its keys
+    /// work (↑↓, ↵ when it jumps, q); nothing changes a screen that isn't
+    /// drawn, and `q` always quits, as the bar says.
+    #[test]
+    fn narrow_screens_take_only_their_own_keys() {
+        let mut st = sample_state();
+        st.width = 60;
+        // Resized below 80 on Signals: space and d would write the config.
+        st.tab = Tab::Signals;
+        for c in [
+            ' ', 'd', 'p', 't', 's', '2', '3', '4', 'o', 'l', ':', '?', '/',
+        ] {
+            assert!(st.handle_key(key(KeyCode::Char(c))).is_empty(), "{c:?}");
+            assert_eq!(
+                (st.tab, st.mode),
+                (Tab::Signals, InputMode::Normal),
+                "{c:?}"
+            );
+        }
+        assert!(st.handle_key(key(KeyCode::Enter)).is_empty());
+        // A palette opened before the resize isn't drawn: q quits.
+        st.mode = InputMode::Palette;
+        assert_eq!(st.handle_key(key(KeyCode::Char('q'))), vec![Action::Quit]);
+        // On Watch, ↑↓ move the list and ↵ jumps, as the bar says.
+        let mut st = sample_state();
+        st.width = 60;
+        st.handle_key(key(KeyCode::Down));
+        assert_eq!(st.selected_watch, 1);
+        assert!(matches!(
+            st.handle_key(key(KeyCode::Enter))[..],
+            [Action::Source(SourceCmd::Jump { .. })]
+        ));
+        assert!(st.handle_key(key(KeyCode::Char('o'))).is_empty());
+        assert_eq!(st.open_sid, None);
+        // From 80 columns up, the keys are back.
+        st.width = 80;
+        assert!(!st.handle_key(key(KeyCode::Char('3'))).is_empty());
+        assert_eq!(st.tab, Tab::Signals);
     }
 
     /// M1: a toast goes away after a few seconds (as the Mac app's does).

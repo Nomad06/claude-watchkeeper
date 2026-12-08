@@ -529,8 +529,7 @@ pub fn render_narrow(state: &AppState, area: Rect, buf: &mut Buffer, mode: Color
     // Only the Watch list fits here, so no `o open` (rule 3), and `↵ jump`
     // only when `↵` would jump: Watch tab, no session open, a session that
     // can jump.
-    let jumps = state.tab == Tab::Watch && state.open_sid.is_none() && state.can_jump_selected();
-    let keys: &[(&str, &str, bool)] = if jumps {
+    let keys: &[(&str, &str, bool)] = if state.narrow_can_jump() {
         &[("↵", "jump", true), ("q", "quit", false)]
     } else {
         &[("q", "quit", false)]

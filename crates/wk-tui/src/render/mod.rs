@@ -229,9 +229,10 @@ pub fn render(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
         return;
     }
 
+    // Only the Watch list fits: no overlay, as no key below 80 columns
+    // works one (`AppState::handle_narrow_key`).
     if area.width < tokens::layout::COMPACT_MIN_COLS {
         compact::render_narrow(state, area, buf, mode);
-        render_active_overlay(state, area, buf, mode);
         return;
     }
 
