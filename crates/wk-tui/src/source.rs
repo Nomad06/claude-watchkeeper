@@ -214,12 +214,14 @@ pub fn load_settings(root: &Path) -> Vec<SettingItem> {
 }
 
 pub fn load_data_stats(root: &Path) -> DataStatsItem {
-    if let Some(rep) = client::request(root, &json!({"op": "data_stats", "id": 31}), AGENT_BUDGET) {
-        if rep.get("ok").and_then(Value::as_bool) == Some(true) {
-            return parse_data_stats(&rep);
-        }
-    }
-    model::load_data_stats_from_files(root)
+    let mut stats = client::request(root, &json!({"op": "data_stats", "id": 31}), AGENT_BUDGET)
+        .filter(|r| r.get("ok").and_then(Value::as_bool) == Some(true))
+        .map_or_else(
+            || model::load_data_stats_from_files(root),
+            |r| parse_data_stats(&r),
+        );
+    stats.days_logged = wk_core::logbook::days(root).len() as u64;
+    stats
 }
 
 fn push_snapshot(root: &Path, tx: &Sender<SourceEvent>, now: i64) {
@@ -679,6 +681,31 @@ mod tests {
 
     /// RF-25: the terminal app shows no banners, so it subscribes with
     /// `banners: false` and the agent never waits for its ack.
+    /// I10: the logbook row counts days, with the agent and without it.
+    #[test]
+    fn data_stats_count_logbook_days() {
+        let t = crate::testutil::TempRoot::new();
+        for (day, sid) in [
+            ("2026-12-03", "a"),
+            ("2026-12-03", "b"),
+            ("2026-12-04", "c"),
+        ] {
+            t.put(&format!("logbook/data/{day}/{sid}.json"), "{}");
+            t.put(&format!("logbook/{day}.md"), "# day\n");
+        }
+        let stats = load_data_stats(t.path());
+        assert_eq!(stats.days_logged, 2);
+        assert_eq!(
+            stats
+                .folders
+                .iter()
+                .find(|f| f.name == "logbook")
+                .unwrap()
+                .files,
+            5
+        );
+    }
+
     #[test]
     fn the_subscribe_line_asks_for_no_banners() {
         let nanos = std::time::SystemTime::now()

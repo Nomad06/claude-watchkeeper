@@ -262,6 +262,9 @@ pub struct DataFolderItem {
 pub struct DataStatsItem {
     pub folders: Vec<DataFolderItem>,
     pub total_bytes: u64,
+    /// The days the logbook holds (`logbook::days`), counted here: the
+    /// agent's `data_stats` counts files.
+    pub days_logged: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -826,6 +829,7 @@ pub fn parse_data_stats(v: &Value) -> DataStatsItem {
     DataStatsItem {
         folders,
         total_bytes: v.get("total_bytes").and_then(Value::as_u64).unwrap_or(0),
+        days_logged: 0,
     }
 }
 

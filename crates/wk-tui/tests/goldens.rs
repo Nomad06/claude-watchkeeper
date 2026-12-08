@@ -390,6 +390,7 @@ fn design_state() -> AppState {
             },
         ],
         total_bytes: 28672,
+        days_logged: 23,
     };
     st.detail_history = vec![
         HistorySegmentItem {
@@ -1682,6 +1683,19 @@ fn key_bars_carry_the_designs_words() {
 }
 
 /// Rule 3: a key that can't work for this session right now isn't shown.
+/// I10: the data box counts the days the logbook holds, not its files
+/// (each day has a markdown file and one JSON file per session).
+#[test]
+fn the_logbook_row_counts_days() {
+    let mut st = design_state();
+    st.tab = Tab::Settings;
+    st.data_stats.folders[1].files = 99;
+    st.data_stats.days_logged = 23;
+    let text = buffer_to_string(&render_to_buffer(&st, 164, 34, ColorMode::NoColor));
+    assert!(text.contains("23 days"), "{text}");
+    assert!(!text.contains("99 days"), "{text}");
+}
+
 /// I12: where the Slack link is kept comes from the agent's
 /// `slack.stored_in`, not from the OS.
 #[test]

@@ -366,13 +366,7 @@ fn render_right_panel(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
         .find(|f| f.name == "sessions")
         .map(|f| f.files)
         .unwrap_or(0);
-    let log_files = state
-        .data_stats
-        .folders
-        .iter()
-        .find(|f| f.name == "logbook")
-        .map(|f| f.files)
-        .unwrap_or(0);
+    let log_days = state.data_stats.days_logged;
 
     let data_lines = vec![
         Line::from(vec![
@@ -389,7 +383,7 @@ fn render_right_panel(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
         Line::from(vec![
             Span::styled(" logbook   ", sty(tokens::color::TEXT_DIM, None, mode)),
             Span::styled(
-                format!("{log_files} days    "),
+                format!("{log_days} days    "),
                 sty(tokens::color::TEXT, None, mode),
             ),
             Span::styled(
