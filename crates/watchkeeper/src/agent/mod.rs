@@ -512,25 +512,28 @@ impl AgentState {
         self.sync_socket_mode();
         let tick = self.core.tick(now);
         // The tick's pings go together, so the sender can tell when several
-        // fall due at once; the Slack app steps follow on the same worker.
+        // fall due at once; the Slack app steps follow on the same worker
+        // (the one with the socket), the logbook steps go to their own.
         // A worker that is gone leaves its claims unsettled; the next start
         // retries them.
-        let (pings, rest): (Vec<Effect>, Vec<Effect>) = tick
-            .effects
-            .into_iter()
-            .partition(|e| matches!(e, Effect::Ping { .. }));
+        let mut pings = Vec::new();
+        let mut slack_steps = Vec::new();
+        for e in tick.effects {
+            match e {
+                Effect::Ping { .. } => pings.push(e),
+                Effect::SlackAnswered { .. }
+                | Effect::SlackDigest { .. }
+                | Effect::SlackMuted { .. } => slack_steps.push(e),
+                Effect::Logbook { .. } => {
+                    let _ = self.logbook_tx.send(Work::Effect(e, now));
+                }
+            }
+        }
         if !pings.is_empty() {
             let _ = self.sender_tx.send(Work::Pings(pings, now));
         }
-        for e in rest {
-            let to = match e {
-                Effect::Ping { .. }
-                | Effect::SlackAnswered { .. }
-                | Effect::SlackDigest { .. }
-                | Effect::SlackMuted { .. } => &self.sender_tx,
-                Effect::Logbook { .. } => &self.logbook_tx,
-            };
-            let _ = to.send(Work::Effect(e, now));
+        for e in slack_steps {
+            let _ = self.sender_tx.send(Work::Effect(e, now));
         }
         self.plan = tick.plan;
         self.note_changes(tick.watches, changed_at);
