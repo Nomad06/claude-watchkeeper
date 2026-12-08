@@ -8,7 +8,7 @@ watchkeeper  ▲2 ■1 ✓2 ○1 ●2 ~4             Mac+Slack  14:32
   ┌ when to ping ─────────────────────┐  │ 15:21  infra          reminder    │
   │ a session that ▲ needs you, is ■… │  └───────────────────────────────────┘
   │ ├─●─────●─────────────────●─────▶ │
-  │   10m   30m               90m     │  ┌ sent today · 7 ───────────────────┐
+  │   10m   30m               1h 30m  │  ┌ sent today · 7 ───────────────────┐
   │   first reminder         reminder │  │ 14:30  docs           needs you,… │
   │ when done     off · d turns it on │  │ 14:21  infra          blocked, w… │
   └───────────────────────────────────┘  │ 14:01  infra          blocked, w… │

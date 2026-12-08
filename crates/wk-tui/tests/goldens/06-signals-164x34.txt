@@ -2,13 +2,13 @@
   Signals   ● on · pings go out when a session has waited on you for a while                                       replying to a session cancels its pending pings
   ┌ channels ───────────────────────────────────────────────────────────────────┐  ┌ scheduled · 4 ──────────────────────────────────────────────────────────────┐
   │ [x]  Mac              sound Glass     ✓ test reached you 09:02              │  │ 14:39  billing        first ping       permission prompt                    │
-  │ [x]  Slack            #claude-pings   ✓ link kept in Keychain               │  │ 14:44  data-pipeline  logbook entry    idle 60m                             │
+  │ [x]  Slack            #claude-pings   ✓ link kept in Keychain               │  │ 14:44  data-pipeline  logbook entry    idle 1h                              │
   └─────────────────────────────────────────────────────────────────────────────┘  │ 14:50  docs           reminder         30m                                  │
-                                                                                   │ 15:21  infra          reminder         90m                                  │
+                                                                                   │ 15:21  infra          reminder         1h 30m                               │
   ┌ when to ping ───────────────────────────────────────────────────────────────┐  └─────────────────────────────────────────────────────────────────────────────┘
   │ a session that ▲ needs you, is ■ blocked or shows a permission prompt       │
   │ ├─────●───────────●───────────────────────────────────●─────▶               │  ┌ sent today · 7 ─────────────────────────────────────────────────────────────┐
-  │       10m         30m                                 90m                   │  │ 14:30  docs           needs you, waiting 10m                     Mac Slack  │
+  │       10m         30m                                 1h 30m                │  │ 14:30  docs           needs you, waiting 10m                     Mac Slack  │
   │       first       reminder                            reminder              │  │ 14:21  infra          blocked, waiting 30m                       Mac Slack  │
   │ when done     off · d turns it on                                           │  │ 14:01  infra          blocked, waiting 10m                       Mac Slack  │
   └─────────────────────────────────────────────────────────────────────────────┘  │ 12:31  mobile         blocked, waiting 10m ✓ answered 12:40      Mac Slack  │

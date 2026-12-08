@@ -2094,6 +2094,7 @@ fn search_results_say_their_day() {
 
 /// I8: scheduled rows say what the design says, from the agent's codes, on
 /// the 6/14/16/1fr grid; sent rows are newest first on 6/14/1fr/10ch.
+/// Durations follow rule 10 (`wk_core::fmt::age`): `1h 30m`, `idle 1h`.
 #[test]
 fn signals_rows_use_the_designs_words() {
     let mut st = design_state();
@@ -2108,15 +2109,15 @@ fn signals_rows_use_the_designs_words() {
     };
     for (time, folder, kind, why) in [
         ("14:39", "billing", "first ping", "permission prompt"),
-        ("14:44", "data-pipeline", "logbook entry", "idle 60m"),
+        ("14:44", "data-pipeline", "logbook entry", "idle 1h"),
         ("14:50", "docs", "reminder", "30m"),
-        ("15:21", "infra", "reminder", "90m"),
+        ("15:21", "infra", "reminder", "1h 30m"),
     ] {
         let r = row(time);
         let want = format!("{time:<6} {folder:<14} {kind:<16} {why}");
         assert!(r.starts_with(&want), "{r:?}\n{text}");
     }
-    for raw in ["permission  ", "question", " idle  "] {
+    for raw in ["permission  ", "question", " idle  ", "90m", "60m"] {
         assert!(!text.contains(raw), "raw why {raw:?}:\n{text}");
     }
     assert_eq!(fg_at(&buf, "14:39"), design_rgb("accent"));
@@ -2189,6 +2190,7 @@ fn signals_draw_no_sample_data() {
         "10m",
         "30m",
         "90m",
+        "1h 30m",
         "needs-you",
     ] {
         assert!(!text.contains(sample), "{sample:?} on screen:\n{text}");
@@ -2631,4 +2633,16 @@ fn help_at_80x24_lists_every_global_key() {
         assert!(text.contains(&format!("{k} {desc}")), "{k} {desc}:\n{text}");
     }
     assert!(text.contains("mute pings for this session"), "{text}");
+}
+
+/// Rule 10: a 90-minute step reads `1h 30m` on the 06 track, as M6 shows
+/// it on the Watch screen.
+#[test]
+fn step_minutes_read_like_every_other_time() {
+    let mut st = design_state();
+    st.tab = Tab::Signals;
+    let text = screen_text(&st, 164, 34);
+    let mins = text.lines().find(|l| l.contains("10m ")).unwrap();
+    assert!(mins.contains("30m") && mins.contains("1h 30m"), "{text}");
+    assert!(!text.contains("90m"), "{text}");
 }

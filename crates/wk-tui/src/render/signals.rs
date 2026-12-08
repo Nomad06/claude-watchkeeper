@@ -451,7 +451,8 @@ pub fn timeline(steps: &[u64], width: usize) -> (String, String, String, Vec<usi
     if steps.is_empty() || width < 3 {
         return Default::default();
     }
-    let mins: Vec<String> = steps.iter().map(|m| format!("{m}m")).collect();
+    // Rule 10, the shared formatter: `10m`, `1h 30m`.
+    let mins: Vec<String> = steps.iter().map(|m| minutes(*m)).collect();
     let kind = |i: usize| if i == 0 { "first" } else { "reminder" };
     let track = width.min(61);
     let span = track.saturating_sub(7).max(1) as u64;
@@ -590,12 +591,17 @@ fn render_right_column(state: &AppState, area: Rect, buf: &mut Buffer, mode: Col
     }
 }
 
+/// `minutes` as every time on screen reads (rule 10): `wk_core::fmt::age`.
+fn minutes(m: u64) -> String {
+    age(i64::try_from(m.saturating_mul(60)).unwrap_or(i64::MAX))
+}
+
 /// A scheduled row's kind and reason in the design's words (`tui/06`), from
 /// the agent's codes (§3): the first ping says why, a reminder its step, a
 /// logbook entry the idle time. A code it doesn't know shows nothing.
 pub fn scheduled_words(r: &ScheduledItem) -> (&'static str, String) {
     if r.kind == "logbook" {
-        return ("logbook entry", format!("idle {}m", r.minutes));
+        return ("logbook entry", format!("idle {}", minutes(r.minutes)));
     }
     let kind = if r.level <= 1 {
         "first ping"
@@ -604,7 +610,7 @@ pub fn scheduled_words(r: &ScheduledItem) -> (&'static str, String) {
     };
     let why = match r.why.as_str() {
         "catch_up" => "after quiet hours".to_string(),
-        _ if r.level > 1 => format!("{}m", r.minutes),
+        _ if r.level > 1 => minutes(r.minutes),
         "permission" => "permission prompt".to_string(),
         "question" => "needs you".to_string(),
         "blocked" => "blocked".to_string(),
@@ -801,10 +807,10 @@ mod tests {
             "├─────●───────────●───────────────────────────────────●─────▶"
         );
         // Each label starts under its dot; the template has the last two
-        // columns further right (56, its dot at 54).
+        // columns further right (56, its dot at 54). Rule 10: `1h 30m`.
         assert_eq!(
             mins,
-            "      10m         30m                                 90m"
+            "      10m         30m                                 1h 30m"
         );
         assert_eq!(
             kinds,
@@ -818,7 +824,7 @@ mod tests {
         assert_eq!(dots.len(), 3);
         assert_eq!(kinds.matches("reminder").count(), 2, "{kinds:?}");
         assert!(kinds.chars().count() <= 53, "{kinds:?}");
-        assert!(minutes.ends_with("90m"), "{minutes:?}");
+        assert!(minutes.ends_with("1h 30m"), "{minutes:?}");
     }
 
     #[test]
@@ -831,7 +837,7 @@ mod tests {
             assert!(mins.contains(m), "{mins}");
         }
         let (_, mins, _) = check(&[1, 2, 120], 72);
-        assert!(mins.contains("1m") && mins.contains("2m") && mins.contains("120m"));
+        assert!(mins.contains("1m") && mins.contains("2m") && mins.contains("2h"));
         // Narrow boxes and many steps: the dots stay, labels may go (a
         // track needs 2 columns a step and its two ends).
         for width in [8, 12, 30, 40] {
