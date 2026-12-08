@@ -122,8 +122,6 @@ A `~` prefix means nobody has interacted with the session for longer than `stale
 
 - **Mac banners (`UNUserNotificationCenter`) & Linux `notify-send`:** fires after `notify_after` minutes (default `10`), with reminders at `30` and `90` minutes (`notify_steps` lets you customize per-step channels + Time Sensitive/focus). Mac banners go away as soon as you answer the session in its terminal, and offer **Jump** and **Mute** (a permission prompt offers **Show**; a finished turn offers **Jump** and **Logbook**). Set `native_notifications=off` for basic AppleScript notifications, or `notify_done=1` to also alert on finished turns.
 
-![Slack app mode messages](docs/design/menubar/screenshots/n3-slack-messages.png)
-
 - **Slack Webhook (`slack_mode=webhook`, default):** posts alerts to a single channel with no threads or interactive controls.
 - **Slack App Mode (`slack_mode=app`):** create a Slack app from [docs/build/spec/slack-app-manifest.yml](docs/build/spec/slack-app-manifest.yml) and connect via outbound Socket Mode (zero open ports): sends reminders in-thread, edits the original alert once answered, offers a **Mute this session** button, and optionally posts a daily Logbook digest (`digest=HH:MM`). Slack never receives transcripts, file paths, or any control to reply or approve commands.
 
