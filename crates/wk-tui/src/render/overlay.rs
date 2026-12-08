@@ -370,17 +370,17 @@ pub fn render_help(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMo
         )),
     ];
 
-    for (k, desc) in raw_keys {
-        // Pre-M9: omit reply key until M9.
-        if *k == "r" && desc.contains("reply") {
-            continue;
-        }
-        if *desc == "send reply" {
-            continue;
-        }
+    // Pre-M9: no reply keys. Then only the keys that work now (rule 3),
+    // with the words they do (`p` resumes while paused, `m` unmutes).
+    let items: Vec<(&str, &str, bool)> = raw_keys
+        .iter()
+        .filter(|(k, desc)| !(*k == "r" && desc.contains("reply")) && *desc != "send reply")
+        .map(|(k, desc)| (*k, *desc, false))
+        .collect();
+    for (k, desc, _) in super::visible_keys(state, &items) {
         lines.push(Line::from(vec![
             Span::styled(
-                format!("  {: <10}", *k),
+                format!("  {: <10}", k),
                 sty(tokens::color::ACCENT, Some(tokens::color::SURFACE), mode)
                     .add_modifier(Modifier::BOLD),
             ),

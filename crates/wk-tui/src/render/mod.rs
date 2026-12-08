@@ -353,7 +353,10 @@ pub(crate) fn visible_keys<'a>(
         .map(|(k, label, accent)| match (k, label) {
             ("m", "mute pings") if muted => (k, "unmute pings", accent),
             ("m", "mute") if muted => (k, "unmute", accent),
-            ("p", "pause pings") if paused => (k, "resume pings", accent),
+            ("m", "mute pings for this session") if muted => {
+                (k, "unmute pings for this session", accent)
+            }
+            ("p", "pause pings" | "pause for 1 hour") if paused => (k, "resume pings", accent),
             ("p", "pause 1h" | "pause") if paused => (k, "resume", accent),
             _ => (k, label, accent),
         })

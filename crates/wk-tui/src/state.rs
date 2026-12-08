@@ -667,7 +667,7 @@ impl AppState {
     /// now (rule 3). A key that doesn't is hidden and does nothing.
     pub fn key_works(&self, key: &str) -> bool {
         match (self.tab, key) {
-            (Tab::Watch, "↵" | "^j") => self.can_jump_selected(),
+            (Tab::Watch, "↵" | "^j" | "ctrl-j") => self.can_jump_selected(),
             (Tab::Watch, "n") => self.can_jump_longest(),
             (Tab::Watch, "a") => self.can_copy_attach(),
             (Tab::Watch, "o" | "y" | "m") => self.selected_session().is_some(),

@@ -662,8 +662,10 @@ fn color_modes_respect_no_color_and_ansi256_tokens() {
     signals.tab = Tab::Signals;
     let mut settings = design_state();
     settings.tab = Tab::Settings;
+    let mut help = design_state();
+    help.mode = InputMode::Help;
 
-    for st in [&design_state(), &palette, &signals, &settings] {
+    for st in [&design_state(), &palette, &signals, &settings, &help] {
         // NoColor -> zero non-Reset colors anywhere in the buffer.
         let nc_buf = render_to_buffer(st, 164, 34, ColorMode::NoColor);
         for y in 0..nc_buf.area.height {
@@ -2302,4 +2304,33 @@ fn signal_strips_use_the_mac_words() {
         "{s}"
     );
     assert!(!s.contains("Paused") && !s.contains("pings go out"), "{s}");
+}
+
+/// M5: Help lists only the keys that work now, with the words they do.
+#[test]
+fn help_lists_only_keys_that_work() {
+    let help = |st: &AppState| {
+        let mut st = st.clone();
+        st.mode = InputMode::Help;
+        screen_text(&st, 164, 34)
+    };
+    let mut st = design_state();
+    st.data.sessions[0].jump = None;
+    let text = help(&st);
+    assert!(!text.contains("jump to the session's terminal"), "{text}");
+    assert!(text.contains("open session"), "{text}");
+
+    st.data.signals.paused_until = Some(NOW + 600);
+    assert!(help(&st).contains("resume pings"));
+
+    let mut down = design_state();
+    down.apply_source(SourceEvent::Connected(false));
+    down.tab = Tab::Logbook;
+    let text = help(&down);
+    assert!(!text.contains("resume in a new tab"), "{text}");
+    assert!(text.contains("copy resume command"), "{text}");
+    down.tab = Tab::Settings;
+    assert!(!help(&down).contains("run doctor checks again"));
+    down.tab = Tab::Signals;
+    assert!(!help(&down).contains("send a test"));
 }
