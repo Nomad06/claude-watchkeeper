@@ -678,8 +678,9 @@ fn fakes_guard_refuses_a_slack_base_off_loopback() {
     guard(&f.fakebin(), &env);
 }
 
-/// `set_env` appends, and the child gets a key's last value: the guard reads
-/// that one, so a test can't move Slack off loopback behind its back.
+/// `set_env` appends, and the child gets a key's last value: the guard
+/// checks that value of `env()`. (A value a test sets on the `Command` after
+/// `cmd()` is not seen by the guard.)
 #[test]
 #[should_panic(expected = "guard: WATCHKEEPER_SLACK_API_BASE")]
 fn fakes_guard_reads_the_value_the_child_gets() {
