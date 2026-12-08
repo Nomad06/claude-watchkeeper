@@ -227,6 +227,7 @@ fn design_state() -> AppState {
     let mut st = AppState::new(NOW, Some(0));
     st.home_dir = Some("/Users/you".into());
     st.config_path = "/Users/you/.claude/watchkeeper/config".into();
+    st.config_exists = true;
     st.is_mac = true;
     st.connected = true;
     st.data = AppData {
@@ -1751,6 +1752,21 @@ fn agent_down_hides_r_and_t() {
         text.contains("t  send a test") && text.contains("t  test"),
         "{text}"
     );
+}
+
+/// M7 (rule 3): no config file yet, so nothing to open.
+#[test]
+fn settings_hide_o_without_a_config_file() {
+    let mut st = design_state();
+    st.tab = Tab::Settings;
+    st.config_exists = false;
+    for (w, h) in [(164, 34), (100, 30)] {
+        let text = screen_text(&st, w, h);
+        assert!(
+            !text.contains("o  open file") && !text.contains("open the config file"),
+            "{w}x{h}:\n{text}"
+        );
+    }
 }
 
 /// I10: the data box counts the days the logbook holds, not its files

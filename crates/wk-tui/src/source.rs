@@ -51,6 +51,8 @@ pub enum SourceEvent {
         after_min: u64,
     },
     Settings(Vec<SettingItem>),
+    /// Whether `<root>/config` exists (Settings `o`).
+    ConfigFile(bool),
     Doctor {
         checked_at: i64,
         checks: Vec<DoctorCheckItem>,
@@ -213,6 +215,12 @@ pub fn load_settings(root: &Path) -> Vec<SettingItem> {
     model::load_settings_from_files(root)
 }
 
+/// The settings, and whether the config file they come from exists.
+fn send_settings(root: &Path, tx: &Sender<SourceEvent>) {
+    let _ = tx.send(SourceEvent::Settings(load_settings(root)));
+    let _ = tx.send(SourceEvent::ConfigFile(root.join("config").is_file()));
+}
+
 pub fn load_data_stats(root: &Path) -> DataStatsItem {
     let mut stats = client::request(root, &json!({"op": "data_stats", "id": 31}), AGENT_BUDGET)
         .filter(|r| r.get("ok").and_then(Value::as_bool) == Some(true))
@@ -276,7 +284,7 @@ fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
             });
         }
         SourceCmd::LoadSettings => {
-            let _ = tx.send(SourceEvent::Settings(load_settings(root)));
+            send_settings(root, tx);
             let _ = tx.send(SourceEvent::DataStats(load_data_stats(root)));
         }
         SourceCmd::RunDoctor => {
@@ -287,7 +295,7 @@ fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
                     let (checked_at, checks) = parse_doctor(&rep);
                     let _ = tx.send(SourceEvent::Doctor { checked_at, checks });
                     let _ = tx.send(SourceEvent::DataStats(load_data_stats(root)));
-                    let _ = tx.send(SourceEvent::Settings(load_settings(root)));
+                    send_settings(root, tx);
                     feedback(tx, "Doctor checks updated", false);
                     return;
                 }
@@ -455,7 +463,7 @@ fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
             );
             if let Some(rep) = reply {
                 if rep.get("ok").and_then(Value::as_bool) == Some(true) {
-                    let _ = tx.send(SourceEvent::Settings(load_settings(root)));
+                    send_settings(root, tx);
                     push_snapshot(root, tx, now);
                     feedback(tx, format!("Saved {key}"), false);
                 } else {
@@ -471,7 +479,7 @@ fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
             }
             match settings::write(root, &key, &value) {
                 Ok(_) => {
-                    let _ = tx.send(SourceEvent::Settings(load_settings(root)));
+                    send_settings(root, tx);
                     push_snapshot(root, tx, now);
                     feedback(tx, format!("Saved {key}"), false);
                 }
@@ -488,7 +496,7 @@ fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
             );
             if let Some(rep) = reply {
                 if rep.get("ok").and_then(Value::as_bool) == Some(true) {
-                    let _ = tx.send(SourceEvent::Settings(load_settings(root)));
+                    send_settings(root, tx);
                     push_snapshot(root, tx, now);
                     feedback(tx, format!("Reset {key} to default"), false);
                 } else {
@@ -499,7 +507,7 @@ fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
             if let Some(st) = settings::find(&key) {
                 match settings::write(root, &key, st.default) {
                     Ok(_) => {
-                        let _ = tx.send(SourceEvent::Settings(load_settings(root)));
+                        send_settings(root, tx);
                         push_snapshot(root, tx, now);
                         feedback(tx, format!("Reset {key} to default"), false);
                     }
@@ -589,7 +597,7 @@ fn run_loop(
         days_kept,
         after_min,
     });
-    let _ = tx.send(SourceEvent::Settings(load_settings(&root)));
+    send_settings(&root, &tx);
     let _ = tx.send(SourceEvent::DataStats(load_data_stats(&root)));
 
     while !stop.load(Ordering::Relaxed) {
@@ -681,6 +689,35 @@ mod tests {
 
     /// RF-25: the terminal app shows no banners, so it subscribes with
     /// `banners: false` and the agent never waits for its ack.
+    fn events_of(root: &Path, cmd: SourceCmd) -> Vec<SourceEvent> {
+        let (tx, rx) = mpsc::channel();
+        execute_cmd(root, &tx, cmd);
+        drop(tx);
+        rx.into_iter().collect()
+    }
+
+    /// M7: loading the settings says whether the config file exists, from
+    /// the source's own root.
+    #[test]
+    fn settings_load_says_whether_the_config_file_exists() {
+        let t = crate::testutil::TempRoot::new();
+        let exists = |evs: Vec<SourceEvent>| {
+            evs.iter().find_map(|e| match e {
+                SourceEvent::ConfigFile(b) => Some(*b),
+                _ => None,
+            })
+        };
+        assert_eq!(
+            exists(events_of(t.path(), SourceCmd::LoadSettings)),
+            Some(false)
+        );
+        t.put("config", "notify=desktop\n");
+        assert_eq!(
+            exists(events_of(t.path(), SourceCmd::LoadSettings)),
+            Some(true)
+        );
+    }
+
     /// I10: the logbook row counts days, with the agent and without it.
     #[test]
     fn data_stats_count_logbook_days() {

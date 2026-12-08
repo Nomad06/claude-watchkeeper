@@ -107,6 +107,8 @@ pub struct AppState {
     pub settings: Vec<SettingItem>,
     pub settings_selected: usize,
     pub config_path: String,
+    /// The config file exists, so `o` can open it.
+    pub config_exists: bool,
     pub edit_draft: String,
     pub edit_error: Option<String>,
     pub doctor_checked_at: Option<i64>,
@@ -171,6 +173,7 @@ impl AppState {
             settings: Vec::new(),
             settings_selected: 0,
             config_path: String::new(),
+            config_exists: false,
             edit_draft: String::new(),
             edit_error: None,
             doctor_checked_at: None,
@@ -311,6 +314,7 @@ impl AppState {
                 self.settings = list;
                 self.clamp_selections();
             }
+            SourceEvent::ConfigFile(exists) => self.config_exists = exists,
             SourceEvent::Doctor { checked_at, checks } => {
                 self.doctor_checked_at = Some(checked_at);
                 self.doctor_checks = checks;
@@ -570,6 +574,7 @@ impl AppState {
             (Tab::Signals, "t") => self.test_notify_channel().is_some(),
             // The checks run in the agent; without it they run in a shell.
             (Tab::Settings, "r") => self.connected,
+            (Tab::Settings, "o") => self.config_exists && !self.config_path.is_empty(),
             _ => true,
         }
     }
@@ -1266,7 +1271,7 @@ impl AppState {
                     })];
                 }
             }
-            KeyCode::Char('o') => {
+            KeyCode::Char('o') if self.key_works("o") => {
                 return vec![Action::Source(SourceCmd::OpenFile(
                     self.config_path.clone(),
                 ))];
@@ -1442,6 +1447,23 @@ mod tests {
         assert_eq!((st.notify_done(), st.notify_minimal()), before);
         st.apply_settings_for_test("notify_done", "1");
         assert!(st.notify_done());
+    }
+
+    /// M7 (rule 3): `o` opens the config file only once it exists.
+    #[test]
+    fn settings_o_needs_the_config_file() {
+        let mut st = sample_state();
+        st.tab = Tab::Settings;
+        assert!(!st.key_works("o"));
+        assert!(st.handle_key(key(KeyCode::Char('o'))).is_empty());
+        st.apply_source(SourceEvent::ConfigFile(true));
+        assert!(st.key_works("o"));
+        assert_eq!(
+            st.handle_key(key(KeyCode::Char('o'))),
+            vec![Action::Source(SourceCmd::OpenFile(
+                "~/.claude/watchkeeper/config".into()
+            ))]
+        );
     }
 
     /// I2 (rule 3): with the agent down the doctor can't run here, so `r`
@@ -1776,6 +1798,7 @@ mod tests {
         // Settings tab
         st.handle_key(key(KeyCode::Char('4')));
         assert_eq!(st.tab, Tab::Settings);
+        st.apply_source(SourceEvent::ConfigFile(true));
         assert_eq!(
             st.handle_key(key(KeyCode::Char('d'))),
             vec![Action::Source(SourceCmd::ConfigReset {
