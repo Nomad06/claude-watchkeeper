@@ -1,0 +1,24 @@
+watchkeeper  ▲2 ■1 ✓2 ○1 ●2 ~4             Mac+Slack  14:32
+────────────────────────────────────────────────────────────────────────────────
+  Signals   ● on · pings go out when a session has waited on you for a while
+  ┌ channels ─────────────────────────┐  ┌ scheduled · 4 ────────────────────┐
+  │ [x]  Mac              sound…      │  │ 14:39  billing        first ping  │
+  │ [x]  Slack            #claude-pi… │  │ 14:44  data-pipeline  logbook e…  │
+  └───────────────────────────────────┘  │ 14:50  docs           reminder    │
+  ┌ when to ping ─────────────────────┐  │ 15:21  infra          reminder    │
+  │ a session that ▲ needs you, is ■… │  └───────────────────────────────────┘
+  │ ├─●─────●─────────────────●─────▶ │
+  │   10m   30m               90m     │  ┌ sent today · 7 ───────────────────┐
+  │   first reminder         reminder │  │ 14:30  docs           needs you,… │
+  │ when done     off · d turns it on │  │ 14:21  infra          blocked, w… │
+  └───────────────────────────────────┘  │ 14:01  infra          blocked, w… │
+  ┌ limits ───────────────────────────┐  │ 12:31  mobile         blocked, w… │
+  │ message       ● mission folder,…  │  │ 11:28  web-dashboard  needs you,… │
+  │ daily cap     ██████ 7 of 20 used │  │ 11:08  web-dashboard  needs you,… │
+  │ quiet hours   22:00 → 08:00       │  │ 09:02  test           test notif… │
+  │ after sleep   one message per…    │  └───────────────────────────────────┘
+  └───────────────────────────────────┘
+                                          p  pause for 1 hour   t  send a test
+
+
+  tab  box   p  pause   t  test   1  watch   q  quit

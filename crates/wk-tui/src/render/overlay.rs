@@ -392,6 +392,47 @@ pub fn render_help(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMo
         ]));
     }
 
+    let muted = sty(
+        tokens::color::TEXT_MUTED,
+        Some(tokens::color::SURFACE),
+        mode,
+    );
+    // The global keys a row each when they fit; else as many rows of
+    // `key desc` pairs as the width needs.
+    if lines.len() + 2 + tokens::keys::GLOBAL.len() > usize::from(inner.height) {
+        let width = usize::from(inner.width).saturating_sub(2);
+        let mut rows: Vec<Line<'static>> = Vec::new();
+        let mut row: Vec<Span<'static>> = vec![Span::styled("  ", muted)];
+        let mut used = 0usize;
+        for (k, desc) in tokens::keys::GLOBAL {
+            let n = k.chars().count() + 1 + desc.chars().count() + 3;
+            if used > 0 && used + n > width {
+                rows.push(Line::from(std::mem::replace(
+                    &mut row,
+                    vec![Span::styled("  ", muted)],
+                )));
+                used = 0;
+            }
+            row.push(Span::styled(
+                k.to_string(),
+                muted.add_modifier(Modifier::BOLD),
+            ));
+            row.push(Span::styled(format!(" {desc}   "), muted));
+            used += n;
+        }
+        rows.push(Line::from(row));
+        if lines.len() + 2 + rows.len() <= usize::from(inner.height) {
+            lines.push(Line::default());
+        }
+        lines.push(Line::from(Span::styled(
+            "  Global keys",
+            sty(tokens::color::TEXT_DIM, Some(tokens::color::SURFACE), mode),
+        )));
+        lines.extend(rows);
+        Paragraph::new(lines).render(inner, buf);
+        render_help_bar(area, buf, mode);
+        return;
+    }
     lines.push(Line::default());
     lines.push(Line::from(Span::styled(
         "  Global keys",
@@ -420,7 +461,11 @@ pub fn render_help(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMo
     }
 
     Paragraph::new(lines).render(inner, buf);
+    render_help_bar(area, buf, mode);
+}
 
+/// Help's own key bar on the screen's last row.
+fn render_help_bar(area: Rect, buf: &mut Buffer, mode: ColorMode) {
     if area.height > 1 {
         let key_bar_area = Rect {
             x: area.x,

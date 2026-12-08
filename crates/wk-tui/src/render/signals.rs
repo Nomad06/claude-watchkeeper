@@ -629,7 +629,13 @@ fn scheduled_lines(
             sty(tokens::color::TEXT_DIM, None, mode),
         ))];
     }
+    // Too narrow for the reason (compact): the kind takes what is left.
     let why_w = usize::from(width).saturating_sub(6 + 14 + 16 + 3);
+    let kind_w = if why_w < 8 {
+        usize::from(width).saturating_sub(6 + 14 + 3)
+    } else {
+        16
+    };
     let lines = sig
         .scheduled
         .iter()
@@ -650,9 +656,16 @@ fn scheduled_lines(
                     pad_right(&r.folder, 15),
                     sty(tokens::color::TEXT, None, mode),
                 ),
-                Span::styled(pad_right(kind, 17), sty(tokens::color::TEXT, None, mode)),
                 Span::styled(
-                    truncate_chars(&why, why_w),
+                    pad_right(&truncate_chars(kind, kind_w), kind_w + 1),
+                    sty(tokens::color::TEXT, None, mode),
+                ),
+                Span::styled(
+                    if why_w < 8 {
+                        String::new()
+                    } else {
+                        truncate_chars(&why, why_w)
+                    },
                     sty(tokens::color::TEXT_DIM, None, mode),
                 ),
             ])
@@ -690,7 +703,13 @@ fn sent_lines(state: &AppState, width: u16, rows: usize, mode: ColorMode) -> Vec
     }
     let mut sorted: Vec<&SentItem> = sig.sent.iter().collect();
     sorted.sort_by_key(|r| std::cmp::Reverse(r.at));
-    let desc_w = usize::from(width).saturating_sub(6 + 14 + 10 + 3);
+    // Too narrow for the channels (compact): the words take their place.
+    let with_channels = usize::from(width) >= 6 + 14 + 16 + 10 + 3;
+    let desc_w = usize::from(width).saturating_sub(if with_channels {
+        6 + 14 + 10 + 3
+    } else {
+        6 + 14 + 2
+    });
     let lines = sorted
         .into_iter()
         .map(|r| {
@@ -738,9 +757,17 @@ fn sent_lines(state: &AppState, width: u16, rows: usize, mode: ColorMode) -> Vec
                 Span::styled(pad_right(&folder, 15), sty(col, None, mode)),
                 Span::styled(desc, sty(col, None, mode)),
                 Span::styled(answered, sty(tokens::color::DONE, None, mode)),
-                Span::raw(" ".repeat(pad + 1)),
+                Span::raw(if with_channels {
+                    " ".repeat(pad + 1)
+                } else {
+                    String::new()
+                }),
                 Span::styled(
-                    truncate_chars(&chs.join(" "), 10),
+                    if with_channels {
+                        truncate_chars(&chs.join(" "), 10)
+                    } else {
+                        String::new()
+                    },
                     sty(tokens::color::TEXT_DIM, None, mode),
                 ),
             ])

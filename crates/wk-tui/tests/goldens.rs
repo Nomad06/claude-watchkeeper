@@ -639,16 +639,21 @@ fn goldens_match_all_screens_and_widths() {
     let mut help = design_state();
     help.mode = InputMode::Help;
     check_golden("help-164x34", &help, 164, 34);
+    // M12: the screens M7 added, at the smallest compact size.
+    check_golden("help-80x24", &help, 80, 24);
 
     let mut signals = design_state();
     signals.tab = Tab::Signals;
     check_golden("06-signals-164x34", &signals, 164, 34);
+    check_golden("06-signals-80x24", &signals, 80, 24);
 
     let mut settings = design_state();
     settings.tab = Tab::Settings;
     settings.mode = InputMode::ValueEdit;
     settings.edit_draft = "10".into();
     check_golden("07-settings-164x34", &settings, 164, 34);
+    settings.mode = InputMode::Normal;
+    check_golden("07-settings-80x24", &settings, 80, 24);
 
     let empty = AppState::new(NOW, Some(0));
     check_golden("empty-164x34", &empty, 164, 34);
@@ -2582,4 +2587,36 @@ fn typing_shows_only_the_keys_that_work_while_typing() {
         );
         assert!(!bar.contains("quit") && !bar.contains("jump"), "{w}: {bar}");
     }
+}
+
+/// M12: at 80×24 Signals and Settings keep whole words: a column with no
+/// room for its words goes (the reason, the channels, the description)
+/// instead of showing a stub.
+#[test]
+fn compact_signals_and_settings_keep_whole_words() {
+    let mut st = design_state();
+    st.tab = Tab::Signals;
+    let text = screen_text(&st, 80, 24);
+    assert!(text.contains("first ping  "), "{text}");
+    assert!(text.contains("docs           needs you,"), "{text}");
+
+    st.tab = Tab::Settings;
+    let text = screen_text(&st, 80, 24);
+    let row = text.lines().find(|l| l.contains("stale_minutes")).unwrap();
+    let left: String = row.chars().take(46).collect();
+    assert!(!left.contains('…'), "{row}");
+    assert!(text.contains("stale_minutes      15"), "{text}");
+}
+
+/// M12: Help at 80×24 lists every global key (in rows of pairs when a row
+/// each doesn't fit).
+#[test]
+fn help_at_80x24_lists_every_global_key() {
+    let mut st = design_state();
+    st.mode = InputMode::Help;
+    let text = screen_text(&st, 80, 24);
+    for (k, desc) in tokens::keys::GLOBAL {
+        assert!(text.contains(&format!("{k} {desc}")), "{k} {desc}:\n{text}");
+    }
+    assert!(text.contains("mute pings for this session"), "{text}");
 }

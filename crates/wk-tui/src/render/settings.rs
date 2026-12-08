@@ -231,10 +231,13 @@ fn render_settings_list(state: &AppState, area: Rect, buf: &mut Buffer, mode: Co
                         s(tokens::color::TEXT, bg),
                     ));
                 }
-                spans.push(Span::styled(
-                    st.description.clone(),
-                    s(tokens::color::TEXT_DIM, bg),
-                ));
+                // Too narrow for a useful description (compact): none.
+                if usize::from(content_w) >= 3 + 19 + 16 + 12 {
+                    spans.push(Span::styled(
+                        st.description.clone(),
+                        s(tokens::color::TEXT_DIM, bg),
+                    ));
+                }
                 let mut line = Line::from(spans);
                 if selected && mode == ColorMode::NoColor {
                     line = Line::from(
