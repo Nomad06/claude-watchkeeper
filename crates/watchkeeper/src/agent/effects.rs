@@ -491,10 +491,7 @@ pub fn perform(cx: &EffectCtx, e: &Effect, now: i64) {
                     cx.native,
                     &cfg,
                     &p.channels,
-                    &p.msg,
-                    Some(&p.banner),
-                    p.jump(cx),
-                    Some(&p.slack(cx, now)),
+                    &p.outgoing(cx, &p.slack(cx, now)),
                 );
                 settle(cx, &p, &ok, now);
             }
@@ -568,10 +565,7 @@ pub fn perform_pings(cx: &EffectCtx, pings: &[Effect], now: i64) {
                 cx.native,
                 &cfg,
                 &p.channels,
-                &p.msg,
-                Some(&p.banner),
-                p.jump(cx),
-                Some(&p.slack(cx, now)),
+                &p.outgoing(cx, &p.slack(cx, now)),
             ),
         };
         settle(cx, p, &ok, now);
@@ -627,6 +621,16 @@ struct Ready {
 impl Ready {
     fn jump<'a>(&self, cx: &EffectCtx<'a>) -> Option<&'a BannerJump> {
         cx.banner_jump.filter(|_| self.can_jump)
+    }
+
+    /// What this ping sends on each channel.
+    fn outgoing<'a>(&'a self, cx: &EffectCtx<'a>, slack: &'a SlackPing<'a>) -> Outgoing<'a> {
+        Outgoing {
+            legacy: &self.msg,
+            banner: Some(&self.banner),
+            jump: self.jump(cx),
+            slack: Some(slack),
+        }
     }
 
     /// What Slack (app or webhook mode) needs to send this ping.
@@ -739,27 +743,39 @@ pub(crate) struct SlackPing<'a> {
     pub socket_live: bool,
 }
 
-/// Sends `channels`, routing macOS `Desktop` pings through `post_notification` + 2s `ack`
-/// with AppleScript fallback, and Slack through either app mode or legacy webhook mode.
-#[allow(clippy::too_many_arguments)]
+/// What one ping sends on each channel.
+pub(crate) struct Outgoing<'a> {
+    /// The words for AppleScript, `agent --once` and the Slack webhook.
+    pub legacy: &'a Message,
+    /// The banner for the Mac app or `notify-send`.
+    pub banner: Option<&'a Banner>,
+    /// A Linux banner's Jump button, when the session can jump (rule 3).
+    pub jump: Option<&'a BannerJump>,
+    /// What Slack needs: app mode, else the webhook with `legacy`'s words.
+    pub slack: Option<&'a SlackPing<'a>>,
+}
+
+/// Sends `channels` and returns the ones that took the ping. Desktop: on a
+/// Mac the app's banner (`post_notification`, 2 s ack) with the AppleScript
+/// fallback; on Linux a `notify-send` banner, with a Jump button when
+/// `out.jump` is given; with no deliverer (`agent --once`) the legacy words.
+/// Slack: app mode (a first message, or a reminder in the session's thread),
+/// else the webhook.
 pub(crate) fn send_channels(
     sc: &SendCtx,
     native: Option<&NativeDeliverer>,
     cfg: &Config,
     channels: &[Channel],
-    legacy: &Message,
-    banner: Option<&Banner>,
-    jump: Option<&BannerJump>,
-    slack_ping: Option<&SlackPing<'_>>,
+    out: &Outgoing,
 ) -> Vec<Channel> {
     channels
         .iter()
         .filter_map(|&ch| {
             let ok = match ch {
-                Channel::Desktop => send_desktop(sc, native, cfg, legacy, banner, jump),
-                Channel::Slack => match slack_ping {
+                Channel::Desktop => send_desktop(sc, native, cfg, out.legacy, out.banner, out.jump),
+                Channel::Slack => match out.slack {
                     Some(sp) => send_slack(sc, cfg, sp),
-                    None => notify::slack(sc, &legacy.slack),
+                    None => notify::slack(sc, &out.legacy.slack),
                 },
             };
             ok.then_some(ch)

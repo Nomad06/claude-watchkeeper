@@ -5,7 +5,7 @@
 //! and nothing sends input into a session.
 
 use super::core::{self, read_session};
-use super::effects::{record_send, send_ctx, EffectCtx, SlackPing};
+use super::effects::{record_send, send_ctx, EffectCtx, Outgoing, SlackPing};
 use super::fit;
 use super::slack;
 use super::AgentState;
@@ -1023,10 +1023,12 @@ fn notify_now_send(cx: &EffectCtx, c: &Claimed, now: i64) -> Out {
         cx.native,
         &cfg,
         &c.channels,
-        &msg,
-        Some(&banner),
-        super::effects::linux_jump(cx, &c.file),
-        Some(&sp),
+        &Outgoing {
+            legacy: &msg,
+            banner: Some(&banner),
+            jump: super::effects::linux_jump(cx, &c.file),
+            slack: Some(&sp),
+        },
     );
     if sent.is_empty() {
         let _ = ledger::release(root, &c.sid, c.stamp, key);
