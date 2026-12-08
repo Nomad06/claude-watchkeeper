@@ -316,11 +316,12 @@ const CURSOR: &str = "█";
 fn render_right_panel(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
     let cw = usize::from(area.width.saturating_sub(4));
     let s = |c| sty(c, None, mode);
-    let mut doc_lines: Vec<Line<'static>> = Vec::new();
+    // One group of rows per check, so a long list gives way whole checks.
+    let mut groups: Vec<(bool, Vec<Line<'static>>)> = Vec::new();
     let title_w = cw.saturating_sub(3);
     if !state.connected {
         // Information, not a control: the checks need the agent here.
-        doc_lines.push(Line::from(vec![
+        let mut g = vec![Line::from(vec![
             Span::styled(
                 "!  ",
                 s(tokens::color::NEEDS_YOU).add_modifier(Modifier::BOLD),
@@ -329,30 +330,42 @@ fn render_right_panel(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
                 wk_core::copy::DOCTOR_AGENT_DOWN_TITLE,
                 s(tokens::color::TEXT),
             ),
-        ]));
+        ])];
         for l in wrap_words(DOCTOR_IN_A_SHELL, title_w) {
-            doc_lines.push(Line::from(Span::styled(
+            g.push(Line::from(Span::styled(
                 format!("   {l}"),
                 s(tokens::color::TEXT_DIM),
             )));
         }
+        groups.push((true, g));
     }
     if state.doctor_checks.is_empty() {
         if state.key_works("r") {
-            doc_lines.push(Line::from(Span::styled(
-                "Press r to run doctor checks",
-                s(tokens::color::TEXT_DIM),
-            )));
+            groups.push((
+                false,
+                vec![Line::from(Span::styled(
+                    "Press r to run doctor checks",
+                    s(tokens::color::TEXT_DIM),
+                ))],
+            ));
         }
     } else {
         for c in &state.doctor_checks {
             if c.ok {
-                // `✓ title detail`, the detail dim on the same row.
-                doc_lines.push(Line::from(vec![
+                // `✓ title detail`, the detail dim on the same row while
+                // it fits whole.
+                let mut spans = vec![
                     Span::styled(pad_right(tokens::glyph::SENT, 3), s(tokens::color::DONE)),
                     Span::styled(c.title.clone(), s(tokens::color::TEXT)),
-                    Span::styled(format!(" {}", c.detail), s(tokens::color::TEXT_DIM)),
-                ]));
+                ];
+                let n = c.title.chars().count() + 1 + c.detail.chars().count();
+                if n <= title_w || c.title.chars().count() >= title_w {
+                    spans.push(Span::styled(
+                        format!(" {}", c.detail),
+                        s(tokens::color::TEXT_DIM),
+                    ));
+                }
+                groups.push((false, vec![Line::from(spans)]));
                 continue;
             }
             // `! title` in the level's colour, the detail wrapped below.
@@ -361,22 +374,23 @@ fn render_right_panel(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
             } else {
                 tokens::color::NEEDS_YOU
             };
-            doc_lines.push(Line::from(vec![
+            let mut g = vec![Line::from(vec![
                 Span::styled("!  ", s(col).add_modifier(Modifier::BOLD)),
                 Span::styled(c.title.clone(), s(col)),
-            ]));
+            ])];
             if !c.detail.is_empty() {
                 for l in wrap_words(&c.detail, title_w) {
-                    doc_lines.push(Line::from(Span::styled(
+                    g.push(Line::from(Span::styled(
                         format!("   {l}"),
                         s(tokens::color::TEXT_DIM),
                     )));
                 }
             }
+            groups.push((true, g));
         }
     }
-    if doc_lines.is_empty() {
-        doc_lines.push(Line::default());
+    if groups.is_empty() {
+        groups.push((false, vec![Line::default()]));
     }
 
     let sess_files = state
@@ -388,6 +402,14 @@ fn render_right_panel(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
         .unwrap_or(0);
     let plural = |n: u64, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     let label = |t: &str| Span::styled(pad_right(t, 11), s(tokens::color::TEXT_DIM));
+    // A note needs room for more than a letter, or it goes.
+    let note_room = cw.saturating_sub(11 + 13) >= 8;
+    let note = |t: String| {
+        Span::styled(
+            if note_room { t } else { String::new() },
+            s(tokens::color::TEXT_MUTED),
+        )
+    };
     let data_lines = vec![
         Line::from(vec![
             label("sessions"),
@@ -395,13 +417,10 @@ fn render_right_panel(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
                 pad_right(&plural(sess_files, "file", "files"), 13),
                 s(tokens::color::TEXT),
             ),
-            Span::styled(
-                format!(
-                    "deleted after {}",
-                    plural(wk_core::sessions::SESSION_FILE_DAYS, "day", "days")
-                ),
-                s(tokens::color::TEXT_MUTED),
-            ),
+            note(format!(
+                "deleted after {}",
+                plural(wk_core::sessions::SESSION_FILE_DAYS, "day", "days")
+            )),
         ]),
         Line::from(vec![
             label("logbook"),
@@ -409,10 +428,10 @@ fn render_right_panel(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
                 pad_right(&plural(state.data_stats.days_logged, "day", "days"), 13),
                 s(tokens::color::TEXT),
             ),
-            Span::styled(
-                format!("kept {}", plural(state.logbook_days, "day", "days")),
-                s(tokens::color::TEXT_MUTED),
-            ),
+            note(format!(
+                "kept {}",
+                plural(state.logbook_days, "day", "days")
+            )),
         ]),
         Line::from(vec![
             label("network"),
@@ -426,9 +445,39 @@ fn render_right_panel(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
     // The doctor's rows shrink first ("··· N more") so the data box and
     // the chips keep their place.
     let data_h = data_lines.len() as u16 + 2;
-    let room = area.height.saturating_sub(data_h + 1 + 2 + 2);
-    let doc_rows = doc_lines.len().min(usize::from(room).max(1));
-    let doc_lines = fit_rows(doc_lines, doc_rows, mode);
+    let room = usize::from(area.height.saturating_sub(data_h + 1 + 2 + 2)).max(1);
+    let total: usize = groups.iter().map(|g| g.1.len()).sum();
+    let doc_lines: Vec<Line<'static>> = if total <= room {
+        groups.into_iter().flat_map(|g| g.1).collect()
+    } else {
+        // Problems first, then whole checks while they fit under a
+        // "··· N more" row.
+        let mut groups: Vec<Vec<Line<'static>>> = groups
+            .iter()
+            .filter(|g| g.0)
+            .chain(groups.iter().filter(|g| !g.0))
+            .map(|g| g.1.clone())
+            .collect();
+        let mut out = Vec::new();
+        let mut shown = 0;
+        for g in &groups {
+            if out.len() + g.len() + 1 > room {
+                break;
+            }
+            out.extend(g.iter().cloned());
+            shown += 1;
+        }
+        if shown == 0 {
+            fit_rows(std::mem::take(&mut groups).concat(), room, mode)
+        } else {
+            out.push(Line::from(Span::styled(
+                format!("··· {} more", groups.len() - shown),
+                s(tokens::color::TEXT_FAINT),
+            )));
+            out
+        }
+    };
+    let doc_rows = doc_lines.len();
     let rects = stack(
         Rect {
             height: area.height.saturating_sub(2),

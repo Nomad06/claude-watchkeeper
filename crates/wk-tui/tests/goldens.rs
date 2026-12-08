@@ -2606,6 +2606,18 @@ fn compact_signals_and_settings_keep_whole_words() {
     let left: String = row.chars().take(46).collect();
     assert!(!left.contains('…'), "{row}");
     assert!(text.contains("stale_minutes      15"), "{text}");
+    // The data notes go rather than show a letter; a check's detail goes
+    // rather than end mid-word; the doctor gives way whole checks.
+    let data = text
+        .lines()
+        .find(|l| l.contains("sessions   8 files"))
+        .unwrap();
+    assert!(!data.contains('…'), "{data}");
+    assert!(!text.contains("allo…"), "{text}");
+    // Short of room, the check that needs you comes first and whole.
+    assert!(text.contains("!  2 sessions started"), "{text}");
+    assert!(text.contains("they show up fully"), "{text}");
+    assert!(text.contains("··· "), "{text}");
 }
 
 /// M12: Help at 80×24 lists every global key (in rows of pairs when a row
