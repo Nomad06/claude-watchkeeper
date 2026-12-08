@@ -142,6 +142,13 @@ pub struct AppState {
     preview_seen: Option<ReplyKey>,
     preview_asked: Option<ReplyKey>,
     detail_asked: Option<ReplyKey>,
+    /// The agent's last `open_in_new_tab` check per logbook entry.
+    new_tab_ok: BTreeMap<String, bool>,
+    /// Which entry was asked, and in which generation of the sessions.
+    new_tab_asked: Option<(String, u64)>,
+    /// Goes up when the sessions or the shown day change, so the check of
+    /// the selected entry is asked again (a session may start or end).
+    new_tab_gen: u64,
 }
 
 /// A session and the `last_reply_at` its loaded data belongs to.
@@ -204,6 +211,9 @@ impl AppState {
             preview_seen: None,
             preview_asked: None,
             detail_asked: None,
+            new_tab_ok: BTreeMap::new(),
+            new_tab_asked: None,
+            new_tab_gen: 0,
         }
     }
 
@@ -226,6 +236,9 @@ impl AppState {
             self.detail_asked = Some(want);
             return vec![SourceCmd::LoadDetail(s.sid.clone())];
         }
+        if self.tab == Tab::Logbook {
+            return self.new_tab_load();
+        }
         if self.tab != Tab::Watch || width < crate::tokens::layout::FULL_TABLE_MIN_COLS {
             return Vec::new();
         }
@@ -247,6 +260,24 @@ impl AppState {
         vec![SourceCmd::LoadPreview(s.sid)]
     }
 
+    /// The selected entry's new-tab check, once per generation, while the
+    /// agent is there to answer it.
+    fn new_tab_load(&mut self) -> Vec<SourceCmd> {
+        if !self.connected {
+            return Vec::new();
+        }
+        let Some(e) = self.selected_logbook_entry() else {
+            return Vec::new();
+        };
+        let want = (e.sid, self.new_tab_gen);
+        if self.new_tab_asked.as_ref() == Some(&want) {
+            return Vec::new();
+        }
+        let sid = want.0.clone();
+        self.new_tab_asked = Some(want);
+        vec![SourceCmd::CheckNewTab(sid)]
+    }
+
     /// The footer of `s`'s last reply, only when the transcript's last reply
     /// is the one the session list shows (same `last_reply_at`).
     pub fn preview_footer(&self, s: &SessionItem) -> Option<String> {
@@ -265,10 +296,12 @@ impl AppState {
         match ev {
             SourceEvent::Snapshot(data) => {
                 self.data = data;
+                self.new_tab_gen += 1;
                 self.clamp_selections();
             }
             SourceEvent::Sessions(s) => {
                 self.data.sessions = s;
+                self.new_tab_gen += 1;
                 self.clamp_selections();
             }
             SourceEvent::Signals(sig) => {
@@ -278,6 +311,10 @@ impl AppState {
                 self.data.problems = probs;
             }
             SourceEvent::Connected(ok) => {
+                if ok != self.connected {
+                    self.new_tab_ok.clear();
+                    self.new_tab_gen += 1;
+                }
                 self.connected = ok;
             }
             SourceEvent::Detail {
@@ -316,6 +353,7 @@ impl AppState {
                 self.logbook_path = path;
                 self.logbook_days = days_kept;
                 self.logbook_after = after_min;
+                self.new_tab_gen += 1;
                 self.clamp_selections();
             }
             SourceEvent::Settings(list) => {
@@ -338,6 +376,9 @@ impl AppState {
             }
             // The event loop copies (it owns the clipboard).
             SourceEvent::Copy { .. } => {}
+            SourceEvent::NewTabCheck { sid, ok } => {
+                self.new_tab_ok.insert(sid, ok);
+            }
             SourceEvent::ConfigError { key, message } => {
                 self.edit_error = Some(format!("{key}: {message}"));
                 self.toast = Some((message, true));
@@ -574,8 +615,14 @@ impl AppState {
             (Tab::Watch, "n") => self.can_jump_longest(),
             (Tab::Watch, "a") => self.can_copy_attach(),
             (Tab::Watch, "o" | "y" | "m") => self.selected_session().is_some(),
-            // A new tab needs the agent; without it, `y` copies the command.
-            (Tab::Logbook, "↵") => self.connected && self.selected_logbook_entry().is_some(),
+            // A new tab needs the agent, and its check for this entry
+            // (`unsupported` terminal, `running` session); `y` copies.
+            (Tab::Logbook, "↵") => {
+                self.connected
+                    && self
+                        .selected_logbook_entry()
+                        .is_some_and(|e| self.new_tab_ok.get(&e.sid) == Some(&true))
+            }
             (Tab::Logbook, "y") => self.selected_logbook_entry().is_some(),
             // The day's file exists once it has an entry.
             (Tab::Logbook, "o") => {
@@ -1455,6 +1502,43 @@ mod tests {
         assert!(st.notify_done());
     }
 
+    /// I3 (rule 3): `↵ resume in a new tab` shows only when the agent's
+    /// `open_in_new_tab` check says it would work for that entry; the
+    /// answer is kept per entry and asked again when the sessions change.
+    #[test]
+    fn new_tab_follows_the_agents_check() {
+        let mut st = sample_state();
+        st.handle_key(key(KeyCode::Char('2')));
+        let sid = st.selected_logbook_entry().unwrap().sid;
+        assert!(!st.key_works("↵"));
+        assert!(st.handle_key(key(KeyCode::Enter)).is_empty());
+        assert_eq!(st.loads(164), vec![SourceCmd::CheckNewTab(sid.clone())]);
+        assert!(st.loads(164).is_empty(), "asked once");
+        st.apply_source(SourceEvent::NewTabCheck {
+            sid: sid.clone(),
+            ok: false,
+        });
+        assert!(!st.key_works("↵"));
+        st.apply_source(SourceEvent::NewTabCheck {
+            sid: sid.clone(),
+            ok: true,
+        });
+        assert!(st.key_works("↵"));
+        assert!(matches!(
+            st.handle_key(key(KeyCode::Enter))[..],
+            [Action::Source(SourceCmd::ResumeInNewTab { .. })]
+        ));
+        // The sessions changed: ask again, keeping the last answer meanwhile.
+        let sessions = st.data.sessions.clone();
+        st.apply_source(SourceEvent::Sessions(sessions));
+        assert!(st.key_works("↵"));
+        assert_eq!(st.loads(164), vec![SourceCmd::CheckNewTab(sid)]);
+        // No agent: nothing to ask, nothing shown.
+        st.apply_source(SourceEvent::Connected(false));
+        assert!(!st.key_works("↵"));
+        assert!(st.loads(164).is_empty());
+    }
+
     /// M14: `↵` on a value that didn't change writes nothing (it would pin
     /// a default into the config file).
     #[test]
@@ -1647,6 +1731,8 @@ mod tests {
     fn logbook_keys_work_only_when_they_can() {
         let mut st = sample_state();
         st.handle_key(key(KeyCode::Char('2')));
+        let sid = st.selected_logbook_entry().unwrap().sid;
+        st.apply_source(SourceEvent::NewTabCheck { sid, ok: true });
         assert!(st.key_works("↵") && st.key_works("y") && st.key_works("o"));
         // Without the agent there is no new tab to open.
         st.connected = false;
@@ -1909,6 +1995,10 @@ mod tests {
 
         // Logbook tab
         st.handle_key(key(KeyCode::Char('2')));
+        st.apply_source(SourceEvent::NewTabCheck {
+            sid: "6f1c".into(),
+            ok: true,
+        });
         assert_eq!(
             st.handle_key(key(KeyCode::Enter)),
             vec![Action::Source(SourceCmd::ResumeInNewTab {

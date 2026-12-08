@@ -65,6 +65,11 @@ pub enum SourceEvent {
         key: String,
         message: String,
     },
+    /// The answer to `CheckNewTab`.
+    NewTabCheck {
+        sid: String,
+        ok: bool,
+    },
     /// Copy `text` on the UI thread (the event loop owns the clipboard and
     /// the terminal), then say "Copied {label}".
     Copy {
@@ -97,6 +102,8 @@ pub enum SourceCmd {
         sid: String,
         resume_cmd: String,
     },
+    /// Would `ResumeInNewTab` work for `sid`? (`open_in_new_tab` with `check`.)
+    CheckNewTab(String),
     TestNotify {
         channel: String,
     },
@@ -509,6 +516,11 @@ fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
                 Answer::None => feedback(tx, AGENT_UNREACHABLE, true),
             }
         }
+        SourceCmd::CheckNewTab(sid) => {
+            let req = json!({"op": "open_in_new_tab", "id": 47, "sid": sid, "check": true});
+            let ok = matches!(ask(root, &req, AGENT_BUDGET), Answer::Ok(_));
+            let _ = tx.send(SourceEvent::NewTabCheck { sid, ok });
+        }
         SourceCmd::TestNotify { channel } => {
             let req = json!({"op": "test_notify", "id": 44, "channel": channel});
             match ask(root, &req, ACTION_BUDGET) {
@@ -776,6 +788,38 @@ mod tests {
             SourceEvent::ActionFeedback { message, is_error } => Some((message.clone(), *is_error)),
             _ => None,
         })
+    }
+
+    /// I3: the new-tab check asks `open_in_new_tab` with `check: true` (it
+    /// runs nothing) and passes on whether it would work.
+    #[test]
+    fn the_new_tab_check_runs_nothing() {
+        let t = crate::testutil::TempRoot::new();
+        let agent = crate::testutil::FakeAgent::start(t.path(), |req| {
+            let ok = req["sid"] == "s-ok";
+            Some(if ok {
+                json!({"id": req["id"], "ok": true, "method": "tmux"})
+            } else {
+                json!({"id": req["id"], "ok": false, "error": "unsupported"})
+            })
+        });
+        let check = |sid: &str| {
+            events_of(t.path(), SourceCmd::CheckNewTab(sid.into()))
+                .into_iter()
+                .find_map(|e| match e {
+                    SourceEvent::NewTabCheck { sid, ok } => Some((sid, ok)),
+                    _ => None,
+                })
+        };
+        assert_eq!(check("s-ok"), Some(("s-ok".into(), true)));
+        assert_eq!(check("s-no"), Some(("s-no".into(), false)));
+        for r in agent.requests() {
+            assert_eq!(r["op"], "open_in_new_tab");
+            assert_eq!(r["check"], true, "{r}");
+        }
+        drop(agent);
+        let _ = std::fs::remove_file(client::sock_path(t.path()));
+        assert_eq!(check("s-ok"), Some(("s-ok".into(), false)));
     }
 
     /// M2: an agent's error code reads as plain words, its message is kept,

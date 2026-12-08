@@ -415,6 +415,11 @@ fn design_state() -> AppState {
     });
     st.logbook_path = "~/.claude/watchkeeper/logbook/2026-12-04.md".into();
     st.logbook_entries = design_logbook();
+    // The agent's check: the selected entry can resume in a new tab.
+    st.apply_source(SourceEvent::NewTabCheck {
+        sid: st.logbook_entries[0].sid.clone(),
+        ok: true,
+    });
     // Entries per day, 21 Nov .. 4 Dec: the template's bar heights.
     let counts = [0, 0, 4, 6, 3, 7, 5, 0, 1, 6, 8, 5, 7, 6];
     st.logbook_range = counts
@@ -1782,6 +1787,22 @@ fn channel_rows_follow_the_agents_order() {
             .unwrap()
     };
     assert!(row("Slack") < row("Mac"), "{text}");
+}
+
+/// I3 (rule 3): without the agent's yes for this entry, no `↵ resume in a
+/// new tab` (chip or bar); `y` stays.
+#[test]
+fn new_tab_shows_only_where_the_check_said_yes() {
+    let mut st = design_state();
+    st.tab = Tab::Logbook;
+    let sid = st.logbook_entries[0].sid.clone();
+    st.apply_source(SourceEvent::NewTabCheck { sid, ok: false });
+    for (w, h) in [(164, 34), (100, 30)] {
+        let text = screen_text(&st, w, h);
+        assert!(!text.contains("resume in a new tab"), "{w}x{h}:\n{text}");
+        assert!(!text.contains("↵  resume"), "{w}x{h}:\n{text}");
+        assert!(text.contains("y  copy resume"), "{w}x{h}:\n{text}");
+    }
 }
 
 /// I10: the data box counts the days the logbook holds, not its files
