@@ -1,6 +1,6 @@
 //! Command palette (`04-command-palette.png`) and `?` Help modal overlays.
 
-use super::{fill_rect, pad_right, render_key_bar, sty, truncate_chars};
+use super::{fill_rect, pad_left, pad_right, render_key_bar, sty, truncate_chars};
 use crate::state::{AppState, Tab};
 use crate::tokens::{self, ColorMode};
 use ratatui::{
@@ -73,9 +73,60 @@ fn modal_block(mode: ColorMode) -> Block<'static> {
         .style(Style::default().bg(tokens::color::SURFACE.to_ratatui(mode)))
 }
 
+/// Rows of the palette list, in screen order.
+enum PaletteRow {
+    Group(&'static str),
+    Item(usize),
+    More(usize),
+    Gap,
+}
+
+fn palette_rows(entries: &[crate::state::PaletteEntry], more_sessions: usize) -> Vec<PaletteRow> {
+    let mut flat = Vec::new();
+    let mut last_g = "";
+    for (idx, e) in entries.iter().enumerate() {
+        if e.group != last_g {
+            if !last_g.is_empty() {
+                if last_g == "sessions · jump" && more_sessions > 0 {
+                    flat.push(PaletteRow::More(more_sessions));
+                }
+                flat.push(PaletteRow::Gap);
+            }
+            flat.push(PaletteRow::Group(e.group));
+            last_g = e.group;
+        }
+        flat.push(PaletteRow::Item(idx));
+    }
+    if last_g == "sessions · jump" && more_sessions > 0 {
+        flat.push(PaletteRow::More(more_sessions));
+    }
+    flat
+}
+
+/// `04-command-palette`: 102 columns wide, under the stats row, as tall as
+/// its rows. Sessions use the grid 2ch ▶ · 2ch state · 14ch folder · mission ·
+/// 6ch age · 2ch ↵; actions 2ch · label · 6ch key; closed rows 2ch · 14ch
+/// folder · mission · 15ch times. One column of padding inside the border.
 pub fn render_palette(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
     dim_backdrop(area, buf, mode);
-    let modal = centered_modal(area, 102, 26);
+    let entries = state.palette_items();
+    let flat = palette_rows(&entries, state.palette_more_sessions());
+
+    // Border, prompt and rule, then the list.
+    let want = u16::try_from(flat.len() + 4).unwrap_or(u16::MAX);
+    let avail = area.height.saturating_sub(1);
+    let h = want.min(avail);
+    let w = area
+        .width
+        .saturating_sub(6)
+        .min(102)
+        .max(36.min(area.width));
+    let modal = Rect {
+        x: area.x + area.width.saturating_sub(w) / 2,
+        y: area.y + 2.min(avail.saturating_sub(h)),
+        width: w,
+        height: h,
+    };
     fill_rect(
         buf,
         modal,
@@ -85,189 +136,8 @@ pub fn render_palette(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
     let inner = block.inner(modal);
     block.render(modal, buf);
 
-    if inner.height < 4 {
-        return;
-    }
-
-    let entries = state.palette_items();
-    let count_txt = format!("{} results ", state.palette_result_count());
-    let prompt_rect = Rect {
-        x: inner.x,
-        y: inner.y,
-        width: inner.width,
-        height: 1,
-    };
-    let rule_rect = Rect {
-        x: inner.x,
-        y: inner.y + 1,
-        width: inner.width,
-        height: 1,
-    };
-    let list_rect = Rect {
-        x: inner.x,
-        y: inner.y + 2,
-        width: inner.width,
-        height: inner.height.saturating_sub(2),
-    };
-
-    let q_display = if state.palette_query.is_empty() {
-        "▌ type a command or a session".to_string()
-    } else {
-        format!("{}▌", state.palette_query)
-    };
-    let q_col = if state.palette_query.is_empty() {
-        tokens::color::TEXT_DIM
-    } else {
-        tokens::color::TEXT
-    };
-    let gap = usize::from(prompt_rect.width)
-        .saturating_sub(3 + q_display.chars().count() + count_txt.chars().count());
-    Paragraph::new(Line::from(vec![
-        Span::styled(
-            " : ",
-            sty(tokens::color::ACCENT, Some(tokens::color::SURFACE), mode)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(q_display, sty(q_col, Some(tokens::color::SURFACE), mode)),
-        Span::styled(
-            " ".repeat(gap),
-            Style::default().bg(tokens::color::SURFACE.to_ratatui(mode)),
-        ),
-        Span::styled(
-            count_txt,
-            sty(tokens::color::TEXT_DIM, Some(tokens::color::SURFACE), mode),
-        ),
-    ]))
-    .render(prompt_rect, buf);
-
-    Paragraph::new(Line::from(Span::styled(
-        tokens::glyph::RULE.repeat(usize::from(rule_rect.width)),
-        sty(tokens::color::BORDER, Some(tokens::color::SURFACE), mode),
-    )))
-    .render(rule_rect, buf);
-
-    enum Row {
-        Group(&'static str),
-        Item(usize),
-        More(usize),
-        Gap,
-    }
-    let more_sessions = state.palette_more_sessions();
-    let mut flat = Vec::new();
-    let mut last_g = "";
-    for (idx, e) in entries.iter().enumerate() {
-        if e.group != last_g {
-            if !last_g.is_empty() {
-                if last_g == "sessions · jump" && more_sessions > 0 {
-                    flat.push(Row::More(more_sessions));
-                }
-                flat.push(Row::Gap);
-            }
-            flat.push(Row::Group(e.group));
-            last_g = e.group;
-        }
-        flat.push(Row::Item(idx));
-    }
-    if last_g == "sessions · jump" && more_sessions > 0 {
-        flat.push(Row::More(more_sessions));
-    }
-
-    let vis = usize::from(list_rect.height);
-    let sel_flat = flat
-        .iter()
-        .position(|r| matches!(r, Row::Item(i) if *i == state.palette_selected))
-        .unwrap_or(0);
-    let offset = if sel_flat >= vis {
-        sel_flat + 1 - vis
-    } else {
-        0
-    };
-
-    let iw = usize::from(list_rect.width);
-    for (dy, r) in flat.iter().skip(offset).take(vis).enumerate() {
-        let row_rect = Rect {
-            x: list_rect.x,
-            y: list_rect.y + dy as u16,
-            width: list_rect.width,
-            height: 1,
-        };
-        match *r {
-            Row::Gap => {}
-            Row::More(n) => {
-                Paragraph::new(Line::from(Span::styled(
-                    format!(" ··· {n} more sessions"),
-                    sty(tokens::color::TEXT_DIM, Some(tokens::color::SURFACE), mode),
-                )))
-                .render(row_rect, buf);
-            }
-            Row::Group(g) => {
-                Paragraph::new(Line::from(Span::styled(
-                    format!(" {g}"),
-                    sty(tokens::color::TEXT_DIM, Some(tokens::color::SURFACE), mode),
-                )))
-                .render(row_rect, buf);
-            }
-            Row::Item(idx) => {
-                let e = &entries[idx];
-                let selected = idx == state.palette_selected;
-                let bg = if selected {
-                    Some(tokens::color::SELECTION)
-                } else {
-                    Some(tokens::color::SURFACE)
-                };
-                if selected {
-                    let s = match mode {
-                        ColorMode::NoColor => Style::default().add_modifier(Modifier::REVERSED),
-                        _ => Style::default().bg(tokens::color::SELECTION.to_ratatui(mode)),
-                    };
-                    fill_rect(buf, row_rect, s);
-                }
-                let mark = if selected {
-                    format!(" {} ", tokens::glyph::SELECTED)
-                } else {
-                    "   ".to_string()
-                };
-                let state_span = match e.state {
-                    Some(st) => Span::styled(format!("{} ", st.glyph()), sty(st.color(), bg, mode)),
-                    None => Span::styled("  ", sty(tokens::color::TEXT, bg, mode)),
-                };
-                let right = format!(" {} ", e.right);
-                let right_w = right.chars().count();
-                let mut left_spans = vec![
-                    Span::styled(mark, sty(tokens::color::ACCENT, bg, mode)),
-                    state_span,
-                ];
-                let body_max = iw.saturating_sub(6 + right_w);
-                if e.detail.is_empty() {
-                    left_spans.push(Span::styled(
-                        pad_right(&truncate_chars(&e.label, body_max), body_max),
-                        sty(tokens::color::TEXT, bg, mode),
-                    ));
-                } else {
-                    let lw = 16usize.min(body_max / 2);
-                    let dw = body_max.saturating_sub(lw + 1);
-                    left_spans.push(Span::styled(
-                        pad_right(&e.label, lw),
-                        sty(tokens::color::TEXT, bg, mode).add_modifier(Modifier::BOLD),
-                    ));
-                    left_spans.push(Span::raw(" "));
-                    left_spans.push(Span::styled(
-                        pad_right(&truncate_chars(&e.detail, dw), dw),
-                        sty(tokens::color::TEXT_MUTED, bg, mode),
-                    ));
-                }
-                left_spans.push(Span::styled(right, sty(tokens::color::TEXT_DIM, bg, mode)));
-                if selected && mode == ColorMode::NoColor {
-                    left_spans = left_spans
-                        .into_iter()
-                        .map(|sp| {
-                            Span::styled(sp.content, sp.style.add_modifier(Modifier::REVERSED))
-                        })
-                        .collect();
-                }
-                Paragraph::new(Line::from(left_spans)).render(row_rect, buf);
-            }
-        }
+    if inner.height >= 3 {
+        render_palette_body(state, &entries, &flat, inner, buf, mode);
     }
 
     if area.height > 1 {
@@ -288,6 +158,179 @@ pub fn render_palette(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
             buf,
             mode,
         );
+    }
+}
+
+fn render_palette_body(
+    state: &AppState,
+    entries: &[crate::state::PaletteEntry],
+    flat: &[PaletteRow],
+    inner: Rect,
+    buf: &mut Buffer,
+    mode: ColorMode,
+) {
+    use crate::state::PaletteKind;
+    let surface = Some(tokens::color::SURFACE);
+    let row_at = |dy: u16| Rect {
+        x: inner.x,
+        y: inner.y + dy,
+        width: inner.width,
+        height: 1,
+    };
+
+    // Prompt: ":", the accent input bar, the query or its placeholder, the count.
+    let count_txt = format!("{} results ", state.palette_result_count());
+    let (q_text, q_col) = if state.palette_query.is_empty() {
+        (
+            "type a command or a session".to_string(),
+            tokens::color::TEXT_DIM,
+        )
+    } else {
+        (state.palette_query.clone(), tokens::color::TEXT)
+    };
+    let gap = usize::from(inner.width)
+        .saturating_sub(4 + q_text.chars().count() + count_txt.chars().count());
+    Paragraph::new(Line::from(vec![
+        Span::styled(
+            " : ",
+            sty(tokens::color::ACCENT, surface, mode).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled("▌", sty(tokens::color::ACCENT, surface, mode)),
+        Span::styled(q_text, sty(q_col, surface, mode)),
+        Span::styled(" ".repeat(gap), sty(tokens::color::TEXT, surface, mode)),
+        Span::styled(count_txt, sty(tokens::color::TEXT_DIM, surface, mode)),
+    ]))
+    .render(row_at(0), buf);
+
+    Paragraph::new(Line::from(Span::styled(
+        tokens::glyph::RULE.repeat(usize::from(inner.width)),
+        sty(tokens::color::BORDER, surface, mode),
+    )))
+    .render(row_at(1), buf);
+
+    let vis = usize::from(inner.height.saturating_sub(2));
+    let sel_flat = flat
+        .iter()
+        .position(|r| matches!(r, PaletteRow::Item(i) if *i == state.palette_selected))
+        .unwrap_or(0);
+    let offset = (sel_flat + 1).saturating_sub(vis);
+
+    let iw = usize::from(inner.width);
+    for (dy, r) in flat.iter().skip(offset).take(vis).enumerate() {
+        let row_rect = row_at(2 + dy as u16);
+        match *r {
+            PaletteRow::Gap => {}
+            PaletteRow::More(n) => {
+                Paragraph::new(Line::from(Span::styled(
+                    format!(" ··· {n} more sessions"),
+                    sty(tokens::color::TEXT_FAINT, surface, mode),
+                )))
+                .render(row_rect, buf);
+            }
+            PaletteRow::Group(g) => {
+                Paragraph::new(Line::from(Span::styled(
+                    format!(" {g}"),
+                    sty(tokens::color::TEXT_DIM, surface, mode),
+                )))
+                .render(row_rect, buf);
+            }
+            PaletteRow::Item(idx) => {
+                let e = &entries[idx];
+                let selected = idx == state.palette_selected;
+                let bg = Some(if selected {
+                    tokens::color::SELECTION
+                } else {
+                    tokens::color::SURFACE
+                });
+                if selected {
+                    fill_rect(buf, row_rect, sty(tokens::color::TEXT, bg, mode));
+                }
+                let plain = |s: String, c: tokens::ColorToken| Span::styled(s, sty(c, bg, mode));
+                let mark = if selected {
+                    format!("{} ", tokens::glyph::SELECTED)
+                } else {
+                    "  ".to_string()
+                };
+                let mut spans = vec![
+                    plain(" ".into(), tokens::color::TEXT),
+                    plain(mark, tokens::color::ACCENT),
+                    plain(" ".into(), tokens::color::TEXT),
+                ];
+                let folder = |s: &str| {
+                    let st = sty(tokens::color::TEXT, bg, mode);
+                    let st = if selected {
+                        st.add_modifier(Modifier::BOLD)
+                    } else {
+                        st
+                    };
+                    Span::styled(pad_right(s, 14), st)
+                };
+                match e.kind {
+                    PaletteKind::SessionJump(_) => {
+                        let mission_w = iw.saturating_sub(33);
+                        let (glyph, gcol) = e
+                            .state
+                            .map(|k| (k.glyph(), k.color()))
+                            .unwrap_or((" ", tokens::color::TEXT));
+                        spans.push(plain(pad_right(glyph, 2), gcol));
+                        spans.push(plain(" ".into(), tokens::color::TEXT));
+                        spans.push(folder(&e.label));
+                        spans.push(plain(" ".into(), tokens::color::TEXT));
+                        let prefix = if e.permission { "permission? " } else { "" };
+                        let pre = truncate_chars(prefix, mission_w);
+                        let rest = mission_w.saturating_sub(pre.chars().count());
+                        spans.push(plain(pre, tokens::color::NEEDS_YOU));
+                        spans.push(plain(pad_right(&e.detail, rest), tokens::color::TEXT));
+                        spans.push(plain(" ".into(), tokens::color::TEXT));
+                        let age_col = if e.stale {
+                            tokens::color::STALE
+                        } else {
+                            tokens::color::TEXT_MUTED
+                        };
+                        spans.push(plain(pad_right(&e.right, 6), age_col));
+                        spans.push(plain(" ".into(), tokens::color::TEXT));
+                        let enter = if selected { "↵" } else { "" };
+                        spans.push(plain(pad_right(enter, 2), tokens::color::ACCENT));
+                    }
+                    PaletteKind::CopyResume(_) => {
+                        let mission_w = iw.saturating_sub(36);
+                        spans.push(folder(&e.label));
+                        spans.push(plain(" ".into(), tokens::color::TEXT));
+                        spans.push(plain(pad_right(&e.detail, mission_w), tokens::color::TEXT));
+                        spans.push(plain(" ".into(), tokens::color::TEXT));
+                        spans.push(plain(pad_left(&e.right, 15), tokens::color::TEXT_DIM));
+                    }
+                    _ => {
+                        let label_w = iw.saturating_sub(12);
+                        let label = truncate_chars(&e.label, label_w);
+                        let used = label.chars().count();
+                        spans.push(plain(label, tokens::color::TEXT));
+                        let detail = if e.detail.is_empty() || used + 1 >= label_w {
+                            String::new()
+                        } else {
+                            truncate_chars(&format!(" {}", e.detail), label_w - used)
+                        };
+                        let used = used + detail.chars().count();
+                        spans.push(plain(detail, tokens::color::TEXT_DIM));
+                        spans.push(plain(
+                            " ".repeat(label_w.saturating_sub(used)),
+                            tokens::color::TEXT,
+                        ));
+                        spans.push(plain(" ".into(), tokens::color::TEXT));
+                        spans.push(plain(pad_left(&e.right, 6), tokens::color::TEXT_MUTED));
+                    }
+                }
+                if selected && mode == ColorMode::NoColor {
+                    spans = spans
+                        .into_iter()
+                        .map(|sp| {
+                            Span::styled(sp.content, sp.style.add_modifier(Modifier::REVERSED))
+                        })
+                        .collect();
+                }
+                Paragraph::new(Line::from(spans)).render(row_rect, buf);
+            }
+        }
     }
 }
 

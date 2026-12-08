@@ -1993,3 +1993,63 @@ fn logbook_resume_shows_the_short_session_id() {
         "{text}"
     );
 }
+
+#[test]
+fn palette_follows_the_design_grid() {
+    use ratatui::style::Modifier;
+    let mut st = design_state();
+    st.mode = InputMode::Palette;
+    let buf = render_to_buffer(&st, 164, 34, ColorMode::TrueColor);
+    let sym = |x: u16, y: u16| buf.cell((x, y)).unwrap().symbol().to_string();
+    let cell = |x: u16, y: u16| buf.cell((x, y)).unwrap().clone();
+
+    // The box is 102 wide, starts under the stats row and is as tall as its rows.
+    let (px, py) = find_cell(&buf, "type a command or a session");
+    let left = px - 5;
+    assert_eq!((left, py - 1), (31, 2));
+    assert_eq!(sym(left, py - 1), "┌");
+    assert_eq!(sym(left + 101, py - 1), "┐");
+    assert_eq!(sym(left + 4, py), "▌");
+    assert_eq!(cell(left + 4, py).fg, design_rgb("accent"));
+    let (_, last) = find_cell(&buf, "fix flaky test");
+    assert_eq!(sym(left, last + 1), "└", "the box ends under its last row");
+
+    // Sessions: 2ch mark, 2ch state, 14ch folder, mission, 6ch age, 2ch ↵.
+    let (mx, y) = find_cell(&buf, "update API reference");
+    assert_eq!(mx - left, 23);
+    assert_eq!(sym(left + 2, y), "▶");
+    assert_eq!(sym(left + 5, y), "▲");
+    assert_eq!(sym(left + 8, y), "d");
+    assert!(cell(left + 8, y).modifier.contains(Modifier::BOLD));
+    assert_eq!(sym(left + 91, y), "1");
+    assert_eq!(cell(left + 91, y).fg, design_rgb("text_muted"));
+    assert_eq!(sym(left + 98, y), "↵");
+    assert_eq!(cell(left + 98, y).fg, design_rgb("accent"));
+    assert_eq!(cell(left + 23, y).fg, design_rgb("text"));
+
+    let (bx, by) = find_cell(&buf, "billing");
+    assert_eq!((bx - left, by), (8, y + 1));
+    assert!(!cell(bx, by).modifier.contains(Modifier::BOLD));
+    assert_eq!(sym(left + 98, by), " ", "↵ only on the selected row");
+    assert_eq!(fg_at(&buf, "permission?"), design_rgb("needs_you"));
+    let (_, iy) = find_cell(&buf, "nightly backup job");
+    assert_eq!(sym(left + 91, iy), "~");
+    assert_eq!(cell(left + 91, iy).fg, design_rgb("stale"));
+    assert_eq!(fg_at(&buf, "··· 4 more sessions"), design_rgb("text_faint"));
+
+    // Actions: 2ch, the label with a dim suffix, the key right-aligned in 6ch.
+    let (ax, ay) = find_cell(&buf, "Pause pings for 1 hour");
+    assert_eq!(ax - left, 5);
+    assert_eq!(sym(left + 99, ay), "p");
+    assert_eq!(cell(left + 99, ay).fg, design_rgb("text_muted"));
+    assert_eq!(fg_at(&buf, "· infra"), design_rgb("text_dim"));
+    assert_eq!(fg_at(&buf, "Jump to the session"), design_rgb("text"));
+
+    // Closed today: 2ch, 14ch folder, mission, 15ch times right-aligned, dim.
+    let (cx, cy) = find_cell(&buf, "fix flaky test");
+    assert_eq!(cx - left, 20);
+    assert_eq!(sym(left + 5, cy), "a");
+    let (tx, ty) = find_cell(&buf, "09:05 → 10:40");
+    assert_eq!((tx - left, ty), (87, cy));
+    assert_eq!(fg_at(&buf, "09:05 → 10:40"), design_rgb("text_dim"));
+}

@@ -81,6 +81,10 @@ pub struct PaletteEntry {
     pub detail: String,
     pub right: String,
     pub state: Option<StateKind>,
+    /// A session waiting on a permission prompt: the mission gets "permission?".
+    pub permission: bool,
+    /// The age is stale (drawn in the stale colour).
+    pub stale: bool,
     pub kind: PaletteKind,
 }
 
@@ -739,22 +743,21 @@ impl AppState {
                 out.push(PaletteEntry {
                     group: "sessions · jump",
                     label: s.folder.clone(),
-                    detail: if s.reason == "permission" {
-                        format!("permission? {}", s.mission)
-                    } else {
-                        s.mission.clone()
-                    },
+                    detail: s.mission.clone(),
                     right: age_cell,
                     state: Some(s.state),
+                    permission: s.reason == "permission",
+                    stale: s.stale,
                     kind: PaletteKind::SessionJump(s.sid.clone()),
                 });
             }
         }
 
-        let longest_label = match self.longest_waiting_session() {
-            Some(s) => format!("Jump to the session that has waited longest · {}", s.folder),
-            None => "Jump to the session that has waited longest".to_string(),
-        };
+        // The folder goes in the dim detail: "· infra".
+        let longest_folder = self
+            .longest_waiting_session()
+            .map(|s| format!("· {}", s.folder))
+            .unwrap_or_default();
         let pause_label = if self.data.signals.paused_until.is_some() {
             "Resume pings".to_string()
         } else {
@@ -762,34 +765,49 @@ impl AppState {
         };
         let mut actions = Vec::new();
         if self.can_jump_longest() {
-            actions.push((longest_label, "n", PaletteKind::ActionJumpLongest));
+            actions.push((
+                "Jump to the session that has waited longest".to_string(),
+                longest_folder,
+                "n",
+                PaletteKind::ActionJumpLongest,
+            ));
         }
-        actions.push((pause_label, "p", PaletteKind::ActionTogglePause));
+        actions.push((
+            pause_label,
+            String::new(),
+            "p",
+            PaletteKind::ActionTogglePause,
+        ));
         if self.test_notify_channel().is_some() {
             actions.push((
                 "Send a test notification".to_string(),
+                String::new(),
                 "t",
                 PaletteKind::ActionTestNotify,
             ));
         }
         actions.push((
             "Open today's logbook".to_string(),
+            String::new(),
             "2",
             PaletteKind::ActionOpenLogbook,
         ));
         actions.push((
             "Change notification settings…".to_string(),
+            String::new(),
             "3",
             PaletteKind::ActionOpenSignals,
         ));
-        for (label, shortcut, kind) in actions {
-            if matches(&label) {
+        for (label, detail, shortcut, kind) in actions {
+            if matches(&format!("{label} {detail}")) {
                 out.push(PaletteEntry {
                     group: "actions",
                     label,
-                    detail: String::new(),
+                    detail,
                     right: shortcut.to_string(),
                     state: None,
+                    permission: false,
+                    stale: false,
                     kind,
                 });
             }
@@ -818,6 +836,8 @@ impl AppState {
                     detail: e.mission.clone(),
                     right: format!("{start}{} {end}", tokens::glyph::ARROW),
                     state: None,
+                    permission: false,
+                    stale: false,
                     kind: PaletteKind::CopyResume(e.resume_cmd.clone()),
                 });
             }
