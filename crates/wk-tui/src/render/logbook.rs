@@ -1,6 +1,5 @@
 //! Logbook screen (`tui/05`, `width >= 120`), with the entry's resume, copy
-//! and open chips (M7). `/` filters the shown day; there is no search across
-//! days yet.
+//! and open chips (M7). `/` searches the last `logbook_days` days.
 
 use super::{boxed_block, pad_right, sty, truncate_chars};
 use crate::model::{
@@ -93,13 +92,22 @@ fn render_day_bar(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMod
     } else {
         compact_home_path(&state.logbook_path, state.home_dir.as_deref())
     };
-    // The filter of the day's entries, while it is typed or set.
-    let filter = if state.mode == InputMode::Filter {
-        Some(format!("/{}_   ·   ", state.logbook_filter))
+    // The search while it is typed or set; else the hint (`tui/05`).
+    let (filter, filter_color) = if state.mode == InputMode::Filter {
+        (
+            format!("/{}_   ·   ", state.logbook_filter),
+            tokens::color::ACCENT,
+        )
     } else if !state.logbook_filter.trim().is_empty() {
-        Some(format!("/{}   ·   ", state.logbook_filter))
+        (
+            format!("/{}   ·   ", state.logbook_filter),
+            tokens::color::ACCENT,
+        )
     } else {
-        None
+        (
+            format!("/ {}   ·   ", search_words(state)),
+            tokens::color::TEXT_DIM,
+        )
     };
 
     let left = vec![
@@ -114,16 +122,19 @@ fn render_day_bar(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMod
         Span::styled("   ▶", sty(next_color, None, mode)),
     ];
     let left_w: usize = left.iter().map(|s| s.content.chars().count()).sum();
-    let right_w = path.chars().count() + filter.as_ref().map_or(0, |f| f.chars().count());
+    let right_w = path.chars().count() + filter.chars().count();
     let mut spans = left;
     spans.push(Span::raw(
         " ".repeat(usize::from(area.width).saturating_sub(left_w + right_w)),
     ));
-    if let Some(f) = filter {
-        spans.push(Span::styled(f, sty(tokens::color::ACCENT, None, mode)));
-    }
+    spans.push(Span::styled(filter, sty(filter_color, None, mode)));
     spans.push(Span::styled(path, sty(tokens::color::TEXT_DIM, None, mode)));
     Paragraph::new(Line::from(spans)).render(area, buf);
+}
+
+/// `search the last 30 days`, with the configured days.
+pub fn search_words(state: &AppState) -> String {
+    format!("search the last {} days", state.logbook_days)
 }
 
 /// `▁`…`█` by the day's share of the busiest day; `·` for none.
@@ -228,8 +239,13 @@ fn render_entries_box(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
     };
 
     if entries.is_empty() {
+        let words = if state.logbook_found.is_some() {
+            format!("Nothing found in the last {} days", state.logbook_days)
+        } else {
+            "No logbook entries for this day".to_string()
+        };
         Paragraph::new(Line::from(Span::styled(
-            "No logbook entries for this day",
+            words,
             sty(tokens::color::TEXT_DIM, None, mode),
         )))
         .render(content, buf);

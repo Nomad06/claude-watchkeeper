@@ -381,7 +381,8 @@ pub fn render_help(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMo
                     .add_modifier(Modifier::BOLD),
             ),
             Span::styled(
-                *desc,
+                // The keys table names the setting; Help shows its number.
+                desc.replace("logbook_days", &state.logbook_days.to_string()),
                 sty(tokens::color::TEXT, Some(tokens::color::SURFACE), mode),
             ),
         ]));

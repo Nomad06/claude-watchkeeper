@@ -426,14 +426,26 @@ fn render_compact_watch(state: &AppState, area: Rect, buf: &mut Buffer, mode: Co
 
 fn render_compact_logbook(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
     let entries = state.filtered_logbook();
-    let title = format_day_title(&state.logbook_date, &state.today_date);
+    // The search while it is typed or set, else the day.
+    let title = if state.mode == crate::state::InputMode::Filter {
+        format!("/{}_", state.logbook_filter)
+    } else if state.logbook_found.is_some() {
+        format!("/{}", state.logbook_filter)
+    } else {
+        format_day_title(&state.logbook_date, &state.today_date)
+    };
     let mut lines = vec![Line::from(Span::styled(
         format!(" {title} · {} entries", entries.len()),
         sty(tokens::color::ACCENT, None, mode).add_modifier(Modifier::BOLD),
     ))];
+    let empty = if state.logbook_found.is_some() {
+        format!(" Nothing found in the last {} days", state.logbook_days)
+    } else {
+        " No logbook entries for this day".to_string()
+    };
     if entries.is_empty() {
         lines.push(Line::from(Span::styled(
-            " No logbook entries for this day",
+            empty,
             sty(tokens::color::TEXT_DIM, None, mode),
         )));
     } else {

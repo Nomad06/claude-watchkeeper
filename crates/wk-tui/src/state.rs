@@ -119,6 +119,9 @@ pub struct AppState {
     pub logbook_range: Vec<LogbookDayItem>,
     pub logbook_selected: usize,
     pub logbook_filter: String,
+    /// What `/` found in the last `logbook_days` days; listed instead of the
+    /// shown day's entries while set.
+    pub logbook_found: Option<Vec<LogbookEntryItem>>,
     pub logbook_path: String,
     pub logbook_days: u64,
     pub logbook_after: u64,
@@ -197,6 +200,7 @@ impl AppState {
             logbook_range: Vec::new(),
             logbook_selected: 0,
             logbook_filter: String::new(),
+            logbook_found: None,
             logbook_path: String::new(),
             logbook_days: default_num("logbook_days"),
             logbook_after: default_num("logbook_after"),
@@ -414,6 +418,14 @@ impl AppState {
                     self.today_entries = entries;
                 }
             }
+            SourceEvent::LogbookFound { q, entries } => {
+                // Only the answer to the search that is set.
+                if q == self.logbook_filter.trim() && !q.is_empty() {
+                    self.logbook_found = Some(entries);
+                    self.logbook_selected = 0;
+                    self.new_tab_gen += 1;
+                }
+            }
             SourceEvent::NewTabCheck { sid, ok } => {
                 self.new_tab_ok.insert(sid, ok);
             }
@@ -606,20 +618,18 @@ impl AppState {
             .cloned()
     }
 
+    /// The listed entries: what the search found, else the shown day's.
     pub fn filtered_logbook(&self) -> Vec<LogbookEntryItem> {
-        let q = self.logbook_filter.trim().to_ascii_lowercase();
-        self.logbook_entries
-            .iter()
-            .filter(|e| {
-                if q.is_empty() {
-                    return true;
-                }
-                e.folder.to_ascii_lowercase().contains(&q)
-                    || e.mission.to_ascii_lowercase().contains(&q)
-                    || e.state.lower_word().contains(&q)
-            })
-            .cloned()
-            .collect()
+        self.logbook_found
+            .clone()
+            .unwrap_or_else(|| self.logbook_entries.clone())
+    }
+
+    /// Back to the shown day's entries.
+    fn clear_logbook_search(&mut self) {
+        self.logbook_filter.clear();
+        self.logbook_found = None;
+        self.logbook_selected = 0;
     }
 
     pub fn selected_logbook_entry(&self) -> Option<LogbookEntryItem> {
@@ -671,8 +681,11 @@ impl AppState {
             }
             (Tab::Logbook, "y") => self.selected_logbook_entry().is_some(),
             // The day's file exists once it has an entry.
+            // ... and only while that day is what is listed.
             (Tab::Logbook, "o") => {
-                !self.logbook_entries.is_empty() && !self.logbook_path.is_empty()
+                self.logbook_found.is_none()
+                    && !self.logbook_entries.is_empty()
+                    && !self.logbook_path.is_empty()
             }
             (Tab::Signals, "t") => self.test_notify_channel().is_some(),
             // The checks run in the agent; without it they run in a shell.
@@ -980,10 +993,10 @@ impl AppState {
     }
 
     fn handle_filter_key(&mut self, key: KeyEvent) -> Vec<Action> {
-        let target = match self.tab {
-            Tab::Logbook => &mut self.logbook_filter,
-            _ => &mut self.watch_filter,
-        };
+        if self.tab == Tab::Logbook {
+            return self.handle_search_key(key);
+        }
+        let target = &mut self.watch_filter;
         match key.code {
             KeyCode::Esc => {
                 target.clear();
@@ -1004,6 +1017,40 @@ impl AppState {
             {
                 target.push(c);
                 self.clamp_selections();
+            }
+            _ => {}
+        }
+        vec![]
+    }
+
+    /// Logbook `/`: type the words, `↵` searches the last `logbook_days`
+    /// days, `esc` goes back to the day.
+    fn handle_search_key(&mut self, key: KeyEvent) -> Vec<Action> {
+        match key.code {
+            KeyCode::Esc => {
+                self.clear_logbook_search();
+                self.mode = InputMode::Normal;
+            }
+            KeyCode::Enter => {
+                self.mode = InputMode::Normal;
+                let q = self.logbook_filter.trim().to_string();
+                if q.is_empty() {
+                    self.clear_logbook_search();
+                } else {
+                    return vec![Action::Source(SourceCmd::SearchLogbook {
+                        q,
+                        days: self.logbook_days,
+                    })];
+                }
+            }
+            KeyCode::Backspace => {
+                self.logbook_filter.pop();
+            }
+            KeyCode::Char(c)
+                if !key.modifiers.contains(KeyModifiers::CONTROL)
+                    && !key.modifiers.contains(KeyModifiers::ALT) =>
+            {
+                self.logbook_filter.push(c);
             }
             _ => {}
         }
@@ -1086,7 +1133,7 @@ impl AppState {
                 self.tab = Tab::Logbook;
                 self.open_sid = None;
                 self.logbook_date = self.today_date.clone();
-                self.logbook_selected = 0;
+                self.clear_logbook_search();
                 vec![Action::Source(SourceCmd::LoadLogbook(
                     self.today_date.clone(),
                 ))]
@@ -1297,7 +1344,7 @@ impl AppState {
             }
             KeyCode::Left | KeyCode::Char('h') => {
                 self.logbook_date = shift_ymd(&self.logbook_date, -1);
-                self.logbook_selected = 0;
+                self.clear_logbook_search();
                 return vec![Action::Source(SourceCmd::LoadLogbook(
                     self.logbook_date.clone(),
                 ))];
@@ -1305,7 +1352,7 @@ impl AppState {
             KeyCode::Right | KeyCode::Char('l') => {
                 if self.logbook_date < self.today_date {
                     self.logbook_date = shift_ymd(&self.logbook_date, 1);
-                    self.logbook_selected = 0;
+                    self.clear_logbook_search();
                     return vec![Action::Source(SourceCmd::LoadLogbook(
                         self.logbook_date.clone(),
                     ))];
@@ -1638,6 +1685,49 @@ mod tests {
             summary: None,
             summary_model: None,
         }
+    }
+
+    /// I4: `/` searches the last `logbook_days` days through the source (the
+    /// agent's `logbook_search`, else the same wk_core code on the files).
+    #[test]
+    fn slash_searches_the_last_logbook_days() {
+        let mut st = sample_state();
+        st.tab = Tab::Logbook;
+        st.logbook_path = "/Users/you/.claude/watchkeeper/logbook/day.md".into();
+        st.logbook_days = 14;
+        st.handle_key(key(KeyCode::Char('/')));
+        for c in "bill".chars() {
+            assert!(st.handle_key(key(KeyCode::Char(c))).is_empty());
+        }
+        assert_eq!(
+            st.handle_key(key(KeyCode::Enter)),
+            vec![Action::Source(SourceCmd::SearchLogbook {
+                q: "bill".into(),
+                days: 14,
+            })]
+        );
+        let found = vec![closed_entry("b1", "billing", "ended", st.now - 5 * 86_400)];
+        st.apply_source(SourceEvent::LogbookFound {
+            q: "other".into(),
+            entries: vec![],
+        });
+        assert_eq!(st.filtered_logbook(), st.logbook_entries, "an old answer");
+        st.apply_source(SourceEvent::LogbookFound {
+            q: "bill".into(),
+            entries: found.clone(),
+        });
+        assert_eq!(st.filtered_logbook(), found);
+        assert_eq!(st.selected_logbook_entry().unwrap().sid, "b1");
+        assert!(!st.key_works("o"), "the day's file isn't what is listed");
+
+        // esc in the search box goes back to the day.
+        st.handle_key(key(KeyCode::Char('/')));
+        st.handle_key(key(KeyCode::Esc));
+        assert_eq!(st.filtered_logbook(), st.logbook_entries);
+        assert!(st.key_works("o"));
+        // An empty search asks nothing.
+        st.handle_key(key(KeyCode::Char('/')));
+        assert!(st.handle_key(key(KeyCode::Enter)).is_empty());
     }
 
     fn closed_rows(st: &AppState) -> Vec<String> {

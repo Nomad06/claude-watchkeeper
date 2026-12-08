@@ -1,5 +1,5 @@
  watchkeeper   1 Watch   2 Logbook   3 Signals   4 Settings                                                              signals Mac + Slack · 7/20 today  14:32:08
-  ◀ Thu 3 Dec   Fri 4 Dec · today   ▶                                                                                  ~/.claude/watchkeeper/logbook/2026-12-04.md
+  ◀ Thu 3 Dec   Fri 4 Dec · today   ▶                                                  / search the last 30 days   ·   ~/.claude/watchkeeper/logbook/2026-12-04.md
 
                    ·   ·   ▄   ▆   ▃   ▇   ▅   ·   ▁   ▆   █   ▅   ▇   ▆
   last 14 days    21  22  23  24  25  26  27  28  29  30   1   2   3   4    sessions per day

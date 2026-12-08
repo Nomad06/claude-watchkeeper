@@ -54,6 +54,11 @@ pub enum SourceEvent {
         date: String,
         entries: Vec<LogbookEntryItem>,
     },
+    /// The answer to `SearchLogbook { q, .. }`.
+    LogbookFound {
+        q: String,
+        entries: Vec<LogbookEntryItem>,
+    },
     Settings(Vec<SettingItem>),
     /// Whether `<root>/config` exists (Settings `o`).
     ConfigFile(bool),
@@ -91,6 +96,11 @@ pub enum SourceCmd {
     /// Today's entries (`date`), for the palette, without changing the
     /// day the Logbook shows.
     LoadToday(String),
+    /// `logbook_search` over the last `days` days (§3); the files with no agent.
+    SearchLogbook {
+        q: String,
+        days: u64,
+    },
     LoadSettings,
     RunDoctor,
     Refresh,
@@ -258,6 +268,28 @@ pub fn load_entries(root: &Path, date: &str) -> Vec<LogbookEntryItem> {
     )
 }
 
+/// The agent's `logbook_search`; with no answer, the same wk_core search on
+/// the files.
+pub fn search_entries(root: &Path, q: &str, days: u64) -> Vec<LogbookEntryItem> {
+    let days = days.clamp(1, 366);
+    client::request(
+        root,
+        &json!({"op": "logbook_search", "id": 24, "q": q, "days": days}),
+        AGENT_BUDGET,
+    )
+    .filter(|r| r.get("ok").and_then(Value::as_bool) == Some(true))
+    .map_or_else(
+        || {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs() as i64);
+            let found = wk_core::logbook::search_last_days(root, now, days as i64, q);
+            parse_logbook_entries(&Value::Array(found))
+        },
+        |r| parse_logbook_entries(&r["entries"]),
+    )
+}
+
 pub fn load_settings(root: &Path) -> Vec<SettingItem> {
     if let Some(rep) = client::request(root, &json!({"op": "config_list", "id": 30}), AGENT_BUDGET)
     {
@@ -378,6 +410,10 @@ fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
         SourceCmd::LoadToday(date) => {
             let entries = load_entries(root, &date);
             let _ = tx.send(SourceEvent::TodayEntries { date, entries });
+        }
+        SourceCmd::SearchLogbook { q, days } => {
+            let entries = search_entries(root, &q, days);
+            let _ = tx.send(SourceEvent::LogbookFound { q, entries });
         }
         SourceCmd::LoadSettings => {
             send_settings(root, tx);
@@ -814,6 +850,61 @@ mod tests {
             SourceEvent::ActionFeedback { message, is_error } => Some((message.clone(), *is_error)),
             _ => None,
         })
+    }
+
+    /// I4: `/` asks the agent's `logbook_search` for the configured days;
+    /// with no agent it reads the files through the same wk_core search.
+    #[test]
+    fn search_asks_the_agent_then_the_files() {
+        let t = crate::testutil::TempRoot::new();
+        let found = |root: &Path| {
+            events_of(
+                root,
+                SourceCmd::SearchLogbook {
+                    q: "bill".into(),
+                    days: 14,
+                },
+            )
+            .into_iter()
+            .find_map(|e| match e {
+                SourceEvent::LogbookFound { q, entries } => {
+                    Some((q, entries.into_iter().map(|e| e.sid).collect::<Vec<_>>()))
+                }
+                _ => None,
+            })
+        };
+        let agent = crate::testutil::FakeAgent::start(t.path(), |req| {
+            Some(json!({"id": req["id"], "ok": true, "entries": [
+                {"sid": "from-agent", "folder": "billing", "cwd": "/x/billing",
+                 "state": "done", "reason": "ended", "ended_at": 100,
+                 "resume_cmd": "claude -r from-agent"}
+            ]}))
+        });
+        assert_eq!(
+            found(t.path()),
+            Some(("bill".into(), vec!["from-agent".into()]))
+        );
+        let req = &agent.requests()[0];
+        assert_eq!(
+            (&req["op"], &req["q"], &req["days"]),
+            (&json!("logbook_search"), &json!("bill"), &json!(14))
+        );
+        drop(agent);
+        let _ = std::fs::remove_file(client::sock_path(t.path()));
+
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let day = wk_core::localtime::local_day(now);
+        t.put(
+            &format!("logbook/data/{day}/from-file.json"),
+            r#"{"session_id":"from-file","cwd":"/x/billing","folder":"billing","state":"done","ended_at":5}"#,
+        );
+        assert_eq!(
+            found(t.path()),
+            Some(("bill".into(), vec!["from-file".into()]))
+        );
     }
 
     /// I3: the new-tab check asks `open_in_new_tab` with `check: true` (it

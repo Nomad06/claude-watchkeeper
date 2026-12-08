@@ -1453,17 +1453,18 @@ fn logbook_screen_follows_the_template() {
     let text = screen_text(&st, 164, 34);
     let lines: Vec<&str> = text.lines().collect();
 
-    // Day bar: 3ch apart; before M7 the search hint stays hidden.
+    // Day bar: 3ch apart; the search hint with the configured days.
     assert!(
         lines[1].starts_with("  ◀ Thu 3 Dec   Fri 4 Dec · today   ▶"),
         "{text}"
     );
     assert!(
-        lines[1].ends_with("   ~/.claude/watchkeeper/logbook/2026-12-04.md"),
+        lines[1].ends_with(
+            "/ search the last 30 days   ·   ~/.claude/watchkeeper/logbook/2026-12-04.md"
+        ),
         "{text}"
     );
     assert_eq!(lines[1].chars().count(), 162);
-    assert!(!text.contains("search the last"), "{text}");
     assert_eq!(lines[2], "");
 
     // One sparkline row over the day numbers, 4ch a day from column 17.
@@ -2052,4 +2053,36 @@ fn palette_follows_the_design_grid() {
     let (tx, ty) = find_cell(&buf, "09:05 → 10:40");
     assert_eq!((tx - left, ty), (87, cy));
     assert_eq!(fg_at(&buf, "09:05 → 10:40"), design_rgb("text_dim"));
+}
+
+/// I4: the search hint, the results and Help use the configured days.
+#[test]
+fn logbook_search_uses_the_configured_days() {
+    let mut st = design_state();
+    st.tab = Tab::Logbook;
+    st.logbook_days = 14;
+    let text = screen_text(&st, 164, 34);
+    assert!(
+        text.contains("/ search the last 14 days   ·   ~/"),
+        "{text}"
+    );
+
+    st.mode = InputMode::Help;
+    let text = screen_text(&st, 164, 34);
+    assert!(text.contains("search the last 14 days"), "{text}");
+    assert!(!text.contains("logbook_days"), "{text}");
+
+    st.mode = InputMode::Normal;
+    st.logbook_filter = "nothing like it".into();
+    st.apply_source(SourceEvent::LogbookFound {
+        q: "nothing like it".into(),
+        entries: vec![],
+    });
+    let text = screen_text(&st, 164, 34);
+    assert!(text.contains("/nothing like it   ·   ~/"), "{text}");
+    assert!(text.contains("Nothing found in the last 14 days"), "{text}");
+    assert!(!text.contains("open 2026-12-04.md"), "{text}");
+    let text = screen_text(&st, 100, 30);
+    assert!(text.contains(" /nothing like it · 0 entries"), "{text}");
+    assert!(text.contains("Nothing found in the last 14 days"), "{text}");
 }
