@@ -2436,3 +2436,100 @@ fn every_size_draws_whole_boxes() {
         }
     }
 }
+
+/// I9: Settings follows `tui/07` item by item (columns from the template's
+/// grids: header gap 3ch, boxes 1.55 : 1 with a 2ch gap, rows 2/18/15/1fr,
+/// doctor 2ch/1fr, data 10/12/1fr).
+#[test]
+fn settings_screen_follows_the_template() {
+    use ratatui::style::Modifier;
+    let mut st = design_state();
+    st.tab = Tab::Settings;
+    st.mode = InputMode::ValueEdit;
+    st.edit_draft = "10".into();
+    let buf = render_to_buffer(&st, 164, 34, ColorMode::TrueColor);
+    let text = buffer_to_string(&buf);
+    let sym = |x: u16, y: u16| buf.cell((x, y)).unwrap().symbol().to_string();
+    let row = |y: u16| -> String { (0..164).map(|x| sym(x, y)).collect() };
+    let fg = |x: u16, y: u16| buf.cell((x, y)).unwrap().fg;
+    let bg = |x: u16, y: u16| buf.cell((x, y)).unwrap().bg;
+    let left = |y: u16| -> String { (0..98).map(|x| sym(x, y)).collect() };
+
+    assert!(
+        row(1).starts_with("  Settings   ~/.claude/watchkeeper/config"),
+        "{text}"
+    );
+    assert!(row(1).ends_with("• changed from the default  "), "{text}");
+    assert_eq!(fg(136, 1), design_rgb("accent"));
+
+    // The list box 2..97, the right column 100..161.
+    assert_eq!((sym(2, 2), sym(97, 2)), ("┌".into(), "┐".into()), "{text}");
+    assert!(buf.cell((4, 2)).unwrap().modifier.contains(Modifier::BOLD));
+    assert_eq!(sym(2, 32), "└", "{text}");
+    // Groups at column 4, a blank row before signals and logbook.
+    assert!(left(3).starts_with("  │ watch "), "{text}");
+    assert_eq!(find_cell(&buf, "stale_minutes"), (7, 4));
+    assert_eq!(find_cell(&buf, "15 "), (26, 4));
+    assert_eq!(find_cell(&buf, "mark a session stale").0, 42);
+    assert_eq!(left(6).trim_matches(|c| c == ' ' || c == '│'), "", "{text}");
+    assert_eq!(find_cell(&buf, "signals  ").1, 7);
+    assert_eq!(
+        left(15).trim_matches(|c| c == ' ' || c == '│'),
+        "",
+        "{text}"
+    );
+    assert_eq!(find_cell(&buf, "logbook_after").1, 17);
+    // Changed: an accent `•`; the value stays in the text colour.
+    assert_eq!((sym(4, 8), fg(4, 8)), ("•".into(), design_rgb("accent")));
+    assert_eq!(fg(26, 8), design_rgb("text"));
+    // Selected and editing: `▶`, bold key, the value in an accent box.
+    assert_eq!((sym(4, 9), fg(4, 9)), ("▶".into(), design_rgb("accent")));
+    assert!(buf.cell((7, 9)).unwrap().modifier.contains(Modifier::BOLD));
+    assert_eq!(
+        (bg(3, 9), bg(96, 9)),
+        (design_rgb("selection"), design_rgb("selection"))
+    );
+    assert_eq!((sym(26, 9), fg(26, 9)), ("│".into(), design_rgb("accent")));
+    assert_eq!(find_cell(&buf, "10█│"), (27, 9));
+    // The dashed rule and the hint at the bottom of the box.
+    assert_eq!(
+        (sym(3, 30), sym(96, 30)),
+        ("╌".into(), "╌".into()),
+        "{text}"
+    );
+    assert_eq!(
+        find_cell(
+            &buf,
+            "editing notify_after · default 10 · ↵ save · esc cancel"
+        ),
+        (4, 31)
+    );
+    assert_eq!(fg(4, 31), design_rgb("text_dim"));
+
+    // Doctor: as tall as its rows, `!` and its detail wrapped below.
+    assert_eq!(
+        (sym(100, 2), sym(161, 2)),
+        ("┌".into(), "┐".into()),
+        "{text}"
+    );
+    assert!(row(2).contains("checked 14:31"), "{text}");
+    assert_eq!(find_cell(&buf, "Claude Code lists sessions"), (105, 3));
+    assert_eq!((sym(102, 3), fg(102, 3)), ("✓".into(), design_rgb("done")));
+    let (_, warn) = find_cell(&buf, "2 sessions started before install");
+    assert_eq!(
+        (sym(102, warn), fg(102, warn)),
+        ("!".into(), design_rgb("accent"))
+    );
+    assert_eq!(fg(105, warn), design_rgb("accent"));
+    assert_eq!(find_cell(&buf, "they show up fully").0, 105);
+    assert_eq!(fg(105, warn + 1), design_rgb("text_dim"));
+    let doctor_end = (warn + 1..34).find(|y| sym(100, *y) == "└").unwrap();
+    assert!(doctor_end <= warn + 3, "{text}");
+    // Data: a blank row, then 10/12/1fr.
+    assert_eq!(sym(100, doctor_end + 2), "┌", "{text}");
+    let (sx, sy) = find_cell(&buf, "sessions  ");
+    assert_eq!((sx, sy), (102, doctor_end + 3), "{text}");
+    assert_eq!(find_cell(&buf, "8 files"), (113, sy));
+    assert_eq!(find_cell(&buf, "deleted after 7 days"), (126, sy));
+    assert_eq!(fg(126, sy), design_rgb("text_muted"));
+}

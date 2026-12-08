@@ -1,14 +1,15 @@
 //! Full-width Settings & Doctor screen (`07-settings.png`).
 
 use super::{
-    boxed_block, chip, fill_rect, pad_right, sty, truncate_chars, visible_keys, wrap_words,
+    boxed_block, chip, fill_rect, fit_line, fit_rows, pad_right, stack, sty, titled_box,
+    truncate_chars, visible_keys, wrap_words,
 };
 use crate::model::{compact_home_path, format_hhmm};
 use crate::state::{AppState, InputMode};
 use crate::tokens::{self, ColorMode};
 use ratatui::{
     buffer::Buffer,
-    layout::{Constraint, Direction, Layout, Rect},
+    layout::Rect,
     style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Paragraph, Widget},
@@ -18,376 +19,362 @@ use ratatui::{
 const DOCTOR_IN_A_SHELL: &str = "watchkeeper doctor runs the checks in a shell";
 
 pub fn render_full(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
-    if area.height < 14 {
+    if area.height < 6 || area.width < 40 {
         return;
     }
-
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Length(1), Constraint::Min(10)])
-        .split(area);
-
-    render_header(state, chunks[0], buf, mode);
-
-    let cols = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Percentage(60), Constraint::Percentage(40)])
-        .split(chunks[1]);
-
-    render_settings_list(state, cols[0], buf, mode);
-    render_right_panel(state, cols[1], buf, mode);
+    // The header and two boxes 2 in from the edges, 2 apart, 1.55 : 1
+    // (`tui/07`).
+    render_header(
+        state,
+        Rect {
+            x: area.x + 2,
+            width: area.width - 4,
+            height: 1,
+            ..area
+        },
+        buf,
+        mode,
+    );
+    let body = Rect {
+        x: area.x + 2,
+        y: area.y + 1,
+        width: area.width - 4,
+        height: area.height - 1,
+    };
+    let left_w = body.width.saturating_sub(2) * 155 / 255;
+    render_settings_list(
+        state,
+        Rect {
+            width: left_w,
+            ..body
+        },
+        buf,
+        mode,
+    );
+    render_right_panel(
+        state,
+        Rect {
+            x: body.x + left_w + 2,
+            width: body.width - left_w - 2,
+            ..body
+        },
+        buf,
+        mode,
+    );
 }
 
+/// `Settings   ~/…/config` and, on the right, what `•` means.
 fn render_header(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
     let path = compact_home_path(&state.config_path, state.home_dir.as_deref());
-    let right = "· changed from the default ";
-    let left_len = 11 + path.chars().count();
-    let gap = usize::from(area.width).saturating_sub(left_len + right.chars().count());
-    Paragraph::new(Line::from(vec![
+    let right = " changed from the default";
+    let mut spans = vec![
         Span::styled(
-            " Settings  ",
+            "Settings",
             sty(tokens::color::TEXT, None, mode).add_modifier(Modifier::BOLD),
         ),
+        // `gap: 0 3ch` in the template.
+        Span::raw("   "),
         Span::styled(path, sty(tokens::color::TEXT_DIM, None, mode)),
-        Span::raw(" ".repeat(gap)),
-        Span::styled("· ", sty(tokens::color::ACCENT, None, mode)),
-        Span::styled(
-            "changed from the default ",
+    ];
+    let used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
+    let note = 1 + right.chars().count();
+    if used + 1 + note <= usize::from(area.width) {
+        spans.push(Span::raw(" ".repeat(usize::from(area.width) - used - note)));
+        spans.push(Span::styled(
+            CHANGED,
+            sty(tokens::color::ACCENT, None, mode),
+        ));
+        spans.push(Span::styled(
+            right,
             sty(tokens::color::TEXT_DIM, None, mode),
-        ),
-    ]))
-    .render(area, buf);
+        ));
+    }
+    Paragraph::new(Line::from(spans)).render(area, buf);
 }
 
+/// The marker of a setting that differs from its default.
+const CHANGED: &str = "•";
+
+/// The settings box: groups and rows on the 2/18/15/1fr grid, a blank row
+/// before each group after the first when they all fit, then a dashed rule
+/// and the hint at the bottom.
 fn render_settings_list(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
-    let outer = Rect {
-        x: area.x + 1,
-        y: area.y,
-        width: area.width.saturating_sub(2),
-        height: area.height,
-    };
     let block = boxed_block(
         Span::styled(
             format!(" {} settings ", state.settings.len()),
-            sty(tokens::color::TEXT, None, mode),
+            sty(tokens::color::TEXT, None, mode).add_modifier(Modifier::BOLD),
         ),
         tokens::color::BORDER,
         None,
         mode,
     );
-    let inner = block.inner(outer);
-    block.render(outer, buf);
-
-    if inner.height < 4 {
+    let inner = block.inner(area);
+    block.render(area, buf);
+    if inner.height < 3 || inner.width < 8 {
         return;
     }
-
-    let rows_area = Rect {
-        x: inner.x,
-        y: inner.y,
-        width: inner.width,
-        height: inner.height.saturating_sub(1),
-    };
-    let hint_area = Rect {
-        x: inner.x,
-        y: inner.y + inner.height.saturating_sub(1),
-        width: inner.width,
-        height: 1,
-    };
+    let content_x = inner.x + 1;
+    let content_w = inner.width - 2;
+    let rows_h = usize::from(inner.height - 2);
 
     #[derive(Clone, Copy)]
-    enum RowKind {
+    enum Row {
+        Blank,
         Group(&'static str),
         Item(usize),
     }
-
-    let mut flat: Vec<RowKind> = Vec::new();
-    let mut last_group = "";
-    for (idx, s) in state.settings.iter().enumerate() {
-        let g = match s.group.as_str() {
-            "watch" => "watch",
-            "signals" => "signals",
-            _ => "logbook",
-        };
-        if g != last_group {
-            flat.push(RowKind::Group(g));
-            last_group = g;
-        }
-        flat.push(RowKind::Item(idx));
-    }
-
-    let vis = usize::from(rows_area.height);
-    let sel_flat = flat
-        .iter()
-        .position(|r| matches!(r, RowKind::Item(i) if *i == state.settings_selected))
-        .unwrap_or(0);
-    let offset = if sel_flat >= vis {
-        sel_flat + 1 - vis
-    } else {
-        0
-    };
-
-    let key_w = 22usize;
-    let val_w = 18usize;
-    let desc_w = usize::from(rows_area.width).saturating_sub(key_w + val_w + 5);
-
-    for (dy, r) in flat.iter().skip(offset).take(vis).enumerate() {
-        let y = rows_area.y + dy as u16;
-        let row_rect = Rect {
-            x: rows_area.x,
-            y,
-            width: rows_area.width,
-            height: 1,
-        };
-        match *r {
-            RowKind::Group(g) => {
-                Paragraph::new(Line::from(Span::styled(
-                    format!(" {g}"),
-                    sty(tokens::color::TEXT_DIM, None, mode).add_modifier(Modifier::ITALIC),
-                )))
-                .render(row_rect, buf);
+    let rows_for = |gaps: bool| {
+        let mut flat: Vec<Row> = Vec::new();
+        let mut last = "";
+        for (idx, s) in state.settings.iter().enumerate() {
+            let g = match s.group.as_str() {
+                "watch" => "watch",
+                "signals" => "signals",
+                _ => "logbook",
+            };
+            if g != last {
+                if gaps && !flat.is_empty() {
+                    flat.push(Row::Blank);
+                }
+                flat.push(Row::Group(g));
+                last = g;
             }
-            RowKind::Item(idx) => {
+            flat.push(Row::Item(idx));
+        }
+        flat
+    };
+    let mut flat = rows_for(true);
+    if flat.len() > rows_h {
+        flat = rows_for(false);
+    }
+    let sel = flat
+        .iter()
+        .position(|r| matches!(r, Row::Item(i) if *i == state.settings_selected))
+        .unwrap_or(0);
+    let offset = (sel + 1).saturating_sub(rows_h);
+
+    let s = |c, bg| sty(c, bg, mode);
+    for (dy, r) in flat.iter().skip(offset).take(rows_h).enumerate() {
+        let y = inner.y + dy as u16;
+        let line = match *r {
+            Row::Blank => continue,
+            Row::Group(g) => Line::from(Span::styled(g, s(tokens::color::TEXT_DIM, None))),
+            Row::Item(idx) => {
                 let st = &state.settings[idx];
                 let selected = idx == state.settings_selected;
                 let editing = selected && state.mode == InputMode::ValueEdit;
-                let bg = if selected {
-                    Some(tokens::color::SELECTION)
-                } else {
-                    None
-                };
+                let bg = selected.then_some(tokens::color::SELECTION);
                 if selected {
-                    let row_bg = match mode {
+                    let fill = match mode {
                         ColorMode::NoColor => Style::default().add_modifier(Modifier::REVERSED),
                         _ => Style::default().bg(tokens::color::SELECTION.to_ratatui(mode)),
                     };
-                    fill_rect(buf, row_rect, row_bg);
+                    fill_rect(
+                        buf,
+                        Rect {
+                            x: inner.x,
+                            y,
+                            width: inner.width,
+                            height: 1,
+                        },
+                        fill,
+                    );
                 }
-
                 let marker = if selected {
                     Span::styled(
-                        format!("{} ", tokens::glyph::SELECTED),
-                        sty(tokens::color::ACCENT, bg, mode),
+                        pad_right(tokens::glyph::SELECTED, 3),
+                        s(tokens::color::ACCENT, bg),
                     )
                 } else if st.changed {
-                    Span::styled("· ", sty(tokens::color::ACCENT, bg, mode))
+                    Span::styled(pad_right(CHANGED, 3), s(tokens::color::ACCENT, bg))
                 } else {
-                    Span::raw("  ")
+                    Span::raw("   ")
                 };
-
-                let val_cell = if editing {
-                    let draft = format!("{}▌", state.edit_draft);
-                    let d_style = match mode {
-                        ColorMode::NoColor => {
-                            Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD)
-                        }
-                        _ => Style::default()
-                            .fg(tokens::color::BACKGROUND.to_ratatui(mode))
-                            .bg(tokens::color::ACCENT.to_ratatui(mode))
-                            .add_modifier(Modifier::BOLD),
-                    };
-                    Span::styled(pad_right(&draft, val_w), d_style)
+                let mut key = s(tokens::color::TEXT, bg);
+                if selected {
+                    key = key.add_modifier(Modifier::BOLD);
+                }
+                let mut spans = vec![
+                    marker,
+                    Span::styled(pad_right(&truncate_chars(&st.key, 18), 19), key),
+                ];
+                if editing {
+                    // The template's outlined field: the draft's end and
+                    // the cursor between two accent bars.
+                    let room = 12usize;
+                    let n = state.edit_draft.chars().count();
+                    let shown: String = state
+                        .edit_draft
+                        .chars()
+                        .skip(n.saturating_sub(room))
+                        .collect();
+                    spans.push(Span::styled(
+                        tokens::glyph::BOX_V,
+                        s(tokens::color::ACCENT, bg),
+                    ));
+                    spans.push(Span::styled(shown.clone(), s(tokens::color::TEXT, bg)));
+                    spans.push(Span::styled(CURSOR, s(tokens::color::ACCENT, bg)));
+                    spans.push(Span::styled(
+                        tokens::glyph::BOX_V,
+                        s(tokens::color::ACCENT, bg),
+                    ));
+                    let used = shown.chars().count() + 3;
+                    spans.push(Span::raw(" ".repeat(16usize.saturating_sub(used))));
                 } else {
                     let display = if st.value.is_empty() {
                         "—".to_string()
                     } else {
-                        st.value.clone()
+                        truncate_chars(&st.value, 15)
                     };
-                    Span::styled(
-                        pad_right(&display, val_w),
-                        sty(
-                            if st.changed {
-                                tokens::color::ACCENT
-                            } else {
-                                tokens::color::TEXT
-                            },
-                            bg,
-                            mode,
-                        ),
-                    )
-                };
-
-                let mut spans = vec![
-                    marker,
-                    Span::styled(
-                        pad_right(&st.key, key_w),
-                        sty(tokens::color::TEXT, bg, mode),
-                    ),
-                    Span::raw(" "),
-                    val_cell,
-                    Span::raw(" "),
-                    Span::styled(
-                        pad_right(&st.description, desc_w),
-                        sty(tokens::color::TEXT_DIM, bg, mode),
-                    ),
-                ];
-                if selected && mode == ColorMode::NoColor {
-                    spans = spans
-                        .into_iter()
-                        .map(|sp| {
-                            Span::styled(sp.content, sp.style.add_modifier(Modifier::REVERSED))
-                        })
-                        .collect();
+                    spans.push(Span::styled(
+                        pad_right(&display, 16),
+                        s(tokens::color::TEXT, bg),
+                    ));
                 }
-                Paragraph::new(Line::from(spans)).render(row_rect, buf);
+                spans.push(Span::styled(
+                    st.description.clone(),
+                    s(tokens::color::TEXT_DIM, bg),
+                ));
+                let mut line = Line::from(spans);
+                if selected && mode == ColorMode::NoColor {
+                    line = Line::from(
+                        line.spans
+                            .into_iter()
+                            .map(|sp| {
+                                Span::styled(sp.content, sp.style.add_modifier(Modifier::REVERSED))
+                            })
+                            .collect::<Vec<_>>(),
+                    );
+                }
+                line
             }
-        }
+        };
+        let line = fit_line(line, usize::from(content_w));
+        buf.set_line(content_x, y, &line, content_w);
     }
 
-    let hint_line = if let Some(err) = &state.edit_error {
+    // The dashed rule over the hint, both at the bottom of the box.
+    let rule_y = inner.y + inner.height - 2;
+    Paragraph::new(Line::from(Span::styled(
+        tokens::glyph::DASHED_RULE.repeat(usize::from(inner.width)),
+        sty(tokens::color::BORDER, None, mode),
+    )))
+    .render(
+        Rect {
+            y: rule_y,
+            height: 1,
+            ..inner
+        },
+        buf,
+    );
+    let dim = |t: String| Span::styled(t, sty(tokens::color::TEXT_DIM, None, mode));
+    let key = |t: &'static str| Span::styled(t, sty(tokens::color::TEXT_MUTED, None, mode));
+    let hint = if let Some(err) = &state.edit_error {
         Line::from(Span::styled(
-            format!(" ! {err}"),
+            format!("! {err}"),
             sty(tokens::color::BLOCKED, None, mode),
         ))
-    } else if state.mode == InputMode::ValueEdit {
-        if let Some(st) = state.selected_setting() {
-            let def = if st.default.is_empty() {
-                "empty"
-            } else {
-                &st.default
-            };
-            Line::from(Span::styled(
-                format!(" editing {} · default {def} · ↵ save · esc cancel", st.key),
-                sty(tokens::color::ACCENT, None, mode),
-            ))
-        } else {
-            Line::default()
-        }
     } else if let Some(st) = state.selected_setting() {
         let def = if st.default.is_empty() {
             "empty"
         } else {
             &st.default
         };
-        Line::from(Span::styled(
-            format!(" {} · default {def} · ↵ edit · d default", st.key),
-            sty(tokens::color::TEXT_DIM, None, mode),
-        ))
+        if state.mode == InputMode::ValueEdit {
+            // No `d back to default` here: the field takes `d`.
+            Line::from(vec![
+                dim(format!("editing {} · default {def} · ", st.key)),
+                key("↵"),
+                dim(" save · ".into()),
+                key("esc"),
+                dim(" cancel".into()),
+            ])
+        } else {
+            Line::from(vec![
+                dim(format!("{} · default {def} · ", st.key)),
+                key("↵"),
+                dim(" edit · ".into()),
+                key("d"),
+                dim(" back to default".into()),
+            ])
+        }
     } else {
         Line::default()
     };
-    Paragraph::new(hint_line).render(hint_area, buf);
+    let hint = fit_line(hint, usize::from(content_w));
+    buf.set_line(content_x, rule_y + 1, &hint, content_w);
 }
 
+/// The edit field's cursor (`tui/07`: a 1ch block in the accent).
+const CURSOR: &str = "█";
+
+/// The doctor box and the data box, each as tall as its rows, a blank row
+/// apart, then the chips a blank row under them.
 fn render_right_panel(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
-    let outer = Rect {
-        x: area.x,
-        y: area.y,
-        width: area.width.saturating_sub(1),
-        height: area.height,
-    };
-    let boxes = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Min(10),
-            Constraint::Length(7),
-            Constraint::Length(3),
-        ])
-        .split(outer);
-
-    let checked_str = state
-        .doctor_checked_at
-        .map(|at| format!("checked {}", format_hhmm(at, state.tz_offset_secs)))
-        .unwrap_or_else(|| "not checked".into());
-    let doc_block = boxed_block(
-        Span::styled(" doctor ", sty(tokens::color::TEXT, None, mode)),
-        tokens::color::BORDER,
-        None,
-        mode,
-    );
-    let doc_inner = doc_block.inner(boxes[0]);
-    doc_block.render(boxes[0], buf);
-
-    let hint = if state.key_works("r") {
-        format!(" {checked_str} · r again ")
-    } else if state.doctor_checked_at.is_some() {
-        format!(" {checked_str} ")
-    } else {
-        String::new()
-    };
-    let hw = hint.chars().count() as u16;
-    if boxes[0].width > hw + 14 {
-        let hint_rect = Rect {
-            x: boxes[0].x + boxes[0].width.saturating_sub(hw + 1),
-            y: boxes[0].y,
-            width: hw,
-            height: 1,
-        };
-        Paragraph::new(Line::from(Span::styled(
-            hint,
-            sty(tokens::color::TEXT_DIM, None, mode),
-        )))
-        .render(hint_rect, buf);
-    }
-
-    let mut doc_lines = Vec::new();
+    let cw = usize::from(area.width.saturating_sub(4));
+    let s = |c| sty(c, None, mode);
+    let mut doc_lines: Vec<Line<'static>> = Vec::new();
+    let title_w = cw.saturating_sub(3);
     if !state.connected {
         // Information, not a control: the checks need the agent here.
         doc_lines.push(Line::from(vec![
-            Span::styled(" ! ", sty(tokens::color::NEEDS_YOU, None, mode)),
+            Span::styled(
+                "!  ",
+                s(tokens::color::NEEDS_YOU).add_modifier(Modifier::BOLD),
+            ),
             Span::styled(
                 wk_core::copy::DOCTOR_AGENT_DOWN_TITLE,
-                sty(tokens::color::TEXT, None, mode),
+                s(tokens::color::TEXT),
             ),
         ]));
-        let width = usize::from(doc_inner.width).saturating_sub(4);
-        for l in wrap_words(DOCTOR_IN_A_SHELL, width) {
+        for l in wrap_words(DOCTOR_IN_A_SHELL, title_w) {
             doc_lines.push(Line::from(Span::styled(
                 format!("   {l}"),
-                sty(tokens::color::TEXT_DIM, None, mode),
+                s(tokens::color::TEXT_DIM),
             )));
         }
     }
     if state.doctor_checks.is_empty() {
         if state.key_works("r") {
             doc_lines.push(Line::from(Span::styled(
-                " Press r to run doctor checks",
-                sty(tokens::color::TEXT_DIM, None, mode),
+                "Press r to run doctor checks",
+                s(tokens::color::TEXT_DIM),
             )));
         }
     } else {
-        let max_d = usize::from(doc_inner.width).saturating_sub(4);
-        for c in state
-            .doctor_checks
-            .iter()
-            .take(usize::from(doc_inner.height))
-        {
-            let (glyph, col) = if c.ok {
-                (tokens::glyph::SENT, tokens::color::DONE)
-            } else if c.level == "error" {
-                ("!", tokens::color::BLOCKED)
+        for c in &state.doctor_checks {
+            if c.ok {
+                // `✓ title detail`, the detail dim on the same row.
+                doc_lines.push(Line::from(vec![
+                    Span::styled(pad_right(tokens::glyph::SENT, 3), s(tokens::color::DONE)),
+                    Span::styled(c.title.clone(), s(tokens::color::TEXT)),
+                    Span::styled(format!(" {}", c.detail), s(tokens::color::TEXT_DIM)),
+                ]));
+                continue;
+            }
+            // `! title` in the level's colour, the detail wrapped below.
+            let col = if c.level == "error" {
+                tokens::color::BLOCKED
             } else {
-                ("!", tokens::color::NEEDS_YOU)
+                tokens::color::NEEDS_YOU
             };
             doc_lines.push(Line::from(vec![
-                Span::styled(format!(" {glyph} "), sty(col, None, mode)),
-                Span::styled(
-                    truncate_chars(&c.title, max_d / 2 + 8),
-                    sty(tokens::color::TEXT, None, mode),
-                ),
-                Span::styled(" ", Style::default()),
-                Span::styled(
-                    truncate_chars(&c.detail, max_d / 2),
-                    sty(tokens::color::TEXT_DIM, None, mode),
-                ),
+                Span::styled("!  ", s(col).add_modifier(Modifier::BOLD)),
+                Span::styled(c.title.clone(), s(col)),
             ]));
+            if !c.detail.is_empty() {
+                for l in wrap_words(&c.detail, title_w) {
+                    doc_lines.push(Line::from(Span::styled(
+                        format!("   {l}"),
+                        s(tokens::color::TEXT_DIM),
+                    )));
+                }
+            }
         }
     }
-    Paragraph::new(doc_lines).render(doc_inner, buf);
-
-    let data_title = if state.is_mac {
-        " data on this Mac "
-    } else {
-        " data on this computer "
-    };
-    let data_block = boxed_block(
-        Span::styled(data_title, sty(tokens::color::TEXT, None, mode)),
-        tokens::color::BORDER,
-        None,
-        mode,
-    );
-    let data_inner = data_block.inner(boxes[1]);
-    data_block.render(boxes[1], buf);
+    if doc_lines.is_empty() {
+        doc_lines.push(Line::default());
+    }
 
     let sess_files = state
         .data_stats
@@ -396,50 +383,117 @@ fn render_right_panel(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
         .find(|f| f.name == "sessions")
         .map(|f| f.files)
         .unwrap_or(0);
-    let log_days = state.data_stats.days_logged;
-
+    let plural = |n: u64, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    let label = |t: &str| Span::styled(pad_right(t, 11), s(tokens::color::TEXT_DIM));
     let data_lines = vec![
         Line::from(vec![
-            Span::styled(" sessions  ", sty(tokens::color::TEXT_DIM, None, mode)),
+            label("sessions"),
             Span::styled(
-                format!("{sess_files} files   "),
-                sty(tokens::color::TEXT, None, mode),
+                pad_right(&plural(sess_files, "file", "files"), 13),
+                s(tokens::color::TEXT),
             ),
             Span::styled(
-                "deleted after 7 days",
-                sty(tokens::color::TEXT_DIM, None, mode),
-            ),
-        ]),
-        Line::from(vec![
-            Span::styled(" logbook   ", sty(tokens::color::TEXT_DIM, None, mode)),
-            Span::styled(
-                format!("{log_days} days    "),
-                sty(tokens::color::TEXT, None, mode),
-            ),
-            Span::styled(
-                format!("kept {} days", state.logbook_days),
-                sty(tokens::color::TEXT_DIM, None, mode),
+                format!(
+                    "deleted after {}",
+                    plural(wk_core::sessions::SESSION_FILE_DAYS, "day", "days")
+                ),
+                s(tokens::color::TEXT_MUTED),
             ),
         ]),
         Line::from(vec![
-            Span::styled(" network   ", sty(tokens::color::TEXT_DIM, None, mode)),
+            label("logbook"),
+            Span::styled(
+                pad_right(&plural(state.data_stats.days_logged, "day", "days"), 13),
+                s(tokens::color::TEXT),
+            ),
+            Span::styled(
+                format!("kept {}", plural(state.logbook_days, "day", "days")),
+                s(tokens::color::TEXT_MUTED),
+            ),
+        ]),
+        Line::from(vec![
+            label("network"),
             Span::styled(
                 "only Slack and the AI summary",
-                sty(tokens::color::TEXT_DIM, None, mode),
+                s(tokens::color::TEXT_MUTED),
             ),
         ]),
     ];
-    Paragraph::new(data_lines).render(data_inner, buf);
 
-    let mut chips = vec![Span::raw(" ")];
-    for (k, label, accent) in visible_keys(
-        state,
-        &[
-            ("o", "open the config file", false),
-            ("r", "run checks again", false),
-        ],
-    ) {
-        chips.extend(chip(k, label, mode, accent));
+    // The doctor's rows shrink first ("··· N more") so the data box and
+    // the chips keep their place.
+    let data_h = data_lines.len() as u16 + 2;
+    let room = area.height.saturating_sub(data_h + 1 + 2 + 2);
+    let doc_rows = doc_lines.len().min(usize::from(room).max(1));
+    let doc_lines = fit_rows(doc_lines, doc_rows, mode);
+    let rects = stack(
+        Rect {
+            height: area.height.saturating_sub(2),
+            ..area
+        },
+        &[doc_rows as u16 + 2, data_h],
+    );
+    let mut bottom = area.y;
+    if let Some(r) = rects.first() {
+        titled_box("doctor".into(), doc_lines, None, *r, buf, mode);
+        // `checked 14:31 · r again` on the top border, 2 in from the corner.
+        let checked = state
+            .doctor_checked_at
+            .map(|at| format!("checked {}", format_hhmm(at, state.tz_offset_secs)));
+        let hint = match (checked, state.key_works("r")) {
+            (Some(c), true) => format!(" {c} · r again "),
+            (None, true) => " not checked · r again ".to_string(),
+            (Some(c), false) => format!(" {c} "),
+            (None, false) => String::new(),
+        };
+        let hw = hint.chars().count() as u16;
+        if !hint.is_empty() && r.width > hw + 14 {
+            Paragraph::new(Line::from(Span::styled(hint, s(tokens::color::TEXT_DIM)))).render(
+                Rect {
+                    x: r.x + r.width - hw - 2,
+                    y: r.y,
+                    width: hw,
+                    height: 1,
+                },
+                buf,
+            );
+        }
+        bottom = r.y + r.height;
     }
-    Paragraph::new(Line::from(chips)).render(boxes[2], buf);
+    if let Some(r) = rects.get(1) {
+        let title = if state.is_mac {
+            "data on this Mac"
+        } else {
+            "data on this computer"
+        };
+        titled_box(title.into(), data_lines, None, *r, buf, mode);
+        bottom = r.y + r.height;
+    }
+    if bottom + 1 < area.y + area.height {
+        let mut chips = Vec::new();
+        let mut used = 0usize;
+        for (k, label, accent) in visible_keys(
+            state,
+            &[
+                ("o", "open the config file", false),
+                ("r", "run checks again", false),
+            ],
+        ) {
+            let c = chip(k, label, mode, accent);
+            let n: usize = c.iter().map(|s| s.content.chars().count()).sum();
+            if used + n.saturating_sub(2) > usize::from(area.width) {
+                break;
+            }
+            used += n;
+            chips.extend(c);
+        }
+        Paragraph::new(Line::from(chips)).render(
+            Rect {
+                y: bottom + 1,
+                height: 1,
+                ..area
+            },
+            buf,
+        );
+    }
 }

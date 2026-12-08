@@ -337,6 +337,102 @@ pub fn render(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
     render_active_overlay(state, area, buf, mode);
 }
 
+/// Boxes of `heights` from the top of `area`, a blank row apart when that
+/// fits; a box that doesn't fit is left out with the ones after it.
+pub(crate) fn stack(area: Rect, heights: &[u16]) -> Vec<Rect> {
+    let n = heights.len() as u16;
+    let total: u16 = heights.iter().sum();
+    let gap = u16::from(total + n.saturating_sub(1) <= area.height);
+    let mut y = area.y;
+    let mut out = Vec::new();
+    for h in heights {
+        if y + h > area.y + area.height {
+            break;
+        }
+        out.push(Rect {
+            y,
+            height: *h,
+            ..area
+        });
+        y += h + gap;
+    }
+    out
+}
+
+/// A box with a bold title; its rows 1 column in from the border.
+pub(crate) fn titled_box(
+    title: String,
+    lines: Vec<Line<'static>>,
+    selected: Option<usize>,
+    area: Rect,
+    buf: &mut Buffer,
+    mode: ColorMode,
+) {
+    let block = boxed_block(
+        Span::styled(
+            format!(" {title} "),
+            sty(tokens::color::TEXT, None, mode).add_modifier(Modifier::BOLD),
+        ),
+        tokens::color::BORDER,
+        None,
+        mode,
+    );
+    let inner = block.inner(area);
+    block.render(area, buf);
+    if let Some(row) = selected.filter(|r| (*r as u16) < inner.height) {
+        let fill = match mode {
+            ColorMode::NoColor => ratatui::style::Style::default().add_modifier(Modifier::REVERSED),
+            _ => ratatui::style::Style::default().bg(tokens::color::SELECTION.to_ratatui(mode)),
+        };
+        fill_rect(
+            buf,
+            Rect {
+                y: inner.y + row as u16,
+                height: 1,
+                ..inner
+            },
+            fill,
+        );
+    }
+    let content = Rect {
+        x: inner.x + 1,
+        width: inner.width.saturating_sub(2),
+        ..inner
+    };
+    for (i, line) in lines
+        .into_iter()
+        .enumerate()
+        .take(usize::from(content.height))
+    {
+        let row = Rect {
+            y: content.y + i as u16,
+            height: 1,
+            ..content
+        };
+        // Write over the selection fill without clearing its background; a
+        // long row ends in `…` instead of a word cut off.
+        let line = fit_line(line, usize::from(row.width));
+        buf.set_line(row.x, row.y, &line, row.width);
+    }
+}
+
+/// `rows` lines of `items`, the last one "··· N more" when they don't fit.
+pub(crate) fn fit_rows(
+    mut lines: Vec<Line<'static>>,
+    rows: usize,
+    mode: ColorMode,
+) -> Vec<Line<'static>> {
+    if lines.len() > rows && rows > 0 {
+        let more = lines.len() - rows + 1;
+        lines.truncate(rows - 1);
+        lines.push(Line::from(Span::styled(
+            format!("··· {more} more"),
+            sty(tokens::color::TEXT_FAINT, None, mode),
+        )));
+    }
+    lines
+}
+
 /// Keys that cannot work right now are left out (rule 3); see
 /// `AppState::key_works`. On a muted session, `m` says it unmutes; while
 /// pings are paused, `p` says it resumes them.
