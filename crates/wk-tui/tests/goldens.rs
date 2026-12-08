@@ -2139,3 +2139,87 @@ fn an_unknown_why_shows_nothing() {
     assert!(!text.contains("brand_new_reason"), "{text}");
     assert!(text.contains("billing        first ping"), "{text}");
 }
+
+/// Settings in `config_list`'s shape: the registry, with `values` set.
+fn settings_with(values: &[(&str, &str)]) -> Vec<wk_tui::model::SettingItem> {
+    let settings: Vec<serde_json::Value> = wk_core::settings::ALL
+        .iter()
+        .map(|st| {
+            let value = values
+                .iter()
+                .find(|(k, _)| *k == st.key)
+                .map_or(st.default, |(_, v)| *v);
+            serde_json::json!({"key": st.key, "value": value, "default": st.default,
+                "group": st.group, "description": wk_core::settings::describe(st, value),
+                "changed": value != st.default})
+        })
+        .collect();
+    wk_tui::model::parse_config_list(&serde_json::json!({ "settings": settings }))
+}
+
+/// I1 (RF-9): with no session waiting, the preview uses neutral words; the
+/// track shows exactly the configured steps; nothing from the design's
+/// sample data is drawn.
+#[test]
+fn signals_draw_no_sample_data() {
+    let mut st = AppState::new(NOW, Some(0));
+    st.tab = Tab::Signals;
+    st.connected = true;
+    st.apply_source(SourceEvent::Settings(settings_with(&[
+        ("notify_after", "5"),
+        ("notify_repeat", "20"),
+    ])));
+    let text = screen_text(&st, 164, 34);
+    assert!(
+        text.contains("project · what the session is for — needs you, waiting 5m"),
+        "{text}"
+    );
+    assert!(text.contains("Next: what comes next"), "{text}");
+    for sample in [
+        "docs",
+        "update API reference",
+        "approve the new endpoint table",
+        "10m",
+        "30m",
+        "90m",
+        "needs-you",
+    ] {
+        assert!(!text.contains(sample), "{sample:?} on screen:\n{text}");
+    }
+    let track = text.lines().find(|l| l.contains('├')).unwrap();
+    assert_eq!(track.matches('●').count(), 2, "{text}");
+    let mins = text.lines().find(|l| l.contains("5m ")).unwrap();
+    assert!(mins.contains("20m"), "{text}");
+}
+
+/// I1: the preview is the composer's words for the waiting session, with
+/// notify_detail, and never an entity.
+#[test]
+fn slack_preview_follows_the_composer() {
+    let mut st = design_state();
+    st.tab = Tab::Signals;
+    let text = screen_text(&st, 164, 34);
+    assert!(
+        text.contains("docs · update API reference — needs you, waiting 10m"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Next: approve the new endpoint table"),
+        "{text}"
+    );
+
+    st.data.sessions[0].mission = "fix <auth> & tests".into();
+    let text = screen_text(&st, 164, 34);
+    assert!(
+        text.contains("docs · fix <auth> & tests — needs you"),
+        "{text}"
+    );
+
+    st.apply_source(SourceEvent::Settings(settings_with(&[(
+        "notify_detail",
+        "minimal",
+    )])));
+    let text = screen_text(&st, 164, 34);
+    assert!(text.contains(" docs — needs you, waiting 10m"), "{text}");
+    assert!(!text.contains("Next: approve"), "{text}");
+}

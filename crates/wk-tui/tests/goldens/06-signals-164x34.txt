@@ -6,10 +6,10 @@
  └───────────────────────────────────────────────────────────────────────────┘ │ 14:50  docs           reminder         30m                                       │
  ┌ when to ping ─────────────────────────────────────────────────────────────┐ │ 15:21  infra          reminder         90m                                       │
  │ a session that ▲ needs you, is ■ blocked or shows a permission prompt     │ │                                                                                  │
- │ ├─────● 10m───────● 30m─────────────────────────● 1h 30m →                │ └──────────────────────────────────────────────────────────────────────────────────┘
- │       first    reminder                   reminder                        │ ┌ sent today · 7 ──────────────────────────────────────────────────────────────────┐
- │                                                                           │ │ 14:30  docs           needs you, waiting 10m                          Mac Slack  │
- │ when done   off · d turns it on/off                                       │ │ 14:21  infra          blocked, waiting 30m                            Mac Slack  │
+ │ ├─────●───────────●───────────────────────────────────●─────▶             │ └──────────────────────────────────────────────────────────────────────────────────┘
+ │       10m         30m                                 90m                 │ ┌ sent today · 7 ──────────────────────────────────────────────────────────────────┐
+ │       first       reminder                            reminder            │ │ 14:30  docs           needs you, waiting 10m                          Mac Slack  │
+ │ when done   off · d turns it on                                           │ │ 14:21  infra          blocked, waiting 30m                            Mac Slack  │
  └───────────────────────────────────────────────────────────────────────────┘ │ 14:01  infra          blocked, waiting 10m                            Mac Slack  │
  ┌ limits ───────────────────────────────────────────────────────────────────┐ │ 12:31  mobile         blocked, waiting 10m ✓ answered 12:40           Mac Slack  │
  │ message      ● mission folder, mission, next step  ○ minimal folder only  │ │ 11:28  web-dashboard  needs you, waiting 30m                          Mac Slack  │
@@ -18,7 +18,7 @@
  │ after sleep  one message per waiting session at most                      │ │                                                                                  │
  └───────────────────────────────────────────────────────────────────────────┘ │                                                                                  │
  ┌ what Slack receives ──────────────────────────────────────────────────────┐ │                                                                                  │
- │ docs · update API reference — needs you, waiting 10m                      │ │                                                                                  │
+ │ ✋  docs · update API reference — needs you, waiting 10m                   │ │                                                                                  │
  │ Next: approve the new endpoint table                                      │ │                                                                                  │
  │ never your prompts, the transcript or your code                           │ │                                                                                  │
  │                                                                           │ │                                                                                  │

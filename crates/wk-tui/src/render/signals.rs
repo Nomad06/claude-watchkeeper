@@ -1,7 +1,7 @@
 //! Full-width Signals screen (`06-signals.png`).
 
 use super::{boxed_block, chip, pad_right, sty, truncate_chars, visible_keys};
-use crate::model::{format_hhmm, ScheduledItem, SentItem};
+use crate::model::{format_hhmm, ScheduledItem, SentItem, SessionItem, StateKind};
 use crate::state::{AppState, SignalsFocus};
 use crate::tokens::{self, ColorMode};
 use ratatui::{
@@ -266,68 +266,72 @@ fn render_when_to_ping_box(state: &AppState, area: Rect, buf: &mut Buffer, mode:
     let inner = block.inner(area);
     block.render(area, buf);
 
-    let steps = state.ping_minutes();
-    let step1 = steps.first().copied().unwrap_or(10);
-    let step2 = steps.get(1).copied().unwrap_or(30);
-    let step3 = steps.get(2).copied().unwrap_or(90);
-
     let notify_done = state.notify_done();
     let done_word = if notify_done { "on" } else { "off" };
-    let lines = vec![
-        Line::from(vec![
-            Span::styled(
-                " a session that ",
-                sty(tokens::color::TEXT_MUTED, None, mode),
+    let mut lines = vec![Line::from(vec![
+        Span::styled(
+            " a session that ",
+            sty(tokens::color::TEXT_MUTED, None, mode),
+        ),
+        Span::styled(
+            format!("{} needs you", tokens::state::NEEDS_YOU_GLYPH),
+            sty(tokens::color::NEEDS_YOU, None, mode),
+        ),
+        Span::styled(", is ", sty(tokens::color::TEXT_MUTED, None, mode)),
+        Span::styled(
+            format!("{} blocked", tokens::state::BLOCKED_GLYPH),
+            sty(tokens::color::BLOCKED, None, mode),
+        ),
+        Span::styled(
+            " or shows a permission prompt",
+            sty(tokens::color::TEXT_MUTED, None, mode),
+        ),
+    ])];
+    let (track, minutes, kinds, dots) = timeline(
+        &state.ping_minutes(),
+        usize::from(inner.width).saturating_sub(2),
+    );
+    let mut track_spans = vec![Span::raw(" ")];
+    for (i, ch) in track.chars().enumerate() {
+        let col = if dots.contains(&i) {
+            tokens::color::ACCENT
+        } else {
+            tokens::color::TEXT_FAINT
+        };
+        track_spans.push(Span::styled(ch.to_string(), sty(col, None, mode)));
+    }
+    lines.push(Line::from(track_spans));
+    lines.push(Line::from(Span::styled(
+        format!(" {minutes}"),
+        sty(tokens::color::TEXT, None, mode),
+    )));
+    lines.push(Line::from(Span::styled(
+        format!(" {kinds}"),
+        sty(tokens::color::TEXT_DIM, None, mode),
+    )));
+    lines.push(Line::from(vec![
+        Span::styled(" when done   ", sty(tokens::color::TEXT_DIM, None, mode)),
+        Span::styled(
+            format!("{done_word} · "),
+            sty(
+                if notify_done {
+                    tokens::color::DONE
+                } else {
+                    tokens::color::TEXT
+                },
+                None,
+                mode,
             ),
-            Span::styled(
-                format!("{} needs you", tokens::state::NEEDS_YOU_GLYPH),
-                sty(tokens::color::NEEDS_YOU, None, mode),
-            ),
-            Span::styled(", is ", sty(tokens::color::TEXT_MUTED, None, mode)),
-            Span::styled(
-                format!("{} blocked", tokens::state::BLOCKED_GLYPH),
-                sty(tokens::color::BLOCKED, None, mode),
-            ),
-            Span::styled(
-                " or shows a permission prompt",
-                sty(tokens::color::TEXT_MUTED, None, mode),
-            ),
-        ]),
-        Line::from(vec![Span::styled(
-            format!(
-                " ├─────● {}───────● {}─────────────────────────● {} {} ",
-                age((step1 * 60) as i64),
-                age((step2 * 60) as i64),
-                age((step3 * 60) as i64),
-                tokens::glyph::ARROW
-            ),
-            sty(tokens::color::ACCENT, None, mode),
-        )]),
-        Line::from(Span::styled(
-            "       first    reminder                   reminder",
+        ),
+        Span::styled(
+            if notify_done {
+                "d turns it off"
+            } else {
+                "d turns it on"
+            },
             sty(tokens::color::TEXT_DIM, None, mode),
-        )),
-        Line::default(),
-        Line::from(vec![
-            Span::styled(" when done   ", sty(tokens::color::TEXT_DIM, None, mode)),
-            Span::styled(
-                format!("{done_word} · "),
-                sty(
-                    if notify_done {
-                        tokens::color::DONE
-                    } else {
-                        tokens::color::TEXT
-                    },
-                    None,
-                    mode,
-                ),
-            ),
-            Span::styled(
-                "d turns it on/off",
-                sty(tokens::color::TEXT_DIM, None, mode),
-            ),
-        ]),
-    ];
+        ),
+    ]));
     Paragraph::new(lines).render(inner, buf);
 }
 
@@ -441,32 +445,136 @@ fn render_slack_preview_box(state: &AppState, area: Rect, buf: &mut Buffer, mode
     let inner = block.inner(area);
     block.render(area, buf);
 
-    let minimal = state.notify_minimal();
-    let first_line = if minimal {
-        " docs — needs you, waiting 10m"
-    } else {
-        " docs · update API reference — needs you, waiting 10m"
-    };
-    let second_line = if minimal {
-        " (mission and next step hidden)"
-    } else {
-        " Next: approve the new endpoint table"
-    };
-    let lines = vec![
-        Line::from(Span::styled(
-            first_line,
+    let mut lines = Vec::new();
+    if let Some(w) = preview_words(state) {
+        let mission = w
+            .slack_mission
+            .as_ref()
+            .map(|m| format!(" · {m}"))
+            .unwrap_or_default();
+        lines.push(Line::from(Span::styled(
+            format!(
+                " {} {}{mission} — {}, waiting {}",
+                w.icon, w.folder, w.what, w.ago
+            ),
             sty(tokens::color::TEXT, None, mode),
-        )),
-        Line::from(Span::styled(
-            second_line,
-            sty(tokens::color::TEXT_MUTED, None, mode),
-        )),
-        Line::from(Span::styled(
-            " never your prompts, the transcript or your code",
-            sty(tokens::color::TEXT_DIM, None, mode),
-        )),
-    ];
+        )));
+        if let Some(next) = &w.next {
+            lines.push(Line::from(Span::styled(
+                format!(" Next: {next}"),
+                sty(tokens::color::TEXT, None, mode),
+            )));
+        }
+    }
+    lines.push(Line::from(Span::styled(
+        " never your prompts, the transcript or your code",
+        sty(tokens::color::TEXT_DIM, None, mode),
+    )));
     Paragraph::new(lines).render(inner, buf);
+}
+
+/// What Slack would get for the first ping, from the agent's own composer
+/// (`notify::words`, with `notify_detail`): for the session that needs you
+/// (one waiting on a question before a permission prompt, as the Mac app
+/// picks it), else the neutral words. `None` with no steps configured.
+fn preview_words(state: &AppState) -> Option<wk_core::notify::Words> {
+    use wk_core::copy;
+    let first = *state.ping_minutes().first()?;
+    let waiting: Vec<&SessionItem> = state
+        .data
+        .sessions
+        .iter()
+        .filter(|s| s.group == 1 && s.state == StateKind::NeedsYou)
+        .collect();
+    let session = waiting
+        .iter()
+        .find(|s| s.reason != "permission")
+        .or_else(|| waiting.first());
+    let mut file = match session {
+        Some(s) => {
+            let cwd = if s.cwd.is_empty() { &s.folder } else { &s.cwd };
+            // The list shows "—" for a session without a mission.
+            let mission = Some(s.mission.as_str()).filter(|m| !m.is_empty() && *m != "—");
+            serde_json::json!({"cwd": cwd, "state": "needs-you", "mission": mission,
+                "next": s.next})
+        }
+        None => serde_json::json!({"cwd": copy::PREVIEW_FOLDER, "state": "needs-you",
+            "mission": copy::PREVIEW_MISSION, "next": copy::PREVIEW_NEXT}),
+    };
+    file["updated_at"] = (state.now - (first * 60) as i64).into();
+    let file = file.as_object()?;
+    Some(wk_core::notify::words(
+        file,
+        state.now,
+        state.notify_minimal(),
+    ))
+}
+
+/// The when-to-ping track (`tui/06`): one dot per configured step, placed by
+/// its minutes on a 61-column track (narrower when the box is) and pushed
+/// right of the last dot's labels; under each dot its minutes and
+/// `first`/`reminder`. With no room for the labels the dots stay 2 apart and
+/// a label that would overlap is left out; a dot never is.
+/// Returns the track, the minutes row, the kinds row and the dots' columns.
+pub fn timeline(steps: &[u64], width: usize) -> (String, String, String, Vec<usize>) {
+    if steps.is_empty() || width < 3 {
+        return Default::default();
+    }
+    let mins: Vec<String> = steps.iter().map(|m| format!("{m}m")).collect();
+    let kind = |i: usize| if i == 0 { "first" } else { "reminder" };
+    let track = width.min(61);
+    let span = track.saturating_sub(7).max(1) as u64;
+    let max = steps.iter().copied().max().unwrap_or(1).max(1);
+    let place = |labels: bool| {
+        let mut out = Vec::new();
+        let mut min = 1usize;
+        for (i, m) in steps.iter().enumerate() {
+            let p = ((m.saturating_mul(span) / max) as usize).max(min);
+            out.push(p);
+            min = p + if labels {
+                mins[i].len().max(kind(i).len()) + 1
+            } else {
+                2
+            };
+        }
+        out
+    };
+    let mut dots = place(true);
+    if dots.last().is_some_and(|l| l + 1 >= width) {
+        dots = place(false);
+    }
+    let last = dots.last().copied().unwrap_or(0);
+    let end = (last + 6).max(track - 1).min(width - 1).max(last + 1);
+    let track: String = (0..=end)
+        .map(|i| {
+            if i == 0 {
+                '├'
+            } else if i == end {
+                '▶'
+            } else if dots.contains(&i) {
+                '●'
+            } else {
+                '─'
+            }
+        })
+        .collect();
+    let row = |label: &dyn Fn(usize) -> String| {
+        let mut out = String::new();
+        let mut used = 0usize;
+        for (i, p) in dots.iter().enumerate() {
+            let text = label(i);
+            let fits = *p >= used + usize::from(used > 0) && p + text.len() <= width;
+            if fits {
+                out.push_str(&" ".repeat(p - used));
+                out.push_str(&text);
+                used = p + text.len();
+            }
+        }
+        out
+    };
+    let minutes = row(&|i| mins[i].clone());
+    let kinds = row(&|i| kind(i).to_string());
+    (track, minutes, kinds, dots)
 }
 
 fn render_right_column(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
@@ -683,4 +791,60 @@ fn sent_lines(state: &AppState, width: u16, mode: ColorMode) -> Vec<Line<'static
             ])
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::timeline;
+
+    /// Every step gets its dot, in order, inside the width; labels never
+    /// overlap or run past it.
+    fn check(steps: &[u64], width: usize) -> (String, String, String) {
+        let (track, mins, kinds, dots) = timeline(steps, width);
+        assert_eq!(dots.len(), steps.len(), "{steps:?} at {width}");
+        assert_eq!(track.matches('●').count(), steps.len(), "{track}");
+        assert!(dots.windows(2).all(|w| w[0] < w[1]), "{dots:?}");
+        for row in [&track, &mins, &kinds] {
+            assert!(row.chars().count() <= width, "{row:?} at {width}");
+        }
+        (track, mins, kinds)
+    }
+
+    #[test]
+    fn the_design_steps_sit_where_the_template_has_them() {
+        let (track, mins, kinds) = check(&[10, 30, 90], 72);
+        assert_eq!(
+            track,
+            "├─────●───────────●───────────────────────────────────●─────▶"
+        );
+        // Each label starts under its dot; the template has the last two
+        // columns further right (56, its dot at 54).
+        assert_eq!(
+            mins,
+            "      10m         30m                                 90m"
+        );
+        assert_eq!(
+            kinds,
+            "      first       reminder                            reminder"
+        );
+    }
+
+    #[test]
+    fn any_number_of_steps_keeps_every_dot() {
+        assert_eq!(timeline(&[], 72).3, Vec::<usize>::new());
+        let (_, mins, kinds) = check(&[25], 72);
+        assert_eq!((mins.trim(), kinds.trim()), ("25m", "first"));
+        let (_, mins, _) = check(&[10, 12, 15], 72);
+        for m in ["10m", "12m", "15m"] {
+            assert!(mins.contains(m), "{mins}");
+        }
+        let (_, mins, _) = check(&[1, 2, 120], 72);
+        assert!(mins.contains("1m") && mins.contains("2m") && mins.contains("120m"));
+        // Narrow boxes and many steps: the dots stay, labels may go (a
+        // track needs 2 columns a step and its two ends).
+        for width in [8, 12, 30, 40] {
+            check(&[10, 30, 90], width);
+            check(&[5, 10, 15, 20, 25, 30, 35, 40, 45], width.max(20));
+        }
+    }
 }
