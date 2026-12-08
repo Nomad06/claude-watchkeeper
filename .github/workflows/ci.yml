@@ -27,7 +27,8 @@ jobs:
           cargo_version() { sed -n 's/^version = "\(.*\)"/\1/p' "$1" | head -n 1; }
           want=$(jq -r .version .claude-plugin/plugin.json)
           echo "plugin.json $want"
-          test -n "$want" && test "$want" != null
+          test -n "$want"
+          test "$want" != null
           bad=0
           for c in watchkeeper wk-core wk-tui xtask; do
             v=$(cargo_version "crates/$c/Cargo.toml")
