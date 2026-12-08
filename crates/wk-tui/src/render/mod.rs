@@ -313,19 +313,23 @@ pub fn render(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
 }
 
 /// Keys that cannot work right now are left out (rule 3); see
-/// `AppState::key_works`. On a muted session, `m` says it unmutes.
+/// `AppState::key_works`. On a muted session, `m` says it unmutes; while
+/// pings are paused, `p` says it resumes them.
 pub(crate) fn visible_keys<'a>(
     state: &AppState,
     items: &[(&'a str, &'a str, bool)],
 ) -> Vec<(&'a str, &'a str, bool)> {
     let muted = state.tab == Tab::Watch && state.selected_session().is_some_and(|s| s.muted);
+    let paused = state.data.signals.paused_until.is_some();
     items
         .iter()
         .copied()
         .filter(|(k, _, _)| state.key_works(k))
-        .map(|(k, label, accent)| match (k, label, muted) {
-            ("m", "mute pings", true) => (k, "unmute pings", accent),
-            ("m", "mute", true) => (k, "unmute", accent),
+        .map(|(k, label, accent)| match (k, label) {
+            ("m", "mute pings") if muted => (k, "unmute pings", accent),
+            ("m", "mute") if muted => (k, "unmute", accent),
+            ("p", "pause pings") if paused => (k, "resume pings", accent),
+            ("p", "pause 1h" | "pause") if paused => (k, "resume", accent),
             _ => (k, label, accent),
         })
         .collect()

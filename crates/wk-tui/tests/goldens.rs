@@ -1682,7 +1682,28 @@ fn key_bars_carry_the_designs_words() {
     );
 }
 
-/// Rule 3: a key that can't work for this session right now isn't shown.
+/// I5: while pings are paused, `p` resumes them, and every bar says so.
+#[test]
+fn paused_bars_say_p_resumes() {
+    let last = |st: &AppState, w: u16, h: u16| {
+        screen_text(st, w, h)
+            .lines()
+            .nth(usize::from(h) - 1)
+            .unwrap()
+            .to_string()
+    };
+    let mut watch = design_state();
+    watch.data.signals.paused_until = Some(NOW + 58 * 60);
+    let mut signals = watch.clone();
+    signals.tab = Tab::Signals;
+    for (st, w, h) in [(&watch, 164, 34), (&signals, 164, 34), (&signals, 100, 30)] {
+        let bar = last(st, w, h);
+        assert!(bar.contains("p  resume"), "{w}x{h}: {bar}");
+        assert!(!bar.contains("pause"), "{w}x{h}: {bar}");
+    }
+    assert!(last(&watch, 164, 34).contains("p  resume pings"));
+}
+
 /// I10: the data box counts the days the logbook holds, not its files
 /// (each day has a markdown file and one JSON file per session).
 #[test]
@@ -1739,6 +1760,7 @@ fn quiet_hours_read_both_forms() {
     }
 }
 
+/// Rule 3: a key that can't work for this session right now isn't shown.
 #[test]
 fn keys_that_cannot_work_are_not_shown() {
     let mut st = design_state();
