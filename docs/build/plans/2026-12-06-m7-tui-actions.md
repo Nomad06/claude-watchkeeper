@@ -28,8 +28,9 @@ Make the M6 keys and screens act (`jump`, `mute`, `pause`, copy with OSC 52 over
 4. **State and renderers (`crates/wk-tui/src/{state,render/*}.rs`)**
    - **Screens:** `04-command-palette`, `06-signals`, `07-settings` and the `?` Help overlay.
    - **Keys:** every bar, chip and Help row goes through `visible_keys` / `AppState::key_works`, so a key is shown only when it works now. Below 80 columns only the list's own keys work and no overlay is drawn.
-   - **Text entry:** filter, palette, logbook search and value edit modes take every key as text.
+   - **Text entry:** filter, palette, logbook search and value edit modes take every key as text. While the filter, the search or a value edit has the keys, `key_works` says no to every key and the bar (`bar_keys`) names only what `↵` and `esc` do there.
    - **Signals:** the Slack preview comes from `wk_core::notify::words`. The ping track draws exactly the configured steps. The strip uses the Mac app's paused, daily-limit, quiet and agent-down words.
+   - **Layout (06, 07):** the templates' grids. Boxes are as tall as their rows (`render::stack`, `render::titled_box`), a blank row apart when they fit; a box that doesn't fit is left out, a long list ends in "··· N more" (`render::fit_rows`), and a row too long ends in `…`. Settings shows "deleted after N days" from `wk_core::sessions::SESSION_FILE_DAYS`, which the hook's prune uses too.
    - **Toasts** expire after 3 seconds.
 
 ## Tests
