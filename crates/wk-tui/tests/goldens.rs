@@ -2234,3 +2234,72 @@ fn a_logbook_entry_without_a_start_invents_none() {
     assert!(!text.contains("??"), "{text}");
     assert!(text.contains("## → 10:40 · api"), "{text}");
 }
+
+/// M13: Signals' strip says what holds pings back in the Mac app's words
+/// (m5), in its order: agent down, then paused, daily limit, quiet.
+#[test]
+fn signal_strips_use_the_mac_words() {
+    let strip = |st: &AppState| -> String {
+        let text = screen_text(st, 164, 34);
+        text.lines().nth(1).unwrap().to_string()
+    };
+    let mut base = design_state();
+    base.tab = Tab::Signals;
+    assert!(
+        strip(&base).contains("● on · pings go out when"),
+        "{}",
+        strip(&base)
+    );
+
+    let mut paused = base.clone();
+    paused.data.signals.paused_until = Some(NOW + 58 * 60);
+    let s = strip(&paused);
+    assert!(
+        s.contains("Paused until 15:30 · No pings for the next 58m"),
+        "{s}"
+    );
+    assert!(!s.contains("pings go out"), "{s}");
+
+    let mut limit = base.clone();
+    limit.data.signals.sent_today = 20;
+    let s = strip(&limit);
+    assert!(
+        s.contains(
+            "Daily limit reached · Pings start again tomorrow. Raise the limit in Settings."
+        ),
+        "{s}"
+    );
+
+    let mut quiet = base.clone();
+    quiet.data.signals.quiet_until = Some(at(15, 0));
+    quiet.data.signals.quiet_catchup = vec![wk_tui::model::CatchupItem {
+        at: at(15, 0),
+        sid: "7c2e91f0-4b1d-4e8a-9c3f-2d61b0a7e5c4".into(),
+        folder: "docs".into(),
+    }];
+    let s = strip(&quiet);
+    assert!(
+        s.contains(
+            "Quiet until 15:00 · docs will get one message at 15:00 if it is still waiting."
+        ),
+        "{s}"
+    );
+
+    let mut all = quiet.clone();
+    all.data.signals.paused_until = Some(NOW + 58 * 60);
+    all.data.signals.sent_today = 20;
+    let s = strip(&all);
+    assert!(
+        s.contains("Paused until 15:30 · No pings for the next 58m · Daily limit reached · Quiet until 15:00"),
+        "{s}"
+    );
+
+    let mut down = all.clone();
+    down.connected = false;
+    let s = strip(&down);
+    assert!(
+        s.contains("The watchkeeper agent is not running · Pings use the bash timers until it starts again."),
+        "{s}"
+    );
+    assert!(!s.contains("Paused") && !s.contains("pings go out"), "{s}");
+}

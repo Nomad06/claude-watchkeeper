@@ -34,42 +34,93 @@ pub fn render_full(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMo
     render_right_column(state, cols[1], buf, mode);
 }
 
-fn render_status_strip(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
+/// What holds pings back, in the Mac app's order (Presentation.cards): the
+/// agent down alone; else paused, the daily limit and quiet hours, the first
+/// with its detail. Each is a (colour, words) pair; empty when pings go out.
+pub fn hold_words(state: &AppState) -> Vec<(tokens::ColorToken, String)> {
+    use wk_core::copy;
     let sig = &state.data.signals;
-    let (dot_col, state_word) = if sig.paused_until.is_some() {
-        (tokens::color::STALE, "paused")
-    } else if sig.quiet_until.is_some() {
-        (tokens::color::TEXT_DIM, "quiet")
-    } else {
-        (tokens::color::DONE, "on")
-    };
-    let left = vec![
-        Span::styled(
-            " Signals  ",
-            sty(tokens::color::TEXT, None, mode).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            format!("{} ", tokens::state::WORKING_GLYPH),
-            sty(dot_col, None, mode),
-        ),
-        Span::styled(
-            format!("{state_word} "),
-            sty(dot_col, None, mode).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
+    let now = state.now;
+    let clock = |at: i64| format_hhmm(at, state.tz_offset_secs);
+    if !state.connected {
+        return vec![
+            (tokens::color::BLOCKED, copy::AGENT_DOWN_TITLE.to_string()),
+            (
+                tokens::color::TEXT_DIM,
+                copy::DOCTOR_AGENT_DOWN_DETAIL.to_string(),
+            ),
+        ];
+    }
+    let mut out = Vec::new();
+    if let Some(until) = sig.paused_until.filter(|u| *u > now) {
+        out.push((tokens::color::ACCENT, copy::paused_until(&clock(until))));
+        out.push((
+            tokens::color::TEXT_DIM,
+            copy::no_pings_for(&age(until - now)),
+        ));
+    }
+    if sig.daily_max > 0 && sig.sent_today >= sig.daily_max {
+        out.push((tokens::color::TEXT, copy::DAILY_LIMIT_TITLE.to_string()));
+        if out.len() == 1 {
+            out.push((
+                tokens::color::TEXT_DIM,
+                copy::DAILY_LIMIT_DETAIL.to_string(),
+            ));
+        }
+    }
+    if let Some(until) = sig.quiet_until.filter(|u| *u > now) {
+        let first = out.is_empty();
+        out.push((tokens::color::TEXT_MUTED, copy::quiet_until(&clock(until))));
+        let folders: Vec<String> = sig.quiet_catchup.iter().map(|c| c.folder.clone()).collect();
+        if let Some(c) = copy::quiet_catchup(&folders, &clock(until)).filter(|_| first) {
+            out.push((tokens::color::TEXT_DIM, c));
+        }
+    }
+    out
+}
+
+fn render_status_strip(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
+    let holds = hold_words(state);
+    let mut left = vec![Span::styled(
+        " Signals  ",
+        sty(tokens::color::TEXT, None, mode).add_modifier(Modifier::BOLD),
+    )];
+    if holds.is_empty() {
+        left.push(Span::styled(
+            format!("{} on ", tokens::state::WORKING_GLYPH),
+            sty(tokens::color::DONE, None, mode),
+        ));
+        left.push(Span::styled(
             "· pings go out when a session has waited on you for a while",
             sty(tokens::color::TEXT_DIM, None, mode),
-        ),
-    ];
+        ));
+    } else {
+        left.push(Span::styled(
+            format!("{} ", tokens::state::WORKING_GLYPH),
+            sty(holds[0].0, None, mode),
+        ));
+        for (i, (col, words)) in holds.into_iter().enumerate() {
+            if i > 0 {
+                left.push(Span::styled(
+                    " · ",
+                    sty(tokens::color::TEXT_DIM, None, mode),
+                ));
+            }
+            left.push(Span::styled(words, sty(col, None, mode)));
+        }
+    }
     let right = "replying to a session cancels its pending pings ";
     let used: usize = left.iter().map(|s| s.content.chars().count()).sum();
-    let gap = usize::from(area.width).saturating_sub(used + right.chars().count());
     let mut spans = left;
-    spans.push(Span::raw(" ".repeat(gap)));
-    spans.push(Span::styled(
-        right,
-        sty(tokens::color::TEXT_DIM, None, mode),
-    ));
+    // The note on the right only while it fits.
+    if used + right.chars().count() < usize::from(area.width) {
+        let gap = usize::from(area.width) - used - right.chars().count();
+        spans.push(Span::raw(" ".repeat(gap)));
+        spans.push(Span::styled(
+            right,
+            sty(tokens::color::TEXT_DIM, None, mode),
+        ));
+    }
     Paragraph::new(Line::from(spans)).render(area, buf);
 }
 
