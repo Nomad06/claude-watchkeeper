@@ -119,7 +119,7 @@ pub fn takes_mute_button(file: &Map<String, Value>) -> bool {
 
 /// First ping payload (`chat.postMessage`) for needs-you, permission, blocked,
 /// or finished. `mute` is the Mute button's token: `None` posts without the
-/// button (rule 3: only while Socket Mode is connected).
+/// button (rule 3: only while Socket Mode is connected); `minimal` never has it.
 pub fn first_ping_payload(
     channel: &str,
     mute: Option<&str>,
@@ -172,11 +172,12 @@ pub fn first_ping_payload(
         // No command text: Slack gets only what rule 4 lists (RF-16).
         blocks.push(context_block(copy::SLACK_APP_PERMISSION_CONTEXT));
     } else {
-        // Minimal sends only the folder name and the wait (RF-27).
+        // Minimal is n3's "Folder only" sample: the header line only, with
+        // no terminal tab line and no Mute button (RF-27, RF-27b).
         if let Some(label) = terminal_label(file).filter(|_| !minimal) {
             blocks.push(context_block(&copy::slack_terminal(&label)));
         }
-        if let Some(token) = mute.filter(|_| takes_mute_button(file)) {
+        if let Some(token) = mute.filter(|_| !minimal && takes_mute_button(file)) {
             blocks.push(mute_actions_block(token));
         }
     }
@@ -524,18 +525,16 @@ mod tests {
             min_p["blocks"][0]["text"]["text"],
             "✋ *docs* — needs you, waiting 10m"
         );
-        // RF-27: minimal sends only the folder name and the wait, so no
-        // terminal tab line; the Mute button is a control, not session data.
+        // RF-27b: minimal is n3's "Folder only" sample, the header line
+        // only: no terminal tab line and no Mute button, even with a token.
         assert_eq!(
             min_p["blocks"],
-            json!([
-                section_block("✋ *docs* — needs you, waiting 10m"),
-                mute_actions_block(TOKEN),
-            ]),
+            json!([section_block("✋ *docs* — needs you, waiting 10m")]),
             "{min_p}"
         );
         assert_eq!(min_p["text"], "✋ *docs* — needs you, waiting 10m");
-        let min_blocked = first_ping_payload("C1234567", None, &blocked, NOW, true);
+        assert!(!min_p.to_string().contains(TOKEN), "{min_p}");
+        let min_blocked = first_ping_payload("C1234567", Some(TOKEN), &blocked, NOW, true);
         assert_eq!(
             min_blocked["blocks"],
             json!([section_block("⛔ *infra* — blocked, waiting 10m")]),

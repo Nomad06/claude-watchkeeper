@@ -819,9 +819,10 @@ pub(crate) fn send_slack(sc: &SendCtx, cfg: &Config, sp: &SlackPing<'_>) -> bool
         }
     }
 
-    // The Mute button only while it can work (rule 3); its value is a random
-    // token, never the session id (rule 4).
-    let token = (sp.socket_live && slack_app::takes_mute_button(sp.file))
+    // The Mute button only while it can work (rule 3), and never under
+    // minimal (RF-27b); its value is a random token, never the session id
+    // (rule 4).
+    let token = (sp.socket_live && !minimal && slack_app::takes_mute_button(sp.file))
         .then(slack::mute_token)
         .flatten();
     let payload =
@@ -1624,6 +1625,66 @@ mod tests {
         assert!(done(&d));
         assert!(answered(&c.tick(later + 600)).is_empty());
         slack::test_base::set(None);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// RF-27b: with `notify_detail=minimal` an app-mode first ping is n3's
+    /// "Folder only" sample, the header line only, even with the socket up;
+    /// no Mute token is made or kept.
+    #[test]
+    fn minimal_posts_the_header_only_and_keeps_no_token() {
+        let srv = FakeSlack::start();
+        slack::test_base::set(Some(srv.base.clone()));
+        let d = tmp("minimal-app");
+        std::fs::create_dir_all(d.join("secrets")).unwrap();
+        std::fs::write(
+            d.join("config"),
+            "notify=slack\nslack_mode=app\nnotify_detail=minimal\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("secrets/slack-bot-token"), "xoxb-test-000000\n").unwrap();
+        std::fs::write(d.join("secrets/slack-channel"), "C0123456789\n").unwrap();
+        let file = json!({"session_id": "s-1", "cwd": "/home/u/api", "state": "needs-you",
+                          "reason": "question", "mission": "secret mission",
+                          "next": "secret next", "updated_at": S0, "turn_ended_at": S0,
+                          "terminal": {"label": "iTerm2 · tab 3"}});
+        let file = file.as_object().unwrap().clone();
+        let cfg = Config::load(&d);
+        let msg = notify::message(&file, S0 + 600, true);
+        let sp = SlackPing {
+            sid: "s-1",
+            stamp: S0,
+            level: 1,
+            file: &file,
+            now: S0 + 600,
+            folder: "api",
+            state: "needs-you",
+            reason: "question",
+            legacy_text: &msg.slack,
+            socket_live: true,
+        };
+        let (ok, calls) = with(&d, Ok(Vec::new()), |cx| {
+            send_slack(&send_ctx(cx), &cfg, &sp)
+        });
+        slack::test_base::set(None);
+        assert!(ok);
+        assert!(calls.is_empty(), "{calls:?}");
+        let sent = srv.calls.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(sent[0].0, "chat.postMessage");
+        assert_eq!(
+            sent[0].1["blocks"],
+            json!([{"type": "section",
+                    "text": {"type": "mrkdwn", "text": "✋ *api* — needs you, waiting 10m"}}]),
+            "{:?}",
+            sent[0].1
+        );
+        let posted: Vec<Value> = day_events(&d)
+            .into_iter()
+            .filter(|e| e["kind"] == "slack_posted")
+            .collect();
+        assert_eq!(posted.len(), 1, "{posted:?}");
+        assert!(posted[0].get("token").is_none(), "{posted:?}");
         std::fs::remove_dir_all(d).unwrap();
     }
 
