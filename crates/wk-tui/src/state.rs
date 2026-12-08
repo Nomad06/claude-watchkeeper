@@ -947,6 +947,10 @@ impl AppState {
                 let Some(setting) = self.settings.get(self.settings_selected) else {
                     return vec![];
                 };
+                // Unchanged: writing it would pin the default into the file.
+                if self.edit_draft == setting.value {
+                    return vec![];
+                }
                 let key_name = setting.key.clone();
                 let value = self.edit_draft.clone();
                 vec![Action::Source(SourceCmd::ConfigSet {
@@ -1178,35 +1182,27 @@ impl AppState {
                     SignalsFocus::Limits => SignalsFocus::Channels,
                 };
             }
-            KeyCode::Up | KeyCode::Char('k') | KeyCode::Down | KeyCode::Char('j') => {
-                if self.signals_focus == SignalsFocus::Channels
-                    && self.data.signals.channels.len() > 1
-                {
-                    self.signals_channel_idx = 1 - self.signals_channel_idx.min(1);
-                }
+            // The channels in the order the agent sends them.
+            KeyCode::Up | KeyCode::Char('k') if self.signals_focus == SignalsFocus::Channels => {
+                self.signals_channel_idx = self.signals_channel_idx.saturating_sub(1);
+            }
+            KeyCode::Down | KeyCode::Char('j') if self.signals_focus == SignalsFocus::Channels => {
+                let last = self.data.signals.channels.len().saturating_sub(1);
+                self.signals_channel_idx = (self.signals_channel_idx + 1).min(last);
             }
             KeyCode::Char(' ') => match self.signals_focus {
                 SignalsFocus::Channels => {
-                    let desktop_on = self
-                        .data
-                        .signals
-                        .channels
-                        .iter()
-                        .find(|c| c.id == "desktop")
-                        .is_some_and(|c| c.on);
-                    let slack_on = self
-                        .data
-                        .signals
-                        .channels
-                        .iter()
-                        .find(|c| c.id == "slack")
-                        .is_some_and(|c| c.on);
-                    let (mut d, mut s) = (desktop_on, slack_on);
-                    if self.signals_channel_idx == 0 {
-                        d = !d;
-                    } else {
-                        s = !s;
-                    }
+                    let chans = &self.data.signals.channels;
+                    let Some(picked) = chans.get(self.signals_channel_idx) else {
+                        return vec![];
+                    };
+                    let on = |id: &str| {
+                        chans
+                            .iter()
+                            .find(|c| c.id == id)
+                            .is_some_and(|c| c.on != (c.id == picked.id))
+                    };
+                    let (d, s) = (on("desktop"), on("slack"));
                     let val = match (d, s) {
                         (true, true) => "desktop,slack",
                         (true, false) => "desktop",
@@ -1457,6 +1453,55 @@ mod tests {
         assert_eq!((st.notify_done(), st.notify_minimal()), before);
         st.apply_settings_for_test("notify_done", "1");
         assert!(st.notify_done());
+    }
+
+    /// M14: `↵` on a value that didn't change writes nothing (it would pin
+    /// a default into the config file).
+    #[test]
+    fn saving_an_unchanged_value_writes_nothing() {
+        let mut st = sample_state();
+        st.tab = Tab::Settings;
+        st.handle_key(key(KeyCode::Enter));
+        assert_eq!(st.mode, InputMode::ValueEdit);
+        assert!(st.handle_key(key(KeyCode::Enter)).is_empty());
+        assert_eq!(st.mode, InputMode::Normal);
+        st.handle_key(key(KeyCode::Enter));
+        st.handle_key(key(KeyCode::Char('5')));
+        assert_eq!(
+            st.handle_key(key(KeyCode::Enter)),
+            vec![Action::Source(SourceCmd::ConfigSet {
+                key: "notify_after".into(),
+                value: "105".into(),
+            })]
+        );
+    }
+
+    /// M14: ↑↓ and space follow the channels in the order the agent sends.
+    #[test]
+    fn channel_keys_follow_the_agents_order() {
+        let mut st = sample_state();
+        st.data.signals.channels.reverse();
+        assert_eq!(st.data.signals.channels[0].id, "slack");
+        st.handle_key(key(KeyCode::Char('3')));
+        // First row: Slack. Space turns it off.
+        assert_eq!(
+            st.handle_key(key(KeyCode::Char(' '))),
+            vec![Action::Source(SourceCmd::ConfigSet {
+                key: "notify".into(),
+                value: "desktop".into(),
+            })]
+        );
+        st.handle_key(key(KeyCode::Down));
+        assert_eq!(
+            st.handle_key(key(KeyCode::Char(' '))),
+            vec![Action::Source(SourceCmd::ConfigSet {
+                key: "notify".into(),
+                value: "slack".into(),
+            })]
+        );
+        // ↓ at the last row stays there.
+        st.handle_key(key(KeyCode::Down));
+        assert_eq!(st.signals_channel_idx, 1);
     }
 
     /// M7 (rule 3): `o` opens the config file only once it exists.

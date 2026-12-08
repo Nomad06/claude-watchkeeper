@@ -124,8 +124,14 @@ fn render_channels_box(state: &AppState, area: Rect, buf: &mut Buffer, mode: Col
         .find(|c| c.id == "slack")
         .is_some_and(|c| c.on);
 
-    let desktop_sel = focused && state.signals_channel_idx == 0;
-    let slack_sel = focused && state.signals_channel_idx == 1;
+    // The rows and the selection follow the agent's channel order.
+    let picked = sig
+        .channels
+        .get(state.signals_channel_idx)
+        .map(|c| c.id.as_str());
+    let desktop_sel = focused && picked == Some("desktop");
+    let slack_sel = focused && picked == Some("slack");
+    let slack_first = sig.channels.first().is_some_and(|c| c.id == "slack");
 
     let d_check = if desktop_on { "[x]" } else { "[ ]" };
     let s_check = if slack_on { "[x]" } else { "[ ]" };
@@ -175,7 +181,7 @@ fn render_channels_box(state: &AppState, area: Rect, buf: &mut Buffer, mode: Col
         "s set up Slack".to_string()
     };
 
-    let lines = vec![
+    let mut lines = vec![
         Line::from(vec![
             Span::styled(
                 if desktop_sel {
@@ -244,6 +250,9 @@ fn render_channels_box(state: &AppState, area: Rect, buf: &mut Buffer, mode: Col
             ),
         ]),
     ];
+    if slack_first {
+        lines.reverse();
+    }
     Paragraph::new(lines).render(inner, buf);
 }
 

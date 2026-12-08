@@ -1769,6 +1769,21 @@ fn settings_hide_o_without_a_config_file() {
     }
 }
 
+/// M14: the channel rows follow the agent's order (↑↓ and space use it).
+#[test]
+fn channel_rows_follow_the_agents_order() {
+    let mut st = design_state();
+    st.tab = Tab::Signals;
+    st.data.signals.channels.reverse();
+    let text = screen_text(&st, 164, 34);
+    let row = |name: &str| {
+        text.lines()
+            .position(|l| l.contains(&format!("] {name}")))
+            .unwrap()
+    };
+    assert!(row("Slack") < row("Mac"), "{text}");
+}
+
 /// I10: the data box counts the days the logbook holds, not its files
 /// (each day has a markdown file and one JSON file per session).
 #[test]
