@@ -7,7 +7,7 @@ Placeholders: `{folder}` is the session's folder name, `{mission}` and `{next}` 
 Formatting rules:
 - Times are written `10m`, `1h 5m`.
 - Leave out any part whose value is missing, together with its separator.
-- With `notify_detail=minimal`, drop `{mission}`, `{next}` and `{cmd}` everywhere.
+- With `notify_detail=minimal`, drop `{mission}`, `{next}` and `{cmd}` everywhere, and Slack app mode's `In {terminal label}` context line: Slack gets only the folder name and the waiting time.
 
 ## 1. What triggers a ping
 
@@ -89,7 +89,7 @@ A Slack app with a bot token. Buttons work through Socket Mode, which the agent 
 | answered | edit the first message (add the chip line `Answered at {time}, after {wait}`) and post `✅ Answered after {wait}. No more pings for this one.` in the thread | edit + thread |
 | finished | `✅ *{folder}* · {mission} — finished after {duration}` / `Next: {next}` / context `Sent because "finishes" is turned on` | new message |
 | daily summary | `📓 *Logbook · {Day D Mon}* — {n} sessions, {d} done, {o} still open`, then one line per entry: `{emoji} *{folder}* — {mission} → {next}` or `· still open` / context `Daily summary at {digest} · turn it off in Settings › Logbook` | new message |
-| minimal detail | `✋ *{folder}* — needs you, waiting {wait}` | as above |
+| minimal detail | `✋ *{folder}* — needs you, waiting {wait}`, with no `In {terminal label}` context line (the button stays) | as above |
 
 Button `Mute this session` mutes that session's pings, like `m` in the terminal app. It is the only Slack button. Slack can never reply to a session or approve a command.
 

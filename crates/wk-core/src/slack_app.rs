@@ -172,7 +172,8 @@ pub fn first_ping_payload(
         // No command text: Slack gets only what rule 4 lists (RF-16).
         blocks.push(context_block(copy::SLACK_APP_PERMISSION_CONTEXT));
     } else {
-        if let Some(label) = terminal_label(file) {
+        // Minimal sends only the folder name and the wait (RF-27).
+        if let Some(label) = terminal_label(file).filter(|_| !minimal) {
             blocks.push(context_block(&copy::slack_terminal(&label)));
         }
         if let Some(token) = mute.filter(|_| takes_mute_button(file)) {
@@ -523,6 +524,24 @@ mod tests {
             min_p["blocks"][0]["text"]["text"],
             "✋ *docs* — needs you, waiting 10m"
         );
+        // RF-27: minimal sends only the folder name and the wait, so no
+        // terminal tab line; the Mute button is a control, not session data.
+        assert_eq!(
+            min_p["blocks"],
+            json!([
+                section_block("✋ *docs* — needs you, waiting 10m"),
+                mute_actions_block(TOKEN),
+            ]),
+            "{min_p}"
+        );
+        assert_eq!(min_p["text"], "✋ *docs* — needs you, waiting 10m");
+        let min_blocked = first_ping_payload("C1234567", None, &blocked, NOW, true);
+        assert_eq!(
+            min_blocked["blocks"],
+            json!([section_block("⛔ *infra* — blocked, waiting 10m")]),
+            "{min_blocked}"
+        );
+        assert!(!min_blocked.to_string().contains("tmux"), "{min_blocked}");
         let min_perm = first_ping_payload("C1234567", Some(TOKEN), &perm, NOW, true);
         assert_eq!(
             min_perm["blocks"][0]["text"]["text"],
