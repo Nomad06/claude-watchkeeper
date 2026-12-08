@@ -1783,7 +1783,12 @@ mod tests {
             let mut c = vec![s.program.to_string()];
             c.extend(s.args.iter().map(|a| a.to_string()));
             calls.borrow_mut().push(c);
-            Ok(Vec::new())
+            // A webhook post that Slack took: curl prints the HTTP status.
+            Ok(if s.program == "curl" {
+                b"200".to_vec()
+            } else {
+                Vec::new()
+            })
         };
         let cx = EffectCtx {
             root: &d,
@@ -1889,6 +1894,113 @@ mod tests {
         );
         assert_eq!(
             outcome(&d, "s-2", S0 - 600).as_deref(),
+            Some("sent:desktop+slack")
+        );
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// RF-17 in webhook mode: one banner on the Mac, and one webhook post
+    /// per session, each with that session's own words.
+    #[test]
+    fn pings_due_together_post_one_webhook_message_each() {
+        let d = tmp("several-webhook");
+        std::fs::create_dir_all(d.join("secrets")).unwrap();
+        std::fs::write(d.join("config"), "notify=desktop,slack\n").unwrap();
+        std::fs::write(
+            d.join("secrets/slack-webhook"),
+            "https://hooks.slack.com/services/T000/B000/XXXX\n",
+        )
+        .unwrap();
+        let both = vec![Channel::Desktop, Channel::Slack];
+        let (d, calls, posts) = two_due_in(d, true, true, both.clone(), both);
+        assert_eq!(posts.len(), 1, "{posts:?}");
+        assert_eq!(posts[0]["post_notification"]["id"], "wk.several");
+        let texts: Vec<String> = calls
+            .iter()
+            .map(|c| {
+                assert_eq!(c[0], "curl", "only webhook posts: {calls:?}");
+                let body = &c[c.iter().position(|a| a == "--data-binary").unwrap() + 1];
+                let v: Value = serde_json::from_str(body).unwrap();
+                v["text"].as_str().unwrap().to_string()
+            })
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                "✋ *api* · secret mission — needs you, waiting 10m",
+                "⛔ *docs* · other mission — is blocked, waiting 20m",
+            ]
+        );
+        assert!(
+            !day_events(&d).iter().any(|e| e["kind"] == "slack_posted"),
+            "webhook mode has no threads"
+        );
+        assert_eq!(
+            outcome(&d, "s-1", S0).as_deref(),
+            Some("sent:desktop+slack")
+        );
+        assert_eq!(
+            outcome(&d, "s-2", S0 - 600).as_deref(),
+            Some("sent:desktop+slack")
+        );
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// RF-17 with Slack app mode: a joined ping for a session that already
+    /// has a Slack thread goes into that thread as a reminder.
+    #[test]
+    fn a_joined_reminder_goes_into_the_sessions_thread() {
+        let srv = FakeSlack::start();
+        slack::test_base::set(Some(srv.base.clone()));
+        let d = tmp("several-thread");
+        std::fs::create_dir_all(d.join("secrets")).unwrap();
+        std::fs::write(d.join("config"), "notify=desktop,slack\nslack_mode=app\n").unwrap();
+        std::fs::write(d.join("secrets/slack-bot-token"), "xoxb-test-000000\n").unwrap();
+        std::fs::write(d.join("secrets/slack-channel"), "C0123456789\n").unwrap();
+        let mut f = Map::new();
+        f.insert("sid".into(), "s-1".into());
+        f.insert("stamp".into(), S0.into());
+        f.insert("channel".into(), "C0123456789".into());
+        f.insert("ts".into(), "1764849400.0001".into());
+        f.insert("thread_ts".into(), "1764849400.0001".into());
+        f.insert("folder".into(), "api".into());
+        f.insert("state".into(), "needs-you".into());
+        f.insert("reason".into(), "question".into());
+        f.insert("first_wait".into(), 0.into());
+        events::append(&d, S0 + 60, "slack_posted", f).unwrap();
+        let both = vec![Channel::Desktop, Channel::Slack];
+        let (d, _, posts) = two_due_in(d, true, true, both.clone(), both);
+        slack::test_base::set(None);
+        assert_eq!(posts.len(), 1, "{posts:?}");
+        let sent = srv.calls.lock().unwrap().clone();
+        let methods: Vec<&str> = sent.iter().map(|(m, _)| m.as_str()).collect();
+        assert_eq!(methods, ["chat.postMessage", "chat.postMessage"]);
+        // api: a reply in its thread, no new message.
+        assert_eq!(sent[0].1["thread_ts"], "1764849400.0001", "{:?}", sent[0].1);
+        assert_eq!(sent[0].1["channel"], "C0123456789");
+        assert!(sent[0].1.get("blocks").is_none(), "{:?}", sent[0].1);
+        assert!(
+            sent[0].1["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("Still waiting · 10m"),
+            "{:?}",
+            sent[0].1
+        );
+        // docs: its first message, a new thread.
+        assert!(sent[1].1.get("thread_ts").is_none(), "{:?}", sent[1].1);
+        assert_eq!(
+            sent[1].1["blocks"][0]["text"]["text"],
+            "⛔ *docs* · other mission — blocked, waiting 20m"
+        );
+        let threads: Vec<Value> = day_events(&d)
+            .into_iter()
+            .filter(|e| e["kind"] == "slack_posted")
+            .map(|e| e["sid"].clone())
+            .collect();
+        assert_eq!(threads, ["s-1", "s-2"], "only docs got a new thread");
+        assert_eq!(
+            outcome(&d, "s-1", S0).as_deref(),
             Some("sent:desktop+slack")
         );
         std::fs::remove_dir_all(d).unwrap();
