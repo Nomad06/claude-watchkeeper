@@ -1747,7 +1747,7 @@ fn channel_rows_follow_the_agents_order() {
     let text = screen_text(&st, 164, 34);
     let row = |name: &str| {
         text.lines()
-            .position(|l| l.contains(&format!("] {name}")))
+            .position(|l| l.contains(&format!("]  {name}")))
             .unwrap()
     };
     assert!(row("Slack") < row("Mac"), "{text}");
@@ -1833,7 +1833,7 @@ fn quiet_hours_read_both_forms() {
             .value = v.into();
         st.apply_source(SourceEvent::Settings(list));
         let text = buffer_to_string(&render_to_buffer(&st, 164, 34, ColorMode::NoColor));
-        assert!(text.contains("quiet hours  22:00 → 08:00"), "{v}:\n{text}");
+        assert!(text.contains("quiet hours   22:00 → 08:00"), "{v}:\n{text}");
     }
 }
 
@@ -2333,4 +2333,106 @@ fn help_lists_only_keys_that_work() {
     assert!(!help(&down).contains("run doctor checks again"));
     down.tab = Tab::Signals;
     assert!(!help(&down).contains("send a test"));
+}
+
+/// I9: 06 on the template's grid: two 79-column columns 2 apart, boxes as
+/// tall as their rows with a blank row between, the chips under "sent".
+#[test]
+fn signals_screen_follows_the_template() {
+    use ratatui::style::Modifier;
+    let mut st = design_state();
+    st.tab = Tab::Signals;
+    let buf = render_to_buffer(&st, 164, 34, ColorMode::TrueColor);
+    let text = buffer_to_string(&buf);
+    let sym = |x: u16, y: u16| buf.cell((x, y)).unwrap().symbol().to_string();
+    let row1: String = (0..164).map(|x| sym(x, 1)).collect();
+    // `gap: 0 3ch` after the title; the note ends 2 columns from the edge.
+    assert!(row1.starts_with("  Signals   ● on · pings"), "{text}");
+    assert!(row1.ends_with("its pending pings  "), "{text}");
+    // HTML collapses the template's runs of spaces: one space each.
+    assert!(text.contains("next step ○ minimal"), "{text}");
+    assert!(text.contains("█ 7 of 20 used"), "{text}");
+
+    // Left: channels 4/16/15/1fr, 2 columns in from the border.
+    assert_eq!((sym(2, 2), sym(80, 2)), ("┌".into(), "┐".into()), "{text}");
+    assert!(buf.cell((4, 2)).unwrap().modifier.contains(Modifier::BOLD));
+    assert_eq!(find_cell(&buf, "[x] "), (4, 3));
+    assert_eq!(find_cell(&buf, "Mac   ").0, 9);
+    assert_eq!(find_cell(&buf, "sound Glass"), (26, 3));
+    assert_eq!(find_cell(&buf, "✓ test reached you 09:02"), (42, 3));
+    // channels ends on row 5; a blank row; when to ping from row 7.
+    assert_eq!(sym(2, 5), "└");
+    assert_eq!(sym(2, 6), " ");
+    assert_eq!(find_cell(&buf, "when to ping").1, 7);
+    let (_, done_y) = find_cell(&buf, "when done");
+    assert_eq!(sym(2, done_y + 1), "└", "{text}");
+    let (_, privacy) = find_cell(&buf, "never your prompts");
+    assert_eq!(sym(2, privacy + 1), "└", "{text}");
+    assert_eq!(find_cell(&buf, "message").0, 4);
+    assert_eq!(find_cell(&buf, "● mission").0, 18);
+
+    // Daily cap: one cell per ping of the day's 20, 7 used.
+    let (cap_x, cap_y) = find_cell(&buf, "█");
+    let cells: Vec<Color> = (cap_x..cap_x + 21)
+        .map(|x| buf.cell((x, cap_y)).unwrap().fg)
+        .collect();
+    assert!(
+        cells[..7].iter().all(|c| *c == design_rgb("accent")),
+        "{cells:?}"
+    );
+    assert!(
+        cells[7..20].iter().all(|c| *c == design_rgb("meter_empty")),
+        "{cells:?}"
+    );
+    assert_eq!(sym(cap_x + 20, cap_y), " ");
+
+    // Right: scheduled from column 83, sent fitted, the chips a row under it.
+    assert_eq!(
+        (sym(83, 2), sym(161, 2)),
+        ("┌".into(), "┐".into()),
+        "{text}"
+    );
+    assert_eq!(find_cell(&buf, "14:39"), (85, 3));
+    let (_, last_sent) = find_cell(&buf, "09:02  test");
+    assert_eq!(sym(83, last_sent + 1), "└", "{text}");
+    let (px, py) = find_cell(&buf, " p ");
+    assert_eq!((px, py), (83, last_sent + 3), "{text}");
+}
+
+/// Every screen draws at any size without a panic, and Signals and Settings
+/// never draw a box cut off at the bottom: a box that doesn't fit is left out.
+#[test]
+fn every_size_draws_whole_boxes() {
+    let screens: Vec<(&str, AppState)> = {
+        let mut out = Vec::new();
+        for (name, tab, mode) in [
+            ("signals", Tab::Signals, InputMode::Normal),
+            ("settings", Tab::Settings, InputMode::Normal),
+            ("settings-edit", Tab::Settings, InputMode::ValueEdit),
+            ("palette", Tab::Watch, InputMode::Palette),
+            ("help", Tab::Signals, InputMode::Help),
+        ] {
+            let mut st = design_state();
+            st.tab = tab;
+            st.mode = mode;
+            out.push((name, st));
+        }
+        out
+    };
+    for (name, st) in &screens {
+        for w in [40u16, 60, 79, 80, 99, 100, 119, 120, 140, 164, 220] {
+            for h in [
+                3u16, 4, 5, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 27, 30, 34, 40,
+            ] {
+                let buf = render_to_buffer(st, w, h, ColorMode::TrueColor);
+                if st.mode != InputMode::Normal || w < 120 {
+                    continue;
+                }
+                let text = buffer_to_string(&buf);
+                let top = text.matches('┌').count();
+                let bottom = text.matches('└').count();
+                assert_eq!(top, bottom, "{name} {w}x{h}:\n{text}");
+            }
+        }
+    }
 }
