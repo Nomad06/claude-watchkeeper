@@ -334,14 +334,14 @@ fn render_entries_box(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
     }
 }
 
-/// `09:05 → 10:40`.
+/// `09:05 → 10:40`; `→ 10:40` when the start isn't known.
 fn entry_times(state: &AppState, e: &LogbookEntryItem) -> String {
     let start = e
         .started_at
-        .map(|at| format_hhmm(at, state.tz_offset_secs))
-        .unwrap_or_else(|| "??:??".into());
+        .map(|at| format!("{} ", format_hhmm(at, state.tz_offset_secs)))
+        .unwrap_or_default();
     let end = format_hhmm(e.ended_at, state.tz_offset_secs);
-    format!("{start} {} {end}", tokens::glyph::ARROW)
+    format!("{start}{} {end}", tokens::glyph::ARROW)
 }
 
 /// The day of an entry a search found (`Thu 3 Dec`); `None` for the shown

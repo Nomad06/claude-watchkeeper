@@ -2223,3 +2223,14 @@ fn slack_preview_follows_the_composer() {
     assert!(text.contains(" docs — needs you, waiting 10m"), "{text}");
     assert!(!text.contains("Next: approve"), "{text}");
 }
+
+/// M9: an entry without a start time shows only its end, never `??:??`.
+#[test]
+fn a_logbook_entry_without_a_start_invents_none() {
+    let mut st = design_state();
+    st.tab = Tab::Logbook;
+    st.logbook_entries[0].started_at = None;
+    let text = screen_text(&st, 164, 34);
+    assert!(!text.contains("??"), "{text}");
+    assert!(text.contains("## → 10:40 · api"), "{text}");
+}
