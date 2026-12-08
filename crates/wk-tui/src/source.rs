@@ -242,6 +242,36 @@ fn push_snapshot(root: &Path, tx: &Sender<SourceEvent>, now: i64) {
     let _ = tx.send(SourceEvent::Snapshot(model::load_from_files(root, now)));
 }
 
+// Toast words, as the Mac app says them (`Copy.swift`).
+const MUTE_FAILED: &str = "Couldn't change mute";
+const PAUSE_FAILED: &str = "Couldn't pause pings";
+const RESUME_FAILED: &str = "Couldn't resume pings";
+
+/// What the agent said to one request.
+enum Answer {
+    Ok,
+    /// `ok: false`, with its message when it sent one.
+    Failed {
+        message: Option<String>,
+    },
+    /// No agent, or no answer in time.
+    None,
+}
+
+fn ask(root: &Path, req: &Value, budget: Duration) -> Answer {
+    match client::request(root, req, budget) {
+        Some(r) if r.get("ok").and_then(Value::as_bool) == Some(true) => Answer::Ok,
+        Some(r) => Answer::Failed {
+            message: r
+                .get("message")
+                .and_then(Value::as_str)
+                .filter(|m| !m.is_empty())
+                .map(String::from),
+        },
+        None => Answer::None,
+    }
+}
+
 fn feedback(tx: &Sender<SourceEvent>, message: impl Into<String>, is_error: bool) {
     let _ = tx.send(SourceEvent::ActionFeedback {
         message: message.into(),
@@ -347,27 +377,30 @@ fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
             feedback(tx, "Couldn't jump (agent stopped)", true);
         }
         SourceCmd::ToggleMute { sid, on } => {
-            let sent = client::request(
-                root,
-                &json!({"op": "mute", "id": 41, "sid": sid, "on": on}),
-                AGENT_BUDGET,
-            )
-            .is_some_and(|r| r.get("ok").and_then(Value::as_bool) == Some(true));
-            if !sent {
-                let mp = paths::mute_path(root, &sid);
-                let res = if on {
-                    mp.parent()
-                        .map_or(Ok(()), std::fs::create_dir_all)
-                        .and_then(|()| std::fs::write(&mp, b""))
-                } else {
-                    match std::fs::remove_file(&mp) {
-                        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-                        _ => Ok(()),
-                    }
-                };
-                if res.is_err() {
-                    feedback(tx, "Couldn't update mute file", true);
+            let req = json!({"op": "mute", "id": 41, "sid": sid, "on": on});
+            match ask(root, &req, AGENT_BUDGET) {
+                Answer::Ok => {}
+                Answer::Failed { message } => {
+                    feedback(tx, message.unwrap_or_else(|| MUTE_FAILED.into()), true);
                     return;
+                }
+                // No agent: the mute file, as the agent writes it.
+                Answer::None => {
+                    let mp = paths::mute_path(root, &sid);
+                    let res = if on {
+                        mp.parent()
+                            .map_or(Ok(()), std::fs::create_dir_all)
+                            .and_then(|()| std::fs::write(&mp, b""))
+                    } else {
+                        match std::fs::remove_file(&mp) {
+                            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                            _ => Ok(()),
+                        }
+                    };
+                    if res.is_err() {
+                        feedback(tx, MUTE_FAILED, true);
+                        return;
+                    }
                 }
             }
             push_snapshot(root, tx, now);
@@ -387,24 +420,31 @@ fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
             } else {
                 json!({"op": "resume", "id": 42})
             };
-            let sent = client::request(root, &req, AGENT_BUDGET)
-                .is_some_and(|r| r.get("ok").and_then(Value::as_bool) == Some(true));
-            if !sent {
-                let p = root.join("state/pause_until");
-                let res = if pause {
-                    let until = now + 3600;
-                    p.parent()
-                        .map_or(Ok(()), std::fs::create_dir_all)
-                        .and_then(|()| std::fs::write(&p, format!("{until}\n")))
-                } else {
-                    match std::fs::remove_file(&p) {
-                        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-                        _ => Ok(()),
-                    }
-                };
-                if res.is_err() {
-                    feedback(tx, "Couldn't save pause state", true);
+            let failed = if pause { PAUSE_FAILED } else { RESUME_FAILED };
+            match ask(root, &req, AGENT_BUDGET) {
+                Answer::Ok => {}
+                Answer::Failed { message } => {
+                    feedback(tx, message.unwrap_or_else(|| failed.into()), true);
                     return;
+                }
+                // No agent: `state/pause_until`, as the agent writes it.
+                Answer::None => {
+                    let p = root.join("state/pause_until");
+                    let res = if pause {
+                        let until = now + 3600;
+                        p.parent()
+                            .map_or(Ok(()), std::fs::create_dir_all)
+                            .and_then(|()| std::fs::write(&p, format!("{until}\n")))
+                    } else {
+                        match std::fs::remove_file(&p) {
+                            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                            _ => Ok(()),
+                        }
+                    };
+                    if res.is_err() {
+                        feedback(tx, failed, true);
+                        return;
+                    }
                 }
             }
             push_snapshot(root, tx, now);
@@ -694,6 +734,51 @@ mod tests {
         execute_cmd(root, &tx, cmd);
         drop(tx);
         rx.into_iter().collect()
+    }
+
+    fn feedback_of(evs: &[SourceEvent]) -> Option<(String, bool)> {
+        evs.iter().find_map(|e| match e {
+            SourceEvent::ActionFeedback { message, is_error } => Some((message.clone(), *is_error)),
+            _ => None,
+        })
+    }
+
+    /// M4: the files are written only when the agent didn't answer; an
+    /// `ok:false` answer is shown, and nothing is written behind its back.
+    #[test]
+    fn mute_and_pause_fall_back_only_without_an_answer() {
+        let t = crate::testutil::TempRoot::new();
+        let agent = crate::testutil::FakeAgent::start(t.path(), |req| match req["op"].as_str() {
+            Some("mute" | "pause" | "resume") => {
+                Some(json!({"id": req["id"], "ok": false, "error": "failed"}))
+            }
+            _ => None,
+        });
+        let mute = events_of(
+            t.path(),
+            SourceCmd::ToggleMute {
+                sid: "s1".into(),
+                on: true,
+            },
+        );
+        assert!(!paths::mute_path(t.path(), "s1").exists());
+        assert!(feedback_of(&mute).is_some_and(|(_, err)| err), "{mute:?}");
+        let pause = events_of(t.path(), SourceCmd::TogglePause { pause: true });
+        assert!(!t.path().join("state/pause_until").exists());
+        assert!(feedback_of(&pause).is_some_and(|(_, err)| err), "{pause:?}");
+        assert_eq!(agent.ops(), ["mute", "pause"]);
+        drop(agent);
+        // No agent: the files, as the agent writes them.
+        let _ = std::fs::remove_file(client::sock_path(t.path()));
+        let mute = events_of(
+            t.path(),
+            SourceCmd::ToggleMute {
+                sid: "s1".into(),
+                on: true,
+            },
+        );
+        assert!(paths::mute_path(t.path(), "s1").exists());
+        assert_eq!(feedback_of(&mute), Some(("Session muted".into(), false)));
     }
 
     /// M7: loading the settings says whether the config file exists, from
