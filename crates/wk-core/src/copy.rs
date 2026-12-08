@@ -180,3 +180,9 @@ pub fn jump_failed(label: &str) -> String {
 pub fn jump_no_match(arg: &str) -> String {
     format!("No session matches {}.", crate::fmt::clean(arg))
 }
+
+/// The Slack preview's words when no session waits (the Mac app's
+/// `SettingsWords.preview*`): no sample data.
+pub const PREVIEW_FOLDER: &str = "project";
+pub const PREVIEW_MISSION: &str = "what the session is for";
+pub const PREVIEW_NEXT: &str = "what comes next";
