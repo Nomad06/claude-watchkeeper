@@ -268,15 +268,26 @@ fn push_snapshot(root: &Path, tx: &Sender<SourceEvent>, now: i64) {
 
 // Toast words, as the Mac app says them (`Copy.swift`).
 const AGENT_UNREACHABLE: &str = "Couldn't reach the watchkeeper agent";
+const CHECKS_DONE: &str = "Checks done";
+const CHECKS_FAILED: &str = "Couldn't run the checks";
+const JUMP_DETACHED: &str = "No tmux client is attached";
+const JUMP_GONE: &str = "That session is no longer open";
+const JUMP_DENIED: &str = "Allow Automation in System Settings › Privacy & Security › Automation";
+const JUMP_FAILED: &str = "Couldn't switch to the terminal";
+const RESUME_TAB_RUNNING: &str = "That session is already running";
+const RESUME_TAB_FAILED: &str = "Couldn't resume in a new tab";
+const TEST_NO_LINK: &str = "Slack isn't set up: run install.sh --notifications";
+const TEST_FAILED: &str = "Couldn't send the test";
 const MUTE_FAILED: &str = "Couldn't change mute";
 const PAUSE_FAILED: &str = "Couldn't pause pings";
 const RESUME_FAILED: &str = "Couldn't resume pings";
 
 /// What the agent said to one request.
 enum Answer {
-    Ok,
-    /// `ok: false`, with its message when it sent one.
+    Ok(Value),
+    /// `ok: false`: its code, and its message when it sent one.
     Failed {
+        code: String,
         message: Option<String>,
     },
     /// No agent, or no answer in time.
@@ -285,8 +296,13 @@ enum Answer {
 
 fn ask(root: &Path, req: &Value, budget: Duration) -> Answer {
     match client::request(root, req, budget) {
-        Some(r) if r.get("ok").and_then(Value::as_bool) == Some(true) => Answer::Ok,
+        Some(r) if r.get("ok").and_then(Value::as_bool) == Some(true) => Answer::Ok(r),
         Some(r) => Answer::Failed {
+            code: r
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
             message: r
                 .get("message")
                 .and_then(Value::as_str)
@@ -335,34 +351,32 @@ fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
             let _ = tx.send(SourceEvent::DataStats(load_data_stats(root)));
         }
         SourceCmd::RunDoctor => {
-            if let Some(rep) =
-                client::request(root, &json!({"op": "doctor", "id": 32}), ACTION_BUDGET)
-            {
-                if rep.get("ok").and_then(Value::as_bool) == Some(true) {
+            match ask(root, &json!({"op": "doctor", "id": 32}), ACTION_BUDGET) {
+                Answer::Ok(rep) => {
                     let (checked_at, checks) = parse_doctor(&rep);
                     let _ = tx.send(SourceEvent::Doctor { checked_at, checks });
                     let _ = tx.send(SourceEvent::DataStats(load_data_stats(root)));
                     send_settings(root, tx);
-                    feedback(tx, "Doctor checks updated", false);
-                    return;
+                    feedback(tx, CHECKS_DONE, false);
                 }
+                Answer::Failed { .. } => feedback(tx, CHECKS_FAILED, true),
+                // Up but slow (the checks can take seconds), or not there.
+                Answer::None if client::sock_path(root).exists() => {
+                    feedback(tx, CHECKS_FAILED, true);
+                }
+                Answer::None => feedback(tx, AGENT_UNREACHABLE, true),
             }
-            feedback(
-                tx,
-                "Run `watchkeeper doctor` in shell (agent stopped)",
-                false,
-            );
         }
         SourceCmd::Refresh => {
             push_snapshot(root, tx, now);
         }
         SourceCmd::Jump { sid, attach } => {
-            if let Some(rep) = client::request(
+            match ask(
                 root,
                 &json!({"op": "jump", "id": 40, "sid": sid}),
                 ACTION_BUDGET,
             ) {
-                if rep.get("ok").and_then(Value::as_bool) == Some(true) {
+                Answer::Ok(rep) => {
                     let app = rep.get("app").and_then(Value::as_str).unwrap_or("terminal");
                     let copied = rep.get("copied").and_then(Value::as_bool).unwrap_or(false);
                     let msg = if copied {
@@ -373,13 +387,17 @@ fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
                     feedback(tx, msg, false);
                     return;
                 }
-                let err = rep
-                    .get("message")
-                    .or_else(|| rep.get("error"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("Couldn't jump");
-                feedback(tx, err, true);
-                return;
+                Answer::Failed { code, message } => {
+                    let words = match code.as_str() {
+                        "detached" => JUMP_DETACHED,
+                        "gone" | "not_found" => JUMP_GONE,
+                        "denied" => JUMP_DENIED,
+                        _ => JUMP_FAILED,
+                    };
+                    feedback(tx, message.unwrap_or_else(|| words.into()), true);
+                    return;
+                }
+                Answer::None => {}
             }
             // No agent to answer: copy the attach command, on the UI thread.
             match attach {
@@ -395,8 +413,8 @@ fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
         SourceCmd::ToggleMute { sid, on } => {
             let req = json!({"op": "mute", "id": 41, "sid": sid, "on": on});
             match ask(root, &req, AGENT_BUDGET) {
-                Answer::Ok => {}
-                Answer::Failed { message } => {
+                Answer::Ok(_) => {}
+                Answer::Failed { message, .. } => {
                     feedback(tx, message.unwrap_or_else(|| MUTE_FAILED.into()), true);
                     return;
                 }
@@ -438,8 +456,8 @@ fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
             };
             let failed = if pause { PAUSE_FAILED } else { RESUME_FAILED };
             match ask(root, &req, AGENT_BUDGET) {
-                Answer::Ok => {}
-                Answer::Failed { message } => {
+                Answer::Ok(_) => {}
+                Answer::Failed { message, .. } => {
                     feedback(tx, message.unwrap_or_else(|| failed.into()), true);
                     return;
                 }
@@ -474,40 +492,40 @@ fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
                 false,
             );
         }
-        SourceCmd::ResumeInNewTab { sid, resume_cmd } => {
-            if let Some(rep) = client::request(
-                root,
-                &json!({"op": "open_in_new_tab", "id": 43, "sid": sid}),
-                ACTION_BUDGET,
-            ) {
-                if rep.get("ok").and_then(Value::as_bool) == Some(true) {
+        SourceCmd::ResumeInNewTab { sid, .. } => {
+            let req = json!({"op": "open_in_new_tab", "id": 43, "sid": sid});
+            match ask(root, &req, ACTION_BUDGET) {
+                Answer::Ok(rep) => {
                     let method = rep.get("method").and_then(Value::as_str).unwrap_or("tab");
                     feedback(tx, format!("Opened in new {method}"), false);
-                    return;
                 }
+                Answer::Failed { code, .. } if code == "running" => {
+                    feedback(tx, RESUME_TAB_RUNNING, true);
+                }
+                Answer::Failed { code, .. } if code == "not_found" => {
+                    feedback(tx, JUMP_GONE, true);
+                }
+                Answer::Failed { .. } => feedback(tx, RESUME_TAB_FAILED, true),
+                Answer::None => feedback(tx, AGENT_UNREACHABLE, true),
             }
-            let _ = resume_cmd;
-            feedback(tx, "Couldn't resume in a new tab", true);
         }
         SourceCmd::TestNotify { channel } => {
-            if let Some(rep) = client::request(
-                root,
-                &json!({"op": "test_notify", "id": 44, "channel": channel}),
-                ACTION_BUDGET,
-            ) {
-                if rep.get("ok").and_then(Value::as_bool) == Some(true) {
-                    feedback(tx, format!("Sent {channel} test notification"), false);
+            let req = json!({"op": "test_notify", "id": 44, "channel": channel});
+            match ask(root, &req, ACTION_BUDGET) {
+                Answer::Ok(_) => {
+                    let sent = match channel.as_str() {
+                        "slack" => "Slack test message sent",
+                        _ if jump::Host::here().mac => "Mac test notification sent",
+                        _ => "Desktop test notification sent",
+                    };
+                    feedback(tx, sent, false);
                     push_snapshot(root, tx, now);
-                } else {
-                    let err = rep
-                        .get("message")
-                        .or_else(|| rep.get("error"))
-                        .and_then(Value::as_str)
-                        .unwrap_or("Test notification failed");
-                    feedback(tx, err, true);
                 }
-            } else {
-                feedback(tx, "Agent not running; couldn't send test", true);
+                Answer::Failed { code, .. } if code == "no_link" => {
+                    feedback(tx, TEST_NO_LINK, true);
+                }
+                Answer::Failed { .. } => feedback(tx, TEST_FAILED, true),
+                Answer::None => feedback(tx, AGENT_UNREACHABLE, true),
             }
         }
         SourceCmd::ConfigSet { key, value } => {
@@ -524,10 +542,8 @@ fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
                 } else {
                     let msg = rep
                         .get("message")
-                        .or_else(|| rep.get("error"))
                         .and_then(Value::as_str)
-                        .unwrap_or("Invalid setting value")
-                        .to_string();
+                        .map_or_else(|| format!("Couldn't save {key}"), String::from);
                     let _ = tx.send(SourceEvent::ConfigError { key, message: msg });
                 }
                 return;
@@ -555,7 +571,11 @@ fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
                     push_snapshot(root, tx, now);
                     feedback(tx, format!("Reset {key} to default"), false);
                 } else {
-                    feedback(tx, format!("Couldn't reset {key}"), true);
+                    let message = rep
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .map_or_else(|| format!("Couldn't reset {key}"), String::from);
+                    let _ = tx.send(SourceEvent::ConfigError { key, message });
                 }
                 return;
             }
@@ -756,6 +776,91 @@ mod tests {
             SourceEvent::ActionFeedback { message, is_error } => Some((message.clone(), *is_error)),
             _ => None,
         })
+    }
+
+    /// M2: an agent's error code reads as plain words, its message is kept,
+    /// and a doctor that doesn't answer isn't blamed on a stopped agent.
+    #[test]
+    fn errors_read_as_plain_words() {
+        let t = crate::testutil::TempRoot::new();
+        let code = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let c = std::sync::Arc::clone(&code);
+        let _agent = crate::testutil::FakeAgent::start(t.path(), move |req| {
+            let code = c.lock().unwrap().clone();
+            match (req["op"].as_str(), code.as_str()) {
+                (Some("doctor"), "silent") => None,
+                (Some("config_reset"), _) => Some(
+                    json!({"id": req["id"], "ok": false, "error": "invalid", "message": "can't write the config"}),
+                ),
+                (Some(_), "") => None,
+                _ => Some(json!({"id": req["id"], "ok": false, "error": code})),
+            }
+        });
+        let said = |err: &str, cmd: SourceCmd| {
+            *code.lock().unwrap() = err.to_string();
+            feedback_of(&events_of(t.path(), cmd))
+        };
+        let jump = || SourceCmd::Jump {
+            sid: "s1".into(),
+            attach: None,
+        };
+        let tab = || SourceCmd::ResumeInNewTab {
+            sid: "s1".into(),
+            resume_cmd: String::new(),
+        };
+        let test = || SourceCmd::TestNotify {
+            channel: "slack".into(),
+        };
+        let cases = [
+            ("detached", jump(), "No tmux client is attached"),
+            ("gone", jump(), "That session is no longer open"),
+            (
+                "denied",
+                jump(),
+                "Allow Automation in System Settings › Privacy & Security › Automation",
+            ),
+            ("failed", jump(), "Couldn't switch to the terminal"),
+            ("running", tab(), "That session is already running"),
+            ("unsupported", tab(), "Couldn't resume in a new tab"),
+            (
+                "no_link",
+                test(),
+                "Slack isn't set up: run install.sh --notifications",
+            ),
+            ("failed", test(), "Couldn't send the test"),
+            ("failed", SourceCmd::RunDoctor, "Couldn't run the checks"),
+            ("silent", SourceCmd::RunDoctor, "Couldn't run the checks"),
+        ];
+        for (err, cmd, words) in cases {
+            assert_eq!(
+                said(err, cmd.clone()),
+                Some((words.to_string(), true)),
+                "{err} {cmd:?}"
+            );
+        }
+        *code.lock().unwrap() = "x".into();
+        let evs = events_of(
+            t.path(),
+            SourceCmd::ConfigReset {
+                key: "notify".into(),
+            },
+        );
+        assert!(
+            evs.iter()
+                .any(|e| matches!(e, SourceEvent::ConfigError { key, message }
+                if key == "notify" && message == "can't write the config")),
+            "{evs:?}"
+        );
+    }
+
+    /// M2: with no agent at all, the doctor says it couldn't reach it.
+    #[test]
+    fn a_doctor_without_an_agent_says_so() {
+        let t = crate::testutil::TempRoot::new();
+        assert_eq!(
+            feedback_of(&events_of(t.path(), SourceCmd::RunDoctor)),
+            Some(("Couldn't reach the watchkeeper agent".to_string(), true))
+        );
     }
 
     /// M3: with no agent to answer, a jump asks the UI thread to copy the
