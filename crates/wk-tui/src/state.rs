@@ -20,6 +20,9 @@ fn jump_cmd(s: &SessionItem) -> SourceCmd {
     }
 }
 
+/// How long a toast stays on the key bar (the Mac app's is 2.5 s).
+pub const TOAST_SECS: i64 = 3;
+
 /// A setting's default, from the registry.
 fn default_str(key: &str) -> &'static str {
     settings::find(key).map_or("", |s| s.default)
@@ -133,6 +136,8 @@ pub struct AppState {
     pub home_dir: Option<String>,
     pub is_mac: bool,
     pub toast: Option<(String, bool)>,
+    /// When the toast was set (`now`).
+    toast_at: i64,
     pub should_quit: bool,
     /// `stale_minutes` from the config (spec §1), for the Watch summary.
     pub stale_minutes: u64,
@@ -205,6 +210,7 @@ impl AppState {
             home_dir: std::env::var("HOME").ok(),
             is_mac: cfg!(target_os = "macos"),
             toast: None,
+            toast_at: 0,
             should_quit: false,
             stale_minutes: default_num("stale_minutes"),
             preview: None,
@@ -288,6 +294,19 @@ impl AppState {
         p.footer.clone()
     }
 
+    /// Shows `message` on the key bar for `TOAST_SECS`.
+    pub fn set_toast(&mut self, message: String, is_error: bool) {
+        self.toast = Some((message, is_error));
+        self.toast_at = self.now;
+    }
+
+    /// Clears the toast once it has shown for `TOAST_SECS`.
+    pub fn expire_toast(&mut self) {
+        if self.toast.is_some() && self.now - self.toast_at >= TOAST_SECS {
+            self.toast = None;
+        }
+    }
+
     pub fn clock_hhmmss(&self) -> String {
         format_hhmmss(self.now, self.tz_offset_secs)
     }
@@ -369,7 +388,7 @@ impl AppState {
                 self.data_stats = stats;
             }
             SourceEvent::ActionFeedback { message, is_error } => {
-                self.toast = Some((message, is_error));
+                self.set_toast(message, is_error);
                 if !is_error {
                     self.edit_error = None;
                 }
@@ -381,7 +400,7 @@ impl AppState {
             }
             SourceEvent::ConfigError { key, message } => {
                 self.edit_error = Some(format!("{key}: {message}"));
-                self.toast = Some((message, true));
+                self.set_toast(message, true);
             }
         }
     }
@@ -1500,6 +1519,25 @@ mod tests {
         assert_eq!((st.notify_done(), st.notify_minimal()), before);
         st.apply_settings_for_test("notify_done", "1");
         assert!(st.notify_done());
+    }
+
+    /// M1: a toast goes away after a few seconds (as the Mac app's does).
+    #[test]
+    fn a_toast_expires() {
+        let mut st = sample_state();
+        st.now = 1_000;
+        st.set_toast("Saved notify".into(), false);
+        st.now = 1_000 + TOAST_SECS - 1;
+        st.expire_toast();
+        assert!(st.toast.is_some());
+        st.now = 1_000 + TOAST_SECS;
+        st.expire_toast();
+        assert_eq!(st.toast, None);
+        // A newer toast starts its own time.
+        st.set_toast("Copied".into(), false);
+        st.now += 1;
+        st.expire_toast();
+        assert!(st.toast.is_some());
     }
 
     /// I3 (rule 3): `↵ resume in a new tab` shows only when the agent's

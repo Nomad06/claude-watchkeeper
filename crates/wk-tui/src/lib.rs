@@ -208,6 +208,7 @@ fn event_loop<B: ratatui::backend::Backend>(
             }
         }
         state.now = wk_core::now();
+        state.expire_toast();
         let mut width = 0;
         terminal.draw(|f| {
             let area = f.area();
@@ -242,13 +243,14 @@ fn apply_action(
     match act {
         Action::Quit => {}
         Action::Copy { label, text } => {
-            state.toast = Some(match copy(&text) {
+            let (message, is_error) = match copy(&text) {
                 CopyResult::Local => (format!("Copied {label}"), false),
                 CopyResult::Osc52 => (format!("Copied {label} via OSC 52"), false),
                 CopyResult::Failed => (format!("Couldn't copy {label}"), true),
-            });
+            };
+            state.set_toast(message, is_error);
         }
-        Action::Toast { message, is_error } => state.toast = Some((message, is_error)),
+        Action::Toast { message, is_error } => state.set_toast(message, is_error),
         Action::Source(cmd) => send(cmd),
     }
 }
@@ -355,6 +357,39 @@ mod tests {
 
     /// A copy key copies through the copy it is given (never the real
     /// clipboard in a test) and the toast says how it went.
+    /// M1: the loop clears a toast that has shown long enough, without
+    /// waiting for a key.
+    #[test]
+    fn the_loop_clears_an_old_toast() {
+        struct Quit;
+        impl Input for Quit {
+            fn next(&mut self, _wait: Duration) -> io::Result<Option<Event>> {
+                Ok(None)
+            }
+        }
+        let mut terminal = Terminal::new(TestBackend::new(164, 34)).unwrap();
+        let mut state = AppState::new(0, None);
+        state.set_toast("Saved notify".into(), false);
+        let (_tx, rx) = mpsc::channel::<SourceEvent>();
+        let ticks = Cell::new(0);
+        let quit = || {
+            ticks.set(ticks.get() + 1);
+            (ticks.get() > 2).then_some(0)
+        };
+        let r = event_loop(
+            &mut terminal,
+            &mut state,
+            &mut |_| {},
+            &rx,
+            ColorMode::NoColor,
+            &mut Quit,
+            &quit,
+            &|_| CopyResult::Local,
+        );
+        assert!(r.is_ok());
+        assert_eq!(state.toast, None);
+    }
+
     /// M3: a copy the source asks for (a jump with no agent to answer) is
     /// made here, on the UI thread, with the given copy, and the toast
     /// names what was copied.
