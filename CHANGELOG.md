@@ -21,7 +21,7 @@
   - Signals (`06`):
     - "what Slack receives" shows what the agent would send for a session that needs you (the same words, following `notify_detail`), or neutral words when none waits.
     - The reminder track shows exactly your steps.
-    - Scheduled and sent rows use the design's words, newest first.
+    - Scheduled and sent rows use the design's words, newest first; step and idle times read like every other time (`1h 30m`, `idle 1h`).
     - The line under the tabs says when pings are paused, past the daily limit, quiet, or the agent is stopped (the Mac app's words).
   - Signals (`06`) and Settings (`07`) are drawn on the designs' grids. Each box is as tall as its rows; a box that doesn't fit is left out rather than cut, and a long list ends in "··· N more". At 80 columns the scheduled reason, the sent channels, the setting descriptions and the data notes give way to the other columns, a long name ends in `…`, and the doctor shows the checks that need you first. Settings marks a changed value with `•`, shows the value being edited in an outlined field, and the doctor box wraps a warning's detail under it.
   - While a filter, a search or a value takes your typing, the key bar shows only what `↵` and `esc` do there, since the other keys type.
