@@ -410,6 +410,17 @@ pub fn entries(root: &Path, day: &str) -> Vec<Value> {
     stored(root, day).iter().map(shape).collect()
 }
 
+/// `logbook_search` gives at most this many entries (§3).
+pub const SEARCH_MAX: usize = 100;
+
+/// `logbook_search` (§3): entries holding `q` from the last `days` local days,
+/// today included, newest first, at most `SEARCH_MAX`. The agent and the
+/// terminal app (with no agent) both search through this.
+pub fn search_last_days(root: &Path, now: i64, days: i64, q: &str) -> Vec<Value> {
+    let from = localtime::local_day(now - (days - 1) * 86_400);
+    search(root, &from, &localtime::local_day(now), q, SEARCH_MAX)
+}
+
 /// Entries whose folder, mission, next step or summary holds `q` (any case),
 /// from the days `from_day..=to_day`: newest day first, newest start first
 /// within a day, at most `max`.
@@ -905,6 +916,31 @@ mod tests {
         let by = |sid: &str| got.iter().find(|e| e["sid"] == sid).cloned().unwrap();
         assert_eq!(by("n-1")["next"], "open the PR");
         assert!(by("n-2").get("next").is_none());
+    }
+
+    #[test]
+    fn search_last_days_covers_today_and_the_days_before() {
+        let d = tempdir();
+        let now = 1_796_394_728;
+        let day = |back: i64| localtime::local_day(now - back * 86_400);
+        for (back, sid) in [(0, "today"), (29, "edge"), (30, "old")] {
+            let dir = d.path().join("logbook/data").join(day(back));
+            std::fs::create_dir_all(&dir).unwrap();
+            let v = json!({"session_id": sid, "cwd": "/x/billing", "folder": "billing",
+                "state": "done", "started_at": 10});
+            std::fs::write(dir.join(format!("{sid}.json")), v.to_string()).unwrap();
+        }
+        let sids = |v: Vec<Value>| -> Vec<String> {
+            v.iter()
+                .map(|e| e["sid"].as_str().unwrap().to_string())
+                .collect()
+        };
+        assert_eq!(
+            sids(search_last_days(d.path(), now, 30, "bill")),
+            ["today", "edge"]
+        );
+        assert_eq!(sids(search_last_days(d.path(), now, 1, "bill")), ["today"]);
+        assert_eq!(sids(search_last_days(d.path(), now, 31, "bill")).len(), 3);
     }
 
     #[test]
