@@ -15,7 +15,8 @@
 # What it changes:
 #   - Claude Code: adds the "claude-watchkeeper" plugin source and the "watchkeeper" plugin
 #   - ~/.claude/watchkeeper/: session status files, events, the logbook, settings, plus a private copy of jq if needed
-#     (skipped on Linux with agent, or macOS with agent + Watchkeeper.app / --no-menubar)
+#     (skipped when the agent runs and the data folder's path fits its socket, on Linux or with
+#     Watchkeeper.app on macOS; a Mac with --no-menubar or --no-agent gets jq)
 #   - ~/.claude/watchkeeper/bin/watchkeeper: the watchkeeper command (downloaded, checked against its SHA-256),
 #     linked from ~/.local/bin/watchkeeper unless you already have a file of that name there
 #   - the watchkeeper agent, a login service that sends the pings:

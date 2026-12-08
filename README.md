@@ -95,7 +95,7 @@ watchkeeper doctor [--json]    # verify hooks, agent, app, Slack credentials, an
 watchkeeper agent              # background notification/logbook daemon (agent.sock)
 ```
 
-Status bar & shell prompt snippets (reads from a ≤ 10s local cache, never spawns `claude`):
+Status bar & shell prompt snippets (reads from a ≤ 10s local cache, never waits for `claude`):
 
 ```bash
 set -g status-right '#(watchkeeper status --tmux)'             # tmux
@@ -126,6 +126,8 @@ A `~` prefix means nobody has interacted with the session for longer than `stale
 | VS Code, others, Linux without a display | copies `claude attach` (or prints it when there is no clipboard) | fallback resume cmd |
 
 tmux and WezTerm check that the pane still has the tty recorded when the session started, so a restarted server can't send you to someone else's pane. A session with no recorded tty jumps there only while `claude agents` shows it; otherwise you get the fallback. For kitty, enable remote control with `listen_on` (`allow_remote_control yes` and e.g. `listen_on unix:/tmp/kitty`).
+
+Jump from the menu bar, a banner or the terminal app goes through the agent, whose `PATH` is fixed: the folders of `claude` and `node`, then `~/.local/bin`, `/opt/homebrew/bin` (macOS), `/usr/local/bin` and the system folders. A `tmux`, `wezterm` or `kitty` installed anywhere else isn't found there; `watchkeeper jump` in your shell uses your own `PATH`.
 
 The first jump into iTerm2 or Terminal makes macOS ask, once, whether it may control that app (Automation). If you refuse, `jump` says so and where to allow it: System Settings › Privacy & Security › Automation.
 
@@ -168,7 +170,7 @@ When a session ends or sits idle for `logbook_after` minutes (default `60`), Wat
 ## Privacy
 
 - **Nothing new leaves your computer.** No account, no server, no analytics. Watchkeeper uses the network only for what you turn on: Slack messages (a webhook, or app mode's outbound Socket Mode connection) and the AI logbook summary (`logbook_summary=ai`). The installer downloads from GitHub only: this repository, the `watchkeeper` binary and `Watchkeeper.app.zip` from its releases (checked against the published `SHA256SUMS` before anything is replaced) and, only when needed (on macOS unless the agent and `Watchkeeper.app` are both installed, on Linux without the agent), the official `jq` release (checked against its published SHA-256).
-- **What Slack receives:** the folder name, what the session is waiting for (needs you, blocked, wants to run a command, or finished), the mission and next step from Claude's status line, and times (how long a session has waited). App mode adds the terminal tab label (for example `In iTerm2 · tab 3`) for a session that needs you or is blocked, when you answered, when the last reminder comes, and a daily summary that lists each session's folder, mission, next step and state. The **Mute this session** button carries a random token, never the session id; the agent looks the token up in its own events log. Slack never receives your prompts, the transcript, your code, file paths, or the command a permission prompt asks about. The status line is written by Claude, so it can mention what you are working on: `notify_detail=minimal` sends only the folder name and the waiting time (and, in app mode, those times): no mission, no next step, no terminal tab, no Mute button, and the daily summary lists only the folders and which are still open.
+- **What Slack receives:** the folder name, what the session is waiting for (needs you, blocked, wants to run a command, or finished), the mission and next step from Claude's status line, and times (how long a session has waited). App mode adds the terminal tab label (for example `In iTerm2 · tab 3`) for a session that needs you or is blocked, when you answered, when the last reminder comes, and a daily summary that lists each session's folder, mission, next step and state. The **Mute this session** button carries a random token, never the session id; the agent looks the token up in its own events log. Slack never receives your prompts, the transcript, your code, file paths, or the command a permission prompt asks about. The status line is written by Claude, so it can mention what you are working on: `notify_detail=minimal` sends only the folder name, what it is waiting for, and the waiting time (and, in app mode, those times): no mission, no next step, no terminal tab, no Mute button, and the daily summary lists only the folders and which are still open.
 - **Slack can't reply to a session or approve a command.** Its only button is Mute.
 - **Secrets** (the Slack webhook link and the app tokens) live in the macOS Keychain, or on Linux in `0600` files under `~/.claude/watchkeeper/secrets/`. They are never written to `config` and never passed on a command line. `--uninstall` deletes them.
 - **What stays on your computer:**
@@ -214,7 +216,7 @@ All 19 `key=value` settings (view/edit anytime with `watchkeeper config list` or
 | Signals | `notify_repeat` | `30,90` | Reminder intervals in minutes |
 | Signals | `notify_steps` | `""` | Explicit ladder (e.g. `10:desktop,30:desktop+slack`) |
 | Signals | `notify_done` | `0` | `1` = also notify when a turn finishes |
-| Signals | `notify_detail` | `mission` | `mission` or `minimal` (folder + wait only) |
+| Signals | `notify_detail` | `mission` | `mission` or `minimal` (folder, what it waits for, and the wait only) |
 | Signals | `notify_daily_max` | `20` | Daily ping cap |
 | Signals | `quiet_hours` | `""` | Quiet window, e.g. `22-8` (caught up afterward) |
 | Signals | `quiet_all_day` | `""` | Comma-separated quiet weekdays, e.g. `sat,sun` |
@@ -225,6 +227,8 @@ All 19 `key=value` settings (view/edit anytime with `watchkeeper config list` or
 | Logbook | `logbook_days` | `30` | Days to keep daily logbook and event logs |
 | Logbook | `logbook_summary` | `basic` | `basic` or `ai` (4-line Haiku summary) |
 | Logbook | `digest` | `off` | `off` or `HH:MM` daily Slack App summary time |
+
+`notify_on`, `notify_steps`, `quiet_all_day` and the per-folder `rules` need the agent: the bash timers (with `--no-agent`, or while the agent is down) ignore them.
 
 ---
 
