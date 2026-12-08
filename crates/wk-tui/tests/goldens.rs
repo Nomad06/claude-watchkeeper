@@ -4,10 +4,9 @@ use std::path::Path;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use wk_tui::model::{
-    load_settings_from_files, AppData, ChannelItem, DataFolderItem, DataStatsItem, DoctorCheckItem,
-    HistorySegmentItem, LogbookDayItem, LogbookEntryItem, LogbookSummaryItem, PermissionItem,
-    PingStepItem, ScheduledItem, SentItem, SessionItem, SettingItem, SignalsItem, StateKind,
-    ToolCallItem, TranscriptTurnItem,
+    load_settings_from_files, AppData, DoctorCheckItem, HistorySegmentItem, LogbookDayItem,
+    LogbookEntryItem, LogbookSummaryItem, PermissionItem, PingStepItem, SessionItem, SignalsItem,
+    StateKind, ToolCallItem, TranscriptTurnItem,
 };
 use wk_tui::source::{LiveSource, SourceCmd, SourceEvent};
 use wk_tui::state::{Action, AppState, InputMode, Preview, Tab};
@@ -232,167 +231,29 @@ fn design_state() -> AppState {
     st.connected = true;
     st.data = AppData {
         sessions: vec![s1, s2, s3, s4, s5, s6, s7, s8],
-        signals: SignalsItem {
-            paused_until: None,
-            quiet_until: None,
-            sent_today: 7,
-            daily_max: 20,
-            channels: vec![
-                ChannelItem {
-                    id: "desktop".into(),
-                    label: "Mac".into(),
-                    on: true,
-                },
-                ChannelItem {
-                    id: "slack".into(),
-                    label: "Slack".into(),
-                    on: true,
-                },
-            ],
-            slack_connected: true,
-            slack_channel: Some("#claude-pings".into()),
-            slack_stored_in: Some("keychain".into()),
-            last_test_at: Some(NOW - 330 * 60),
-            scheduled: vec![
-                ScheduledItem {
-                    at: NOW + 7 * 60,
-                    sid: "b41a".into(),
-                    folder: "billing".into(),
-                    kind: "ping".into(),
-                    level: 1,
-                    minutes: 10,
-                    why: "permission prompt".into(),
-                },
-                ScheduledItem {
-                    at: NOW + 12 * 60,
-                    sid: "e812".into(),
-                    folder: "data-pipeline".into(),
-                    kind: "logbook".into(),
-                    level: 0,
-                    minutes: 60,
-                    why: "idle 60m".into(),
-                },
-            ],
-            sent: vec![
-                SentItem {
-                    at: NOW - 2 * 60,
-                    sid: Some("7c2e".into()),
-                    folder: Some("docs".into()),
-                    state: Some("needs-you".into()),
-                    wait: Some(600),
-                    channels: vec!["desktop".into(), "slack".into()],
-                    answered_at: None,
-                    is_test: false,
-                },
-                SentItem {
-                    at: NOW - 330 * 60,
-                    sid: None,
-                    folder: None,
-                    state: None,
-                    wait: None,
-                    channels: vec!["desktop".into(), "slack".into()],
-                    answered_at: None,
-                    is_test: true,
-                },
-            ],
-            quiet_catchup: Vec::new(),
-        },
+        signals: design_signals(),
         problems: Vec::new(),
     };
-    st.settings = vec![
-        SettingItem {
-            key: "stale_minutes".into(),
-            value: "15".into(),
-            default: "15".into(),
-            group: "watch".into(),
-            description: "mark a session stale after this many minutes".into(),
-            changed: false,
-        },
-        SettingItem {
-            key: "enforce_footer".into(),
-            value: "0".into(),
-            default: "0".into(),
-            group: "watch".into(),
-            description: "1 = if Claude forgets the status line, ask once".into(),
-            changed: false,
-        },
-        SettingItem {
-            key: "notify".into(),
-            value: "desktop,slack".into(),
-            default: "desktop".into(),
-            group: "signals".into(),
-            description: "desktop, slack, desktop,slack, or none".into(),
-            changed: true,
-        },
-        SettingItem {
-            key: "notify_after".into(),
-            value: "10".into(),
-            default: "10".into(),
-            group: "signals".into(),
-            description: "minutes a session waits before the first ping".into(),
-            changed: false,
-        },
-        SettingItem {
-            key: "quiet_hours".into(),
-            value: "22-8".into(),
-            default: "".into(),
-            group: "signals".into(),
-            description: "no pings from 22:00 to 08:00".into(),
-            changed: true,
-        },
-        SettingItem {
-            key: "logbook_summary".into(),
-            value: "ai".into(),
-            default: "basic".into(),
-            group: "logbook".into(),
-            description: "Haiku writes a 4-line summary (uses your plan)".into(),
-            changed: true,
-        },
-    ];
-    st.settings_selected = 3; // notify_after
-    st.doctor_checked_at = Some(NOW - 60);
-    st.doctor_checks = vec![
-        DoctorCheckItem {
-            id: "claude".into(),
-            ok: true,
-            level: "ok".into(),
-            title: "Claude Code lists sessions".into(),
-            detail: "claude agents".into(),
-            fix_command: None,
-        },
-        DoctorCheckItem {
-            id: "plugin".into(),
-            ok: true,
-            level: "ok".into(),
-            title: "plugin watchkeeper".into(),
-            detail: "6 hooks".into(),
-            fix_command: None,
-        },
-        DoctorCheckItem {
-            id: "app".into(),
-            ok: true,
-            level: "ok".into(),
-            title: "Watchkeeper.app is installed".into(),
-            detail: "~/Applications/Watchkeeper.app".into(),
-            fix_command: None,
-        },
-    ];
-    st.data_stats = DataStatsItem {
-        folders: vec![
-            DataFolderItem {
-                name: "sessions".into(),
-                files: 8,
-                bytes: 4096,
-            },
-            DataFolderItem {
-                name: "logbook".into(),
-                files: 23,
-                bytes: 24576,
-            },
+    st.settings = design_settings();
+    st.settings_selected = st
+        .settings
+        .iter()
+        .position(|s| s.key == "notify_after")
+        .unwrap();
+    let (checked_at, checks) = design_doctor();
+    st.doctor_checked_at = Some(checked_at);
+    st.doctor_checks = checks;
+    st.data_stats = wk_tui::model::parse_data_stats(&serde_json::json!({
+        "folders": [
+            {"name": "sessions", "files": 8, "bytes": 4096},
+            {"name": "events", "files": 3, "bytes": 2048},
+            {"name": "logbook", "files": 46, "bytes": 24576},
+            {"name": "state", "files": 2, "bytes": 512},
         ],
-        total_bytes: 28672,
-        days_logged: 23,
-    };
+        "total_bytes": 31232,
+    }));
+    // Counted from the logbook's day files, not sent by the agent.
+    st.data_stats.days_logged = 23;
     st.detail_history = vec![
         HistorySegmentItem {
             state: StateKind::Working,
@@ -434,6 +295,102 @@ fn design_state() -> AppState {
         })
         .collect();
     st
+}
+
+/// `tui/06`'s signals in the snapshot's shape (§3), read by the TUI's parser.
+/// `sent` is oldest first, as the agent lists it.
+fn design_signals() -> SignalsItem {
+    let ping = |hh, mm, sid: &str, folder: &str, state: &str, wait: i64| {
+        serde_json::json!({"at": at(hh, mm), "sid": sid, "folder": folder, "state": state,
+            "wait": wait, "channels": ["desktop", "slack"], "answered_at": null,
+            "is_test": false})
+    };
+    let mut mobile = ping(
+        12,
+        31,
+        "91c00000-0000-4000-8000-000000000007",
+        "mobile",
+        "blocked",
+        600,
+    );
+    mobile["answered_at"] = at(12, 40).into();
+    wk_tui::model::parse_signals(&serde_json::json!({
+        "paused_until": null, "quiet_until": null, "sent_today": 7, "daily_max": 20,
+        "channels": [{"id": "desktop", "label": "Mac", "on": true},
+                     {"id": "slack", "label": "Slack", "on": true}],
+        "slack": {"mode": "webhook", "connected": true, "stored_in": "keychain",
+                  "channel_name": "#claude-pings"},
+        "last_test_at": at(9, 2),
+        "scheduled": [
+            {"at": at(14, 39), "sid": "b41a0000-0000-4000-8000-000000000001", "folder": "billing",
+             "kind": "ping", "level": 1, "minutes": 10, "why": "permission"},
+            {"at": at(14, 44), "sid": "e8120000-0000-4000-8000-000000000005",
+             "folder": "data-pipeline", "kind": "logbook", "level": 0, "minutes": 60, "why": "idle"},
+            {"at": at(14, 50), "sid": "7c2e91f0-4b1d-4e8a-9c3f-2d61b0a7e5c4", "folder": "docs",
+             "kind": "ping", "level": 2, "minutes": 30, "why": "question"},
+            {"at": at(15, 21), "sid": "0d9f0000-0000-4000-8000-000000000002", "folder": "infra",
+             "kind": "ping", "level": 3, "minutes": 90, "why": "blocked"},
+        ],
+        "sent": [
+            {"at": at(9, 2), "sid": null, "folder": null, "state": null, "wait": null,
+             "channels": ["desktop", "slack"], "answered_at": null, "is_test": true},
+            ping(11, 8, "c0de0000-0000-4000-8000-000000000008", "web-dashboard", "needs-you", 600),
+            ping(11, 28, "c0de0000-0000-4000-8000-000000000008", "web-dashboard", "needs-you", 1800),
+            mobile,
+            ping(14, 1, "0d9f0000-0000-4000-8000-000000000002", "infra", "blocked", 600),
+            ping(14, 21, "0d9f0000-0000-4000-8000-000000000002", "infra", "blocked", 1800),
+            ping(14, 30, "7c2e91f0-4b1d-4e8a-9c3f-2d61b0a7e5c4", "docs", "needs-you", 600),
+        ],
+        "quiet_catchup": [],
+    }))
+}
+
+/// `tui/07`'s 12 settings with the design's config, in `config_list`'s shape:
+/// default, group and description come from the registry, as the agent's.
+fn design_settings() -> Vec<wk_tui::model::SettingItem> {
+    let values = [
+        ("stale_minutes", "15"),
+        ("enforce_footer", "0"),
+        ("notify", "desktop,slack"),
+        ("notify_after", "10"),
+        ("notify_repeat", "30,90"),
+        ("notify_done", "0"),
+        ("notify_detail", "mission"),
+        ("notify_daily_max", "20"),
+        ("quiet_hours", "22-8"),
+        ("logbook_after", "60"),
+        ("logbook_days", "30"),
+        ("logbook_summary", "ai"),
+    ];
+    let settings: Vec<serde_json::Value> = values
+        .iter()
+        .map(|(key, value)| {
+            let st = wk_core::settings::find(key).unwrap();
+            serde_json::json!({"key": key, "value": value, "default": st.default,
+                "group": st.group, "description": wk_core::settings::describe(st, value),
+                "changed": *value != st.default})
+        })
+        .collect();
+    wk_tui::model::parse_config_list(&serde_json::json!({ "settings": settings }))
+}
+
+/// `tui/07`'s 7 checks in the `doctor` answer's shape.
+fn design_doctor() -> (i64, Vec<DoctorCheckItem>) {
+    let ok = |id: &str, title: &str, detail: &str| serde_json::json!({"id": id, "ok": true, "level": "ok", "title": title, "detail": detail});
+    wk_tui::model::parse_doctor(&serde_json::json!({
+        "checked_at": at(14, 31),
+        "checks": [
+            ok("claude", "Claude Code lists sessions", "claude agents"),
+            ok("jq", "jq", "/opt/homebrew/bin/jq"),
+            ok("plugin", "plugin watchkeeper 0.2.0", "6 hooks"),
+            ok("menu_bar", "menu bar", "SwiftBar is running"),
+            ok("desktop", "Mac notifications", "allowed"),
+            ok("slack", "Slack link", "in Keychain"),
+            {"id": "before_install", "ok": false, "level": "info",
+             "title": "2 sessions started before install",
+             "detail": "they show up fully after a restart, or resume them with claude -r"},
+        ],
+    }))
 }
 
 /// Today at `hh:mm` (the fixture clock is UTC, offset 0).

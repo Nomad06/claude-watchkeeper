@@ -1,21 +1,21 @@
  watchkeeper   1 Watch   2 Logbook   3 Signals   4 Settings                                                              signals Mac + Slack · 7/20 today  14:32:08
  Settings  ~/.claude/watchkeeper/config                                                                                                  · changed from the default
- ┌ 6 settings ──────────────────────────────────────────────────────────────────────────────────┐ ┌ doctor ────────────────────────────── checked 14:31 · r again ┐
+ ┌ 12 settings ─────────────────────────────────────────────────────────────────────────────────┐ ┌ doctor ────────────────────────────── checked 14:31 · r again ┐
  │ watch                                                                                        │ │ ✓ Claude Code lists sessions claude agents                    │
- │  stale_minutes          15                 mark a session stale after this many minutes      │ │ ✓ plugin watchkeeper 6 hooks                                  │
- │  enforce_footer         0                  1 = if Claude forgets the status line, ask once   │ │ ✓ Watchkeeper.app is installed ~/Applications/Watchkeeper.a…  │
- │ signals                                                                                      │ │                                                               │
- │· notify                 desktop,slack      desktop, slack, desktop,slack, or none            │ │                                                               │
- │▶ notify_after           10▌                minutes a session waits before the first ping     │ │                                                               │
+ │  stale_minutes          15                 mark a session stale after this many minutes      │ │ ✓ jq /opt/homebrew/bin/jq                                     │
+ │  enforce_footer         0                  1 = if Claude forgets the status line, ask once   │ │ ✓ plugin watchkeeper 0.2.0 6 hooks                            │
+ │ signals                                                                                      │ │ ✓ menu bar SwiftBar is running                                │
+ │· notify                 desktop,slack      desktop, slack, desktop,slack or none             │ │ ✓ Mac notifications allowed                                   │
+ │▶ notify_after           10▌                minutes a session waits before the first ping     │ │ ✓ Slack link in Keychain                                      │
+ │  notify_repeat          30,90              reminders, minutes since it started waiting       │ │ ! 2 sessions started before install they show up fully after a│
+ │  notify_done            0                  1 = also ping when a session finishes             │ │                                                               │
+ │  notify_detail          mission            mission, or minimal = folder only                 │ │                                                               │
+ │  notify_daily_max       20                 at most this many pings a day                     │ │                                                               │
  │· quiet_hours            22-8               no pings from 22:00 to 08:00                      │ │                                                               │
  │ logbook                                                                                      │ │                                                               │
+ │  logbook_after          60                 idle minutes before an open session gets an entry │ │                                                               │
+ │  logbook_days           30                 days to keep the logbook                          │ │                                                               │
  │· logbook_summary        ai                 Haiku writes a 4-line summary (uses your plan)    │ │                                                               │
- │                                                                                              │ │                                                               │
- │                                                                                              │ │                                                               │
- │                                                                                              │ │                                                               │
- │                                                                                              │ │                                                               │
- │                                                                                              │ │                                                               │
- │                                                                                              │ │                                                               │
  │                                                                                              │ │                                                               │
  │                                                                                              │ │                                                               │
  │                                                                                              │ │                                                               │

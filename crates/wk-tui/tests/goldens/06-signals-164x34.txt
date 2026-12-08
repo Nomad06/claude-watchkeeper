@@ -1,20 +1,20 @@
  watchkeeper   1 Watch   2 Logbook   3 Signals   4 Settings                                                              signals Mac + Slack · 7/20 today  14:32:08
  Signals  ● on · pings go out when a session has waited on you for a while                                          replying to a session cancels its pending pings
- ┌ channels ─────────────────────────────────────────────────────────────────┐ ┌ scheduled · 2 ───────────────────────────────────────────────────────────────────┐
- │ ▶ [x] Mac         sound Glass    ✓ test reached you 09:02                 │ │ 14:39 billing        first ping     permission prompt                            │
- │   [x] Slack       #claude-pings  ✓ link kept in Keychain                  │ │ 14:44 data-pipeline  logbook entry  idle 60m                                     │
- └───────────────────────────────────────────────────────────────────────────┘ │                                                                                  │
- ┌ when to ping ─────────────────────────────────────────────────────────────┐ │                                                                                  │
+ ┌ channels ─────────────────────────────────────────────────────────────────┐ ┌ scheduled · 4 ───────────────────────────────────────────────────────────────────┐
+ │ ▶ [x] Mac         sound Glass    ✓ test reached you 09:02                 │ │ 14:39 billing        first ping     permission                                   │
+ │   [x] Slack       #claude-pings  ✓ link kept in Keychain                  │ │ 14:44 data-pipeline  logbook entry  idle                                         │
+ └───────────────────────────────────────────────────────────────────────────┘ │ 14:50 docs           reminder       question                                     │
+ ┌ when to ping ─────────────────────────────────────────────────────────────┐ │ 15:21 infra          reminder       blocked                                      │
  │ a session that ▲ needs you, is ■ blocked or shows a permission prompt     │ │                                                                                  │
  │ ├─────● 10m───────● 30m─────────────────────────● 1h 30m →                │ └──────────────────────────────────────────────────────────────────────────────────┘
  │       first    reminder                   reminder                        │ ┌ sent today · 7 ──────────────────────────────────────────────────────────────────┐
- │                                                                           │ │ 14:30 docs           needs you, waiting 10m                        Mac Slack     │
- │ when done   off · d turns it on/off                                       │ │ 09:02 test           test notification                             Mac Slack     │
- └───────────────────────────────────────────────────────────────────────────┘ │                                                                                  │
- ┌ limits ───────────────────────────────────────────────────────────────────┐ │                                                                                  │
- │ message      ● mission folder, mission, next step  ○ minimal folder only  │ │                                                                                  │
- │ daily cap    ██████████████ 7 of 20 used                                  │ │                                                                                  │
- │ quiet hours  22:00 → 08:00                                                │ │                                                                                  │
+ │                                                                           │ │ 09:02 test           test notification                             Mac Slack     │
+ │ when done   off · d turns it on/off                                       │ │ 11:08 web-dashboard  needs you, waiting 10m                        Mac Slack     │
+ └───────────────────────────────────────────────────────────────────────────┘ │ 11:28 web-dashboard  needs you, waiting 30m                        Mac Slack     │
+ ┌ limits ───────────────────────────────────────────────────────────────────┐ │ 12:31 mobile         blocked, waiting 10m ✓ answered 12:40         Mac Slack     │
+ │ message      ● mission folder, mission, next step  ○ minimal folder only  │ │ 14:01 infra          blocked, waiting 10m                          Mac Slack     │
+ │ daily cap    ██████████████ 7 of 20 used                                  │ │ 14:21 infra          blocked, waiting 30m                          Mac Slack     │
+ │ quiet hours  22:00 → 08:00                                                │ │ 14:30 docs           needs you, waiting 10m                        Mac Slack     │
  │ after sleep  one message per waiting session at most                      │ │                                                                                  │
  └───────────────────────────────────────────────────────────────────────────┘ │                                                                                  │
  ┌ what Slack receives ──────────────────────────────────────────────────────┐ │                                                                                  │
