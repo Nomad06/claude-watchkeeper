@@ -5,7 +5,7 @@
 //! and nothing sends input into a session.
 
 use super::core::{self, read_session};
-use super::effects::{record_send, EffectCtx, SlackPing};
+use super::effects::{record_send, send_ctx, EffectCtx, SlackPing};
 use super::fit;
 use super::slack;
 use super::AgentState;
@@ -18,7 +18,7 @@ use wk_core::agents::{self, Agent};
 use wk_core::config::Config;
 use wk_core::hook::safe_sid;
 use wk_core::ledger::{self, Key};
-use wk_core::notify::{self, SendCtx};
+use wk_core::notify;
 use wk_core::problems::Problem;
 use wk_core::schedule::Watch;
 use wk_core::slack_app;
@@ -872,15 +872,6 @@ fn doctor(cx: &EffectCtx, last: Option<&Result<Vec<Agent>, Problem>>, now: i64) 
         "checked_at": now,
         "checks": checks.iter().map(wk_core::doctor::Check::to_json).collect::<Vec<_>>(),
     }))
-}
-
-fn send_ctx<'a>(cx: &'a EffectCtx) -> SendCtx<'a> {
-    SendCtx {
-        run: cx.run,
-        root: cx.root,
-        mac: cx.mac,
-        keychain: cx.keychain,
-    }
 }
 
 /// Decision 25: `dispatch.sh`'s test words, even to a channel that is off.

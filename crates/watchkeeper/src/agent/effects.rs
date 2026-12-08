@@ -591,7 +591,8 @@ fn send_several(cx: &EffectCtx, sc: &SendCtx, cfg: &Config, b: &Banner, sids: Ve
     notify::desktop_banner_fallback(sc, b)
 }
 
-fn send_ctx<'a>(cx: &'a EffectCtx) -> SendCtx<'a> {
+/// The senders' view of an effect's context.
+pub(crate) fn send_ctx<'a>(cx: &'a EffectCtx) -> SendCtx<'a> {
     SendCtx {
         run: cx.run,
         root: cx.root,
