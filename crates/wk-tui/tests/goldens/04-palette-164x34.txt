@@ -20,12 +20,12 @@
   │ pings   ✓ 10m sent 14:30 → │     Change notification settings…                                                               3  │                            │
   │ ── last reply ─────────────│                                                                                                    │─────────────────────────── │
   │ I've regenerated the endpoi│ closed today · copy resume command                                                                 │                            │
-  │ Should I mark the old ones │     api              fix flaky test                                                 09:05 → 10:40  │                            │
-  │ ⟦mission: update API refere│     infra            terraform plan for staging                                     09:20 → 11:10  │                            │
-  │                            │     web-dashboard    login redirect loop                                            10:15 → 12:02  │                            │
-  │  ↵  jump to terminal   o  o│     docs-site        changelog for 0.3                                              11:30 → 13:27  │                            │
-  └────────────────────────────│     mobile           push token refresh                                             12:10 → 13:30  │────────────────────────────┘
-                               │     billing          stripe webhook retries                                         13:15 → 14:26  │
+  │ Should I mark the old ones │     billing          stripe webhook retries                                         13:15 → 14:26  │                            │
+  │ ⟦mission: update API refere│     docs-site        changelog for 0.3                                              11:30 → 13:27  │                            │
+  │                            │     api              fix flaky test                                                 09:05 → 10:40  │                            │
+  │  ↵  jump to terminal   o  o│                                                                                                    │                            │
+  └────────────────────────────│                                                                                                    │────────────────────────────┘
+                               │                                                                                                    │
                                │                                                                                                    │
                                └────────────────────────────────────────────────────────────────────────────────────────────────────┘
 

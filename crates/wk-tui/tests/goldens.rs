@@ -415,6 +415,7 @@ fn design_state() -> AppState {
     });
     st.logbook_path = "~/.claude/watchkeeper/logbook/2026-12-04.md".into();
     st.logbook_entries = design_logbook();
+    st.today_entries = design_logbook();
     // The agent's check: the selected entry can resume in a new tab.
     st.apply_source(SourceEvent::NewTabCheck {
         sid: st.logbook_entries[0].sid.clone(),
@@ -566,8 +567,11 @@ fn design_logbook() -> Vec<LogbookEntryItem> {
     api.summary_model = Some("Haiku".into());
     vec![
         api,
+        // The infra session ended at 11:10 and was resumed since: it is
+        // the live blocked infra session of `tui/01`, so the palette's
+        // "closed today" leaves it out, as `tui/04` does.
         entry(
-            "1f9d03ac-85b7-4a2e-9d14-6c0e3b8f7a52",
+            "0d9f0000-0000-4000-8000-000000000002",
             "infra",
             "terraform plan for staging",
             StateKind::Done,

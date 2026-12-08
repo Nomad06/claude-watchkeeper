@@ -6,6 +6,7 @@ use crate::model::{
     TranscriptTurnItem,
 };
 use crate::source::{SourceCmd, SourceEvent};
+use crate::tokens;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::collections::BTreeMap;
 use wk_core::config::Config;
@@ -109,6 +110,8 @@ pub struct AppState {
     pub logbook_date: String,
     pub today_date: String,
     pub logbook_entries: Vec<LogbookEntryItem>,
+    /// Today's entries, for the palette's "closed today".
+    pub today_entries: Vec<LogbookEntryItem>,
     pub logbook_range: Vec<LogbookDayItem>,
     pub logbook_selected: usize,
     pub logbook_filter: String,
@@ -186,6 +189,7 @@ impl AppState {
             logbook_date: today.clone(),
             today_date: today,
             logbook_entries: Vec::new(),
+            today_entries: Vec::new(),
             logbook_range: Vec::new(),
             logbook_selected: 0,
             logbook_filter: String::new(),
@@ -369,6 +373,9 @@ impl AppState {
                 days_kept,
                 after_min,
             } => {
+                if date == self.today_date {
+                    self.today_entries = entries.clone();
+                }
                 self.logbook_date = date;
                 self.logbook_entries = entries;
                 self.logbook_range = range;
@@ -398,6 +405,11 @@ impl AppState {
             }
             // The event loop copies (it owns the clipboard).
             SourceEvent::Copy { .. } => {}
+            SourceEvent::TodayEntries { date, entries } => {
+                if date == self.today_date {
+                    self.today_entries = entries;
+                }
+            }
             SourceEvent::NewTabCheck { sid, ok } => {
                 self.new_tab_ok.insert(sid, ok);
             }
@@ -470,7 +482,12 @@ impl AppState {
     }
 
     pub fn filtered_sessions(&self) -> Vec<SessionItem> {
-        let q = self.watch_filter.trim().to_ascii_lowercase();
+        self.sessions_matching(&self.watch_filter)
+    }
+
+    /// The sessions matching `query`, in the Watch order.
+    fn sessions_matching(&self, query: &str) -> Vec<SessionItem> {
+        let q = query.trim().to_ascii_lowercase();
         let mut items: Vec<SessionItem> = self
             .data
             .sessions
@@ -513,7 +530,10 @@ impl AppState {
     }
 
     pub fn grouped_watch(&self) -> Vec<(String, Vec<SessionItem>)> {
-        let items = self.filtered_sessions();
+        self.grouped(self.filtered_sessions())
+    }
+
+    fn grouped(&self, items: Vec<SessionItem>) -> Vec<(String, Vec<SessionItem>)> {
         match self.group_by {
             GroupBy::State => {
                 let mut g1 = Vec::new();
@@ -696,7 +716,14 @@ impl AppState {
         let mut out = Vec::new();
         let mut more = 0usize;
 
-        for s in self.visible_watch_rows() {
+        // Every session in the Watch order (not the Watch filter's), that
+        // the palette can act on: jump, else copy its attach command.
+        let sessions = self
+            .grouped(self.sessions_matching(""))
+            .into_iter()
+            .flat_map(|(_, rows)| rows)
+            .filter(|s| s.jump.is_some() || s.attach_cmd.is_some());
+        for s in sessions {
             let hay = format!("{} {} {}", s.folder, s.mission, s.state.lower_word());
             if matches(&hay) {
                 if out.len() >= Self::PALETTE_SESSIONS_SHOWN {
@@ -768,19 +795,28 @@ impl AppState {
             }
         }
 
-        for e in &self.logbook_entries {
+        // Today's sessions that ended and don't run again, newest first.
+        let mut closed: Vec<&LogbookEntryItem> = self
+            .today_entries
+            .iter()
+            .filter(|e| e.reason != "idle")
+            .filter(|e| !self.data.sessions.iter().any(|s| s.sid == e.sid))
+            .collect();
+        closed.sort_by(|a, b| b.ended_at.cmp(&a.ended_at));
+        for e in closed {
             let hay = format!("{} {} resume", e.folder, e.mission);
             if matches(&hay) {
+                // No start time: only the end, nothing invented.
                 let start = e
                     .started_at
-                    .map(|at| format_hhmm(at, self.tz_offset_secs))
-                    .unwrap_or_else(|| "??:??".into());
+                    .map(|at| format!("{} ", format_hhmm(at, self.tz_offset_secs)))
+                    .unwrap_or_default();
                 let end = format_hhmm(e.ended_at, self.tz_offset_secs);
                 out.push(PaletteEntry {
                     group: "closed today · copy resume command",
                     label: e.folder.clone(),
                     detail: e.mission.clone(),
-                    right: format!("{start} → {end}"),
+                    right: format!("{start}{} {end}", tokens::glyph::ARROW),
                     state: None,
                     kind: PaletteKind::CopyResume(e.resume_cmd.clone()),
                 });
@@ -842,7 +878,10 @@ impl AppState {
                 self.palette_query.clear();
                 self.palette_selected = 0;
                 self.mode = InputMode::Palette;
-                return vec![];
+                // "closed today" is today's, whatever day the Logbook shows.
+                return vec![Action::Source(SourceCmd::LoadToday(
+                    self.today_date.clone(),
+                ))];
             }
             KeyCode::Char('?') => {
                 self.mode = InputMode::Help;
@@ -1026,8 +1065,10 @@ impl AppState {
             PaletteKind::ActionOpenLogbook => {
                 self.tab = Tab::Logbook;
                 self.open_sid = None;
+                self.logbook_date = self.today_date.clone();
+                self.logbook_selected = 0;
                 vec![Action::Source(SourceCmd::LoadLogbook(
-                    self.logbook_date.clone(),
+                    self.today_date.clone(),
                 ))]
             }
             PaletteKind::ActionOpenSignals => {
@@ -1560,6 +1601,128 @@ mod tests {
         assert_eq!((st.notify_done(), st.notify_minimal()), before);
         st.apply_settings_for_test("notify_done", "1");
         assert!(st.notify_done());
+    }
+
+    fn closed_entry(sid: &str, folder: &str, reason: &str, ended_at: i64) -> LogbookEntryItem {
+        LogbookEntryItem {
+            sid: sid.into(),
+            folder: folder.into(),
+            cwd: format!("/Users/you/code/{folder}"),
+            mission: format!("{folder} work"),
+            state: StateKind::Done,
+            reason: reason.into(),
+            next: None,
+            started_at: Some(ended_at - 3600),
+            ended_at,
+            resume_cmd: format!("claude -r {sid}"),
+            summary: None,
+            summary_model: None,
+        }
+    }
+
+    fn closed_rows(st: &AppState) -> Vec<String> {
+        st.palette_items()
+            .into_iter()
+            .filter(|e| matches!(e.kind, PaletteKind::CopyResume(_)))
+            .map(|e| e.label)
+            .collect()
+    }
+
+    /// I7 (a): "closed today" lists today's sessions that ended and aren't
+    /// running again, newest first, whatever day the Logbook shows.
+    #[test]
+    fn closed_today_lists_todays_ended_sessions_newest_first() {
+        let mut st = sample_state();
+        let t = st.now;
+        st.apply_source(SourceEvent::TodayEntries {
+            date: st.today_date.clone(),
+            entries: vec![
+                closed_entry("a1", "api", "ended", t - 4000),
+                closed_entry("w1", "web", "idle", t - 3000),
+                // Resumed since: the same session runs again (docs, live).
+                closed_entry("7c2e91f0", "docs", "ended", t - 2500),
+                closed_entry("d1", "docs-site", "ended", t - 2000),
+                closed_entry("b1", "billing", "ended", t - 1000),
+            ],
+        });
+        // The Logbook shows another day.
+        st.logbook_date = shift_ymd(&st.today_date, -1);
+        st.logbook_entries = vec![closed_entry("y1", "yesterday", "ended", t - 90_000)];
+        assert_eq!(closed_rows(&st), ["billing", "docs-site", "api"]);
+        // A day other than today doesn't replace them.
+        st.apply_source(SourceEvent::TodayEntries {
+            date: shift_ymd(&st.today_date, -1),
+            entries: Vec::new(),
+        });
+        assert_eq!(closed_rows(&st).len(), 3);
+    }
+
+    /// I7 (a): opening the palette refreshes today's entries; (b) "Open
+    /// today's logbook" opens today, not the day the Logbook shows.
+    #[test]
+    fn the_palette_works_on_today() {
+        let mut st = sample_state();
+        let today = st.today_date.clone();
+        assert_eq!(
+            st.handle_key(key(KeyCode::Char(':'))),
+            vec![Action::Source(SourceCmd::LoadToday(today.clone()))]
+        );
+        st.mode = InputMode::Normal;
+        st.logbook_date = shift_ymd(&today, -3);
+        st.handle_key(key(KeyCode::Char(':')));
+        for c in "today's logbook".chars() {
+            st.handle_key(key(KeyCode::Char(c)));
+        }
+        assert_eq!(
+            st.handle_key(key(KeyCode::Enter)),
+            vec![Action::Source(SourceCmd::LoadLogbook(today.clone()))]
+        );
+        assert_eq!(
+            (st.tab, st.logbook_date.as_str()),
+            (Tab::Logbook, today.as_str())
+        );
+    }
+
+    /// M6: palette sessions are all sessions (not the Watch filter's), and a
+    /// session the palette can't act on (no jump, no short id) isn't listed.
+    #[test]
+    fn palette_sessions_are_the_ones_it_can_act_on() {
+        let mut st = sample_state();
+        st.watch_filter = "docs".into();
+        let sessions = |st: &AppState| -> Vec<String> {
+            st.palette_items()
+                .into_iter()
+                .filter(|e| matches!(e.kind, PaletteKind::SessionJump(_)))
+                .map(|e| e.label)
+                .collect()
+        };
+        assert_eq!(sessions(&st), ["docs", "billing"]);
+        st.data.sessions[1].jump = None;
+        st.data.sessions[1].attach_cmd = None;
+        assert_eq!(sessions(&st), ["docs"]);
+    }
+
+    /// M9: no invented start time; an entry without one shows its end.
+    #[test]
+    fn closed_rows_invent_no_start() {
+        let mut st = sample_state();
+        let mut e = closed_entry("a1", "api", "ended", st.now - 600);
+        e.started_at = None;
+        st.apply_source(SourceEvent::TodayEntries {
+            date: st.today_date.clone(),
+            entries: vec![e],
+        });
+        let row = st
+            .palette_items()
+            .into_iter()
+            .find(|e| matches!(e.kind, PaletteKind::CopyResume(_)))
+            .unwrap();
+        assert!(!row.right.contains('?'), "{}", row.right);
+        assert!(
+            row.right.ends_with(&format_hhmm(st.now - 600, Some(0))),
+            "{}",
+            row.right
+        );
     }
 
     /// I6: below 80 columns only the Watch list is drawn, so only its keys

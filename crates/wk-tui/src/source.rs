@@ -49,6 +49,11 @@ pub enum SourceEvent {
         days_kept: u64,
         after_min: u64,
     },
+    /// The entries of `date` asked by `LoadToday`.
+    TodayEntries {
+        date: String,
+        entries: Vec<LogbookEntryItem>,
+    },
     Settings(Vec<SettingItem>),
     /// Whether `<root>/config` exists (Settings `o`).
     ConfigFile(bool),
@@ -83,6 +88,9 @@ pub enum SourceCmd {
     LoadDetail(String),
     LoadPreview(String),
     LoadLogbook(String),
+    /// Today's entries (`date`), for the palette, without changing the
+    /// day the Logbook shows.
+    LoadToday(String),
     LoadSettings,
     RunDoctor,
     Refresh,
@@ -236,6 +244,20 @@ pub fn load_logbook(
     model::load_logbook_from_files(root, date, now, tz_offset)
 }
 
+/// One day's entries: the agent's `logbook`, else the files.
+pub fn load_entries(root: &Path, date: &str) -> Vec<LogbookEntryItem> {
+    client::request(
+        root,
+        &json!({"op": "logbook", "id": 23, "date": date}),
+        AGENT_BUDGET,
+    )
+    .filter(|r| r.get("ok").and_then(Value::as_bool) == Some(true))
+    .map_or_else(
+        || parse_logbook_entries(&Value::Array(wk_core::logbook::entries(root, date))),
+        |r| parse_logbook_entries(&r["entries"]),
+    )
+}
+
 pub fn load_settings(root: &Path) -> Vec<SettingItem> {
     if let Some(rep) = client::request(root, &json!({"op": "config_list", "id": 30}), AGENT_BUDGET)
     {
@@ -352,6 +374,10 @@ fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
                 days_kept,
                 after_min,
             });
+        }
+        SourceCmd::LoadToday(date) => {
+            let entries = load_entries(root, &date);
+            let _ = tx.send(SourceEvent::TodayEntries { date, entries });
         }
         SourceCmd::LoadSettings => {
             send_settings(root, tx);
