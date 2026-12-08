@@ -19,7 +19,7 @@ jobs:
 
       - name: ShellCheck
         if: runner.os == 'Linux'
-        run: shellcheck -S warning -x install.sh scripts/*.sh macos/bundle.sh tests/run.sh tests/perf.sh tests/install.sh tests/simulate-day.sh tests/guard.sh
+        run: shellcheck -S warning -x install.sh scripts/*.sh menubar/watchkeeper.30s.sh macos/*.sh tests/run.sh tests/perf.sh tests/install.sh tests/simulate-day.sh tests/guard.sh
 
       - name: Versions agree
         run: |
@@ -38,9 +38,10 @@ jobs:
           v=$(sed -n 's/^WK_VERSION="\(.*\)"/\1/p' install.sh)
           echo "install.sh $v"
           [ "$v" = "$want" ] || { echo "::error::install.sh WK_VERSION is $v, plugin.json is $want"; bad=1; }
-          v=$(sed -n 's/^VERSION="\(.*\)"/\1/p' macos/bundle.sh)
-          echo "macos/bundle.sh fallback $v"
-          [ "$v" = "$want" ] || { echo "::error::macos/bundle.sh VERSION is $v, plugin.json is $want"; bad=1; }
+          # macos/bundle.sh reads crates/watchkeeper/Cargo.toml and has no version of its own.
+          if grep -nE '^VERSION="[^"]+"' macos/bundle.sh; then
+            echo "::error::macos/bundle.sh hard-codes a version; it must read crates/watchkeeper/Cargo.toml"; bad=1
+          fi
           test "$bad" = 0
 
       - name: Manifests are valid JSON

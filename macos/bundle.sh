@@ -28,10 +28,19 @@ done
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 
-swift build -c release --package-path "$ROOT/macos" --product Watchkeeper
-BIN_DIR="$(swift build -c release --package-path "$ROOT/macos" --show-bin-path)"
+# One universal binary: Apple silicon and Intel Macs get the same Watchkeeper.app.
+ARCHS=(--arch arm64 --arch x86_64)
+swift build -c release --package-path "$ROOT/macos" --product Watchkeeper "${ARCHS[@]}"
+BIN_DIR="$(swift build -c release --package-path "$ROOT/macos" "${ARCHS[@]}" --show-bin-path)"
 BIN="$BIN_DIR/Watchkeeper"
 [ -x "$BIN" ] || { echo "Missing built binary: $BIN" >&2; exit 1; }
+have="$(lipo -archs "$BIN")"
+for a in arm64 x86_64; do
+  case " $have " in
+    *" $a "*) ;;
+    *) echo "Watchkeeper is not universal: it has [$have], it needs arm64 and x86_64" >&2; exit 1 ;;
+  esac
+done
 
 APP="$OUT/Watchkeeper.app"
 rm -rf "$APP"
@@ -39,14 +48,15 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Watchkeeper"
 chmod +x "$APP/Contents/MacOS/Watchkeeper"
 
-VERSION="1.0.0"
+# The app carries the release version: the watchkeeper crate's, else the plugin's.
+VERSION=""
 if [ -f "$ROOT/crates/watchkeeper/Cargo.toml" ]; then
-  v=$(sed -nE 's/^version = "([^"]+)"/\1/p' "$ROOT/crates/watchkeeper/Cargo.toml" | head -n1 || true)
-  [ -n "$v" ] && VERSION="$v"
-elif [ -f "$ROOT/.claude-plugin/plugin.json" ]; then
-  v=$(sed -nE 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' "$ROOT/.claude-plugin/plugin.json" | head -n1 || true)
-  [ -n "$v" ] && VERSION="$v"
+  VERSION=$(sed -nE 's/^version = "([^"]+)"/\1/p' "$ROOT/crates/watchkeeper/Cargo.toml" | head -n1 || true)
 fi
+if [ -z "$VERSION" ] && [ -f "$ROOT/.claude-plugin/plugin.json" ]; then
+  VERSION=$(sed -nE 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' "$ROOT/.claude-plugin/plugin.json" | head -n1 || true)
+fi
+[ -n "$VERSION" ] || { echo "Could not read the version from crates/watchkeeper/Cargo.toml" >&2; exit 1; }
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

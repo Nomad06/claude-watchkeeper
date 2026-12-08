@@ -1,34 +1,34 @@
  watchkeeper   1 Watch   2 Logbook   3 Signals   4 Settings                                                              signals Mac + Slack · 7/20 today  14:32:08
- 8 sessions   ▲ 2 need you  ■ 1 blocked  ✓ 2 done  ○ 1 idle  ● 2 working  ~ 4 stale                                                       group: state  filter: all
-  STATE             AGE FOLDER           MISSION                                 NEXT                                           PINGS                           ID
- needs you · 3 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
-▶ ▲ NEEDS YOU       12m docs             update API reference                    approve the new endpoint table                 ✓10m · 30m at 14:50           7c2e
-  ▲ NEEDS YOU        3m billing        ┌────────────────────────────────────────────────────────────────────────────────────┐   first at 14:39                b41a
-  ■ BLOCKED        ~41m infra          │ ? Keyboard shortcuts — Watch keys                                                  │   ✓10m · ✓30m · 1h 30m at 15…   0d9f
- done · 2 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌│────────────────────────────────────────────────────────────────────────────────────│╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
-  ✓ DONE         ~1h 5m site           │  ↑↓        move                                                                    │   —                             3b77
-  ✓ DONE           ~20m web-app        │  ↵         jump to the session's terminal                                          │   —                             a5e3
- idle · 1 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌│  o         open session                                                            │╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
-  ○ IDLE           ~48m data-pipeline  │  n         jump to the session that has waited longest                             │   logbook at 14:44              e812
- working · 2 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌│  /         filter                                                                  │╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
-  ● WORKING          6m api            │  g         group by                                                                │   —                             6f1c
-  ● WORKING          2m mobile         │  p         pause pings                                                             │   —                             91c0
+  8 sessions   ▲ 2 need you   ■ 1 blocked   ✓ 2 done   ○ 1 idle   ● 2 working   ~ 4 stale hasn't changed for 15m+                     group: state ▾   filter: all
+       STATE          AGE     FOLDER          MISSION                                    NEXT                                       PINGS                   ID
+   needs you · 3 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+   ▶   ▲ NEEDS YOU    12m     docs            update API reference                       approve the new endpoint table             ✓10m · 30m at 14:50     7c2e
+       ▲ NEEDS YOU    3m      billing  ┌────────────────────────────────────────────────────────────────────────────────────┐       first at 14:39          b41a
+       ■ BLOCKED      ~41m    infra    │ ? Keyboard shortcuts — Watch keys                                                  │       ✓10m ✓30m · 1h 30m at…  0d9f
+   done · 2 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌│────────────────────────────────────────────────────────────────────────────────────│╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+       ✓ DONE         ~1h 5m  site     │  ↑↓        move                                                                    │       —                       3b77
+       ✓ DONE         ~20m    web-app  │  ↵         jump to the session's terminal                                          │       —                       a5e3
+   idle · 1 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌│  o         open session                                                            │╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+       ○ IDLE         ~48m    data-pipe│  n         jump to the session that has waited longest                             │       logbook at 14:44        e812
+   working · 2 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌│  /         filter                                                                  │╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+       ● WORKING      6m      api      │  g         group by                                                                │       —                       6f1c
+       ● WORKING      2m      mobile   │  p         pause pings                                                             │       —                       91c0
                                        │  a         copy attach command                                                     │
-                                       │  y         copy resume command                                                     │
-                                       │  m         mute pings for this session                                             │
+  ┌ docs · update API reference ───────│  y         copy resume command                                                     │f0 · started 13:58 · iTerm2 · tab 3 ┐
+  │ state   ▲ needs you · asked a quest│  m         mute pings for this session                                             │                                    │
+  │ next    approve the new endpoint ta│                                                                                    │                                    │
+  │ pings   ✓ 10m sent 14:30 → Mac, Sla│  Global keys                                                                       │                                    │
+  │ ── last reply ─────────────────────│  1         Watch                                                                   │─────────────────────────────────── │
+  │ I've regenerated the endpoint table│  2         Logbook                                                                 │                                    │
+  │ Should I mark the old ones deprecat│  3         Signals                                                                 │                                    │
+  │ ⟦mission: update API reference⟧ ⟦st│  4         Settings                                                                │                                    │
+  │                                    │  :         command palette                                                         │                                    │
+  │  ↵  jump to terminal   o  open sess│  ?         help                                                                    │                                    │
+  └────────────────────────────────────│  q         quit                                                                    │────────────────────────────────────┘
                                        │                                                                                    │
-                                       │  Global keys                                                                       │
-                                       │  1         Watch                                                                   │
-                                       │  2         Logbook                                                                 │
-                                       │  3         Signals                                                                 │
-                                       │  4         Settings                                                                │
-┌ docs · update API reference ─────────│  :         command palette                                                         │2e91f0 · started 13:58 · iTerm2 tab 3 ┐
-│ state  ▲ needs you · asked a question│  ?         help                                                                    │                                      │
-│ next   approve the new endpoint table│  q         quit                                                                    │                                      │
-│ pings  ✓ 10m sent 14:30 → Mac, Slack │                                                                                    │                                      │
-│ — last reply ────────────────────────└────────────────────────────────────────────────────────────────────────────────────┘────────────────────────────────────  │
-│ I've regenerated the endpoint table from openapi.yaml. Two endpoints changed shape, /v2/invoices and /v2/refunds.                                                │
-│ Should I mark the old ones deprecated, or remove them from the reference?                                                                                        │
-│                                                                                                                                                                  │
-└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+                                       └────────────────────────────────────────────────────────────────────────────────────┘
+
+
+
+
   ?  toggle   esc  close

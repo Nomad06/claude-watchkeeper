@@ -115,30 +115,44 @@ notify_slack() {  # notify_slack TEXT  (Slack mrkdwn; caller escapes user text)
   [ "$code" = 200 ]
 }
 
-notify_slack_app() {  # notify_slack_app TEXT  (Slack app mode test/ping via chat.postMessage)
-  local bot_token channel base url payload resp code ok=0
+slack_api_base() {  # the Slack Web API base; WATCHKEEPER_SLACK_API_BASE (a test's fake Slack) only on loopback
+  local b="${WATCHKEEPER_SLACK_API_BASE:-}"
+  if [ -z "$b" ]; then printf 'https://slack.com/api'; return 0; fi
+  case "$b" in *@*|*[[:space:]]*|*'"'*|*\\*) return 1 ;; esac
+  case "$b" in
+    http://127.0.0.1:*|http://localhost:*|http://\[::1\]:*) printf '%s' "${b%/}" ;;
+    *) return 1 ;;                            # refused, never silently swapped for slack.com
+  esac
+}
+
+slack_api() {  # slack_api METHOD TOKEN JSON: one Web API call; true only when Slack answers "ok": true
+  local base resp code ok=1
+  base=$(slack_api_base) || return 1
+  resp=$(mktemp) || return 1
+  # Token and URL go to curl on stdin (--config -), never on argv.
+  code=$(printf 'url = "%s/%s"\nheader = "Authorization: Bearer %s"\n' "$base" "$1" "$2" \
+           | curl -sS -m 15 -o "$resp" -w '%{http_code}' --config - \
+               -H 'Content-Type: application/json; charset=utf-8' --data-binary "$3" 2>/dev/null) || code=""
+  if [ "$code" = 200 ] && grep -q '"ok"[[:space:]]*:[[:space:]]*true' "$resp"; then ok=0; fi
+  rm -f "$resp"
+  return $ok
+}
+
+notify_slack_app() {  # notify_slack_app TEXT  (Slack app mode test message via chat.postMessage)
+  local bot_token channel payload
   bot_token=$(secret_get slack-bot-token) || return 1
   channel=$(secret_get slack-channel) || return 1
   valid_slack_bot_token "$bot_token" || return 1
   valid_slack_channel "$channel" || return 1
-  base="${WATCHKEEPER_SLACK_API_BASE:-https://slack.com/api}"
-  url="${base%/}/chat.postMessage"
   payload=$(printf '{"channel":%s,"text":%s,"unfurl_links":false,"unfurl_media":false}' "$(json_text "$channel")" "$(json_text "$1")")
-  resp=$(mktemp) || return 1
-  # Token and URL go to curl on stdin (--config -), never on argv.
-  code=$(printf 'url = "%s"\nheader = "Authorization: Bearer %s"\n' "$url" "$bot_token" \
-           | curl -sS -m 15 -o "$resp" -w '%{http_code}' --config - \
-               -H 'Content-Type: application/json; charset=utf-8' --data-binary "$payload" 2>/dev/null) || {
-    rm -f "$resp"
-    return 1
-  }
-  if [ "$code" = 200 ]; then
-    if [ ! -s "$resp" ] || grep -q '"ok"[[:space:]]*:[[:space:]]*true' "$resp"; then
-      ok=1
-    fi
-  fi
-  rm -f "$resp"
-  [ "$ok" = 1 ]
+  slack_api chat.postMessage "$bot_token" "$payload"
+}
+
+slack_app_token_ok() {  # Slack accepts the stored app-level token for Socket Mode (apps.connections.open)
+  local app_token
+  app_token=$(secret_get slack-app-token) || return 1
+  valid_slack_app_token "$app_token" || return 1
+  slack_api apps.connections.open "$app_token" '{}'
 }
 
 channels() {  # configured channels, one per line: desktop, slack

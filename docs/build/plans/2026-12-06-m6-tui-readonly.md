@@ -7,8 +7,8 @@ Implement the read-only full-screen terminal UI (`watchkeeper` with no arguments
 
 ## Architecture
 1. **Tokens (`docs/design/tokens.json` + `crates/xtask`)**:
-   - Disambiguate `terminal.color.*.ansi256` (`background` 233, `tab_bar`/`bar` 234, `surface` 235, `border_faint` 236, `selection` 237, `border` 238, `meter_empty` 239).
-   - Add `command_block`, `scrim`, `palette_border`, box glyphs (`┌─┐│└┘`), `dashed_rule` (`╌`), `sparkline` (`▁▂▃▄▅▆▇█`), and `meter_empty` (`█`).
+   - Give the `terminal.color.*.ansi256` values native plan Part A item 8 names distinct values, keeping the palette's order: `background` 233, `tab_bar` 234, `surface` 235, `border_faint` 236, `selection` 237, `border` 238, `meter_empty` 239. No two of background, surface and tab_bar match, and border_faint differs from selection, surface (tui/03 draws it on surface) and border.
+   - Add `command_block`, `scrim`, `palette_border`, box glyphs (`┌─┐│└┘`), `dashed_rule` (`╌`), `sparkline` (`▁▂▃▄▅▆▇█`), and set the `meter_empty` glyph to `█` (item 8).
    - Generate `crates/wk-tui/src/tokens.rs` alongside `macos/Sources/WatchkeeperCore/Tokens.swift` via `cargo xtask tokens` (checked in CI via `--check`).
 2. **Data & Fallback (`crates/wk-tui/src/{model,source}.rs`)**:
    - Subscribes to `agent.sock` on a std background thread and falls back seamlessly to direct reads via `wk_core` when no agent is running.
@@ -18,3 +18,4 @@ Implement the read-only full-screen terminal UI (`watchkeeper` with no arguments
 4. **CLI & Budgets (`crates/watchkeeper`, `tests/perf.sh`)**:
    - `watchkeeper` (no args) launches `wk_tui::run` when attached to a TTY, or exits 1 with a helpful message otherwise.
    - `watchkeeper tui --render-once WxH` renders one frame from disk/agent for deterministic `tests/perf.sh` RSS verification (`<= 20 MiB` at `164x34`), while keeping release binary `<= 8 MiB` and `hook Stop` `<= 5 MiB`.
+   - That RSS number is a one-shot measurement: a fresh process that loads the data once and draws one frame. It does not measure a running terminal app (event loop, agent subscription, transcript reads as the selection moves). A live session's RSS at 164×34 is checked by hand (see the PR's manual checklist) until `tests/perf.sh` can drive a pseudo-terminal.

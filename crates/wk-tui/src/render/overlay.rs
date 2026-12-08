@@ -90,7 +90,7 @@ pub fn render_palette(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
     }
 
     let entries = state.palette_items();
-    let count_txt = format!("{} results ", entries.len());
+    let count_txt = format!("{} results ", state.palette_result_count());
     let prompt_rect = Rect {
         x: inner.x,
         y: inner.y,
@@ -149,15 +149,27 @@ pub fn render_palette(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
     enum Row {
         Group(&'static str),
         Item(usize),
+        More(usize),
+        Gap,
     }
+    let more_sessions = state.palette_more_sessions();
     let mut flat = Vec::new();
     let mut last_g = "";
     for (idx, e) in entries.iter().enumerate() {
         if e.group != last_g {
+            if !last_g.is_empty() {
+                if last_g == "sessions · jump" && more_sessions > 0 {
+                    flat.push(Row::More(more_sessions));
+                }
+                flat.push(Row::Gap);
+            }
             flat.push(Row::Group(e.group));
             last_g = e.group;
         }
         flat.push(Row::Item(idx));
+    }
+    if last_g == "sessions · jump" && more_sessions > 0 {
+        flat.push(Row::More(more_sessions));
     }
 
     let vis = usize::from(list_rect.height);
@@ -180,6 +192,14 @@ pub fn render_palette(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
             height: 1,
         };
         match *r {
+            Row::Gap => {}
+            Row::More(n) => {
+                Paragraph::new(Line::from(Span::styled(
+                    format!(" ··· {n} more sessions"),
+                    sty(tokens::color::TEXT_DIM, Some(tokens::color::SURFACE), mode),
+                )))
+                .render(row_rect, buf);
+            }
             Row::Group(g) => {
                 Paragraph::new(Line::from(Span::styled(
                     format!(" {g}"),

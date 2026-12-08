@@ -111,9 +111,20 @@ D=scripts/dispatch.sh; L=scripts/logbook.sh; W="$WATCHKEEPER_DIR"
 mkdir -p "$T/fake"
 cat >"$T/fake/curl" <<'EOF'
 #!/bin/bash
-# records argv and the --config text from stdin; answers like Slack
-printf '%s\n' "$@" >"$FAKE_OUT/curl.args"; cat >"$FAKE_OUT/curl.config"
-prev=""; for a in "$@"; do [ "$prev" = "--data-binary" ] && printf '%s' "$a" >"$FAKE_OUT/slack.json"; prev="$a"; done
+# records argv and the --config text from stdin (each call's also in *.all); answers like
+# Slack: FAKE_CODE (200), and into an -o file FAKE_BODY (unset: {"ok":true}), or
+# FAKE_PROBE_BODY for apps.connections.open
+printf '%s\n' "$@" >"$FAKE_OUT/curl.args"; printf '%s\n' "$@" >>"$FAKE_OUT/curl.args.all"
+cat >"$FAKE_OUT/curl.config"; cat "$FAKE_OUT/curl.config" >>"$FAKE_OUT/curl.config.all"
+prev=""; out=""
+for a in "$@"; do
+  [ "$prev" = "--data-binary" ] && printf '%s' "$a" >"$FAKE_OUT/slack.json"
+  [ "$prev" = "-o" ] && out="$a"
+  prev="$a"
+done
+ok='{"ok":true}'; body="${FAKE_BODY-$ok}"
+case "$(cat "$FAKE_OUT/curl.config")" in *apps.connections.open*) body="${FAKE_PROBE_BODY-$body}" ;; esac
+if [ -n "$out" ] && [ "$out" != /dev/null ]; then printf '%s' "$body" >"$out"; fi
 echo slack >>"$FAKE_OUT/sends"
 printf '%s' "${FAKE_CODE:-200}"
 EOF
@@ -162,12 +173,16 @@ guard_fails "Keychain backend" "guard: WATCHKEEPER_SECRET_BACKEND is not file" "
 guard_fails "no fake claude" "guard: WATCHKEEPER_CLAUDE is unset" "$(unset WATCHKEEPER_CLAUDE; guard_try)"
 guard_fails "HOME outside the temp folder" "guard: HOME is /, not under" "$(HOME=/; guard_try)"
 guard_fails "real tools on PATH" "guard: osascript resolves to" "$(guard_try /usr/bin:/bin)"
+guard_fails "Slack API off loopback" "guard: WATCHKEEPER_SLACK_API_BASE is https://slack.com/api" "$(WATCHKEEPER_SLACK_API_BASE=https://slack.com/api; guard_try)"
+guard_fails "Slack API unset" "guard: WATCHKEEPER_SLACK_API_BASE is unset" "$(unset WATCHKEEPER_SLACK_API_BASE; guard_try)"
 mv "$T/fake/tmux" "$T/tmux.aside"
 guard_fails "no tmux fake" "guard: tmux resolves to" "$(guard_try)"
 mv "$T/tmux.aside" "$T/fake/tmux"
-mv "$T/fake/defaults" "$T/defaults.aside"
-guard_fails "no defaults fake" "guard: defaults resolves to" "$(guard_try)"
-mv "$T/defaults.aside" "$T/fake/defaults"
+for name in defaults pkill pgrep; do   # the installer's SwiftBar cleanup reaches the real SwiftBar
+  mv "$T/fake/$name" "$T/$name.aside"
+  guard_fails "no $name fake" "guard: $name resolves to" "$(guard_try)"
+  mv "$T/$name.aside" "$T/fake/$name"
+done
 guard_fails "TMUX set" "guard: TMUX is set" "$(TMUX=/x,1,0 guard_try)"
 PATH="$T/fake:$PATH" guard_fakes "$T/fake"
 
@@ -631,6 +646,9 @@ check "no terminal: keeps the choice" "$(cnf notify)" "none"
 BOT="xoxb-111111-222222-testBotToken"
 APP="xapp-1-A111-222-testAppToken"
 CHAN="C0123456789"
+gone() { if [ -e "$W/secrets/$1" ]; then echo kept; else echo gone; fi; }
+reset_out; answer 2 "$URL"
+WATCHKEEPER_TTY="$T/answers" run "$SETUP" >/dev/null
 reset_out; answer 5 "$BOT" "$APP" "$CHAN"
 WATCHKEEPER_TTY="$T/answers" run "$SETUP" >/dev/null
 check "setup 5: desktop and slack app" "$(cnf notify),$(cnf slack_mode)" "desktop,slack,app"
@@ -638,15 +656,51 @@ check "setup 5: bot token saved privately" "$(ls -l "$W/secrets/slack-bot-token"
 check "setup 5: app token saved privately" "$(ls -l "$W/secrets/slack-app-token" | cut -c1-10)" "-rw-------"
 check "setup 5: channel saved privately" "$(ls -l "$W/secrets/slack-channel" | cut -c1-10)" "-rw-------"
 check "setup 5: tokens not in config" "$(grep -cE 'xoxb-|xapp-|C0123456789' "$W/config")" "0"
-check "setup 5: token not on curl's argv" "$(grep -c 'xoxb-' "$FAKE_OUT/curl.args")" "0"
+check "setup 5: no token on curl's argv" "$(grep -cE 'xoxb-|xapp-' "$FAKE_OUT/curl.args.all")" "0"
+contains "setup 5: app token checked on stdin" "$(cat "$FAKE_OUT/curl.config.all")" "$(printf 'url = "%s/apps.connections.open"\nheader = "Authorization: Bearer %s"' "$DEAD_SLACK_API" "$APP")"
 contains "setup 5: bearer passed on stdin" "$(cat "$FAKE_OUT/curl.config")" "Bearer $BOT"
 check "setup 5: slack app channel in test JSON" "$(jq -r .channel "$FAKE_OUT/slack.json")" "$CHAN"
 contains "setup 5: Slack app test message" "$(jq -r .text "$FAKE_OUT/slack.json")" "Watchkeeper* is connected"
+check "setup 5: the webhook link stays for the bash timers" "$(gone slack-webhook)" "kept"
+
+# App mode, agent down: the bash timers send through the webhook link (rule 6).
+reset_out; session d-1 needs-you
+WATCHKEEPER_NOW=$((S0 + 600)) run "$D" check d-1 "$S0" notify 1
+check "app mode, no agent: the bash timer still sends to Slack" "$(grep -c slack "$FAKE_OUT/sends")" "1"
+contains "app mode, no agent: through the webhook link" "$(cat "$FAKE_OUT/curl.config")" "url = \"$URL\""
+
+# A failed app setup keeps the webhook link that was there, and Slack stays on through it.
+reset_out; answer 6 "$BOT" "$APP" "$CHAN" "$BOT" "$APP" "$CHAN" "$BOT" "$APP" "$CHAN"
+FAKE_PROBE_BODY='{"ok":false,"error":"invalid_auth"}' WATCHKEEPER_TTY="$T/answers" run "$SETUP" >/dev/null
+check "setup 6 fails, a webhook link was there: Slack stays on through it" "$(cnf notify),$(cnf slack_mode)" "slack,webhook"
+check "setup 6 fails, a webhook link was there: the link stays" "$(gone slack-webhook)" "kept"
+check "setup 6 fails, a webhook link was there: app tokens not kept" "$(gone slack-app-token)" "gone"
+rm -f "$W/secrets/slack-webhook"
+
+reset_out; answer 5 "$BOT" "$APP" "$CHAN" "$BOT" "$APP" "$CHAN" "$BOT" "$APP" "$CHAN"
+FAKE_BODY='{"ok":false,"error":"channel_not_found"}' WATCHKEEPER_TTY="$T/answers" run "$SETUP" >/dev/null
+check "setup 5, Slack answers ok:false: falls back" "$(cnf notify)" "desktop"
+check "setup 5, Slack answers ok:false: tokens not kept" "$(gone slack-bot-token)" "gone"
+
+reset_out; answer 5 "$BOT" "$APP" "$CHAN" "$BOT" "$APP" "$CHAN" "$BOT" "$APP" "$CHAN"
+FAKE_PROBE_BODY='{"ok":true}' FAKE_BODY='' WATCHKEEPER_TTY="$T/answers" run "$SETUP" >/dev/null
+check "setup 5, an empty answer is no success" "$(cnf notify)" "desktop"
+
+reset_out; answer 5 "$BOT" "$APP" "$CHAN" "$BOT" "$APP" "$CHAN" "$BOT" "$APP" "$CHAN"
+FAKE_PROBE_BODY='{"ok":false,"error":"invalid_auth"}' WATCHKEEPER_TTY="$T/answers" run "$SETUP" >/dev/null
+check "setup 5, a wrong app-level token: falls back" "$(cnf notify)" "desktop"
+check "setup 5, a wrong app-level token: no test message" "$(grep -c chat.postMessage "$FAKE_OUT/curl.config.all")" "0"
+check "setup 5, a wrong app-level token: tokens not kept" "$(gone slack-app-token)" "gone"
+
+reset_out; answer 5 "$BOT" "$APP" "$CHAN" "$BOT" "$APP" "$CHAN" "$BOT" "$APP" "$CHAN"
+WATCHKEEPER_SLACK_API_BASE=https://slack.example.com/api WATCHKEEPER_TTY="$T/answers" run "$SETUP" >/dev/null
+check "setup 5, an API base off loopback: refused" "$(cnf notify)" "desktop"
+check "setup 5, an API base off loopback: nothing sent" "$([ -e "$FAKE_OUT/curl.args" ] && echo sent || echo none)" "none"
 
 reset_out; answer 6 "not-a-token" "xoxb-wrong" "bad-bot"
 WATCHKEEPER_TTY="$T/answers" run "$SETUP" >/dev/null
 check "setup 6 with bad tokens: falls back" "$(cnf notify)" "desktop"
-check "setup 6 with bad tokens: secrets gone" "$([ -e "$W/secrets/slack-bot-token" ] && echo kept || echo gone)" "gone"
+check "setup 6 with bad tokens: secrets gone" "$(gone slack-bot-token)" "gone"
 
 reset_out; answer 6 "$BOT" "$APP" "$CHAN"
 WATCHKEEPER_TTY="$T/answers" run "$SETUP" >/dev/null
@@ -743,6 +797,34 @@ KEYS
 else
   echo "skip: config parity (needs WATCHKEEPER_BIN)"
 fi
+
+# ---------------------------------------------------------------- SwiftBar compatibility stub (M4)
+# Older installers wrote a SwiftBar launcher that runs menubar/watchkeeper.30s.sh from the plugin
+# source. It must keep printing a menu, with no jq and no other tool, and its old click actions
+# must do nothing.
+mkdir -p "$T/no-tools"
+out=$(env -i PATH="$T/no-tools" HOME="$T/no-home" /bin/bash menubar/watchkeeper.30s.sh 2>&1)
+check "SwiftBar stub runs with no tools on PATH" "$?" "0"
+check "SwiftBar stub prints a title, a separator and one line" "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" "3"
+check "SwiftBar stub title" "$(printf '%s\n' "$out" | sed -n 1p)" "⚓"
+# No agent installed (no LaunchAgent): the app needs it (RF-20).
+contains "SwiftBar stub, no agent: says to install the agent" "$out" "Watchkeeper.app needs the watchkeeper agent: run the installer again without --no-agent"
+# The words follow the Mac (RF-20): sw_vers only, no other tool.
+mkdir -p "$T/stub-tools" "$T/stub-home/Library/LaunchAgents"
+printf '#!/bin/sh\necho "${STUB_MACOS:-14.5}"\n' >"$T/stub-tools/sw_vers"
+chmod 755 "$T/stub-tools/sw_vers"
+: >"$T/stub-home/Library/LaunchAgents/io.github.nomad06.watchkeeper.plist"
+out=$(env -i PATH="$T/stub-tools" HOME="$T/stub-home" STUB_MACOS=12.7.4 /bin/bash menubar/watchkeeper.30s.sh 2>&1)
+check "SwiftBar stub, macOS 12: three lines" "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" "3"
+contains "SwiftBar stub, macOS 12: says the app needs macOS 13" "$out" "Watchkeeper.app needs macOS 13 or later. Notifications keep working."
+out=$(env -i PATH="$T/stub-tools" HOME="$T/no-home" STUB_MACOS=12.7.4 /bin/bash menubar/watchkeeper.30s.sh 2>&1)
+contains "SwiftBar stub, macOS 12 and no agent: macOS comes first" "$out" "needs macOS 13 or later"
+out=$(env -i PATH="$T/stub-tools" HOME="$T/stub-home" /bin/bash menubar/watchkeeper.30s.sh 2>&1)
+contains "SwiftBar stub, macOS 14 with the agent: run the installer again" "$out" "Watchkeeper is now Watchkeeper.app: run the installer again to get it"
+out=$(env -i PATH="$T/no-tools" HOME="$T/no-home" /bin/bash menubar/watchkeeper.30s.sh copy "x" 2>&1)
+check "SwiftBar stub click action exits 0" "$?" "0"
+check "SwiftBar stub click action prints nothing" "$out" ""
+check "SwiftBar stub wrote nothing" "$([ -e "$T/no-home" ] && echo wrote || echo none)" "none"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" = 0 ]

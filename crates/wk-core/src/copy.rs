@@ -111,7 +111,7 @@ pub const QUIET_ALL_DAY_UNSET: &str = "no quiet days (e.g. sat,sun)";
 pub const NOTIFY_SOUND_REFUSED: &str =
     "Use a system sound name (letters, digits, . _ - only) or none";
 pub const NOTIFY_SOUND_DESCRIPTION: &str = "Mac banner sound (or none)";
-pub const NATIVE_NOTIFICATIONS_DESCRIPTION: &str = "Mac app banners (auto, on, or off)";
+pub const NATIVE_NOTIFICATIONS_DESCRIPTION: &str = "Mac app banners (auto or off)";
 
 pub const SLACK_MODE_DESCRIPTION: &str = "webhook link, or app for threads and Mute";
 pub const DIGEST_DESCRIPTION_OFF: &str = "no daily Slack summary (e.g. 18:00)";
@@ -123,11 +123,57 @@ pub fn digest_set(hhmm: &str) -> String {
 
 pub const DOCTOR_SLACK_APP_TITLE: &str = "Slack app";
 pub const DOCTOR_SLACK_APP_MISSING_TITLE: &str = "Slack app tokens are missing";
+/// App mode: the webhook link the bash timers send through while the agent is down.
+pub const DOCTOR_SLACK_FALLBACK_TITLE: &str = "Slack link for the bash timers";
+pub const DOCTOR_SLACK_FALLBACK_MISSING_TITLE: &str = "No Slack link for the bash timers";
+pub const DOCTOR_SLACK_FALLBACK_MISSING_DETAIL: &str = "While the agent is down, Slack gets no pings. To add one, run the installer with --notifications, choose 2 or 3, then 5 or 6.";
+pub const DOCTOR_SLACK_FALLBACK_DOWN_DETAIL: &str = "The agent is not running, so Slack gets no pings. Start it, or add a link: run the installer with --notifications, choose 2 or 3, then 5 or 6.";
 pub const SLACK_APP_MUTE_BUTTON: &str = "Mute this session";
 pub const SLACK_APP_PERMISSION_CONTEXT: &str =
     "Permission prompts are answered on your computer, never from Slack.";
 pub const SLACK_APP_FINISHED_CONTEXT: &str = "Sent because \"finishes\" is turned on";
 pub const SLACK_APP_MUTED_CONTEXT: &str = "🔕 Muted — no more pings for this session.";
+
+// Slack app messages (spec `notifications.md` §4, design `menubar/n3`).
+pub fn slack_finished(duration: &str) -> String {
+    format!("finished after {duration}")
+}
+pub fn slack_permission(wait: &str) -> String {
+    format!("wants to run a command, waiting {wait}")
+}
+pub fn slack_blocked(wait: &str) -> String {
+    format!("blocked, waiting {wait}")
+}
+pub fn slack_needs_you(wait: &str) -> String {
+    format!("needs you, waiting {wait}")
+}
+pub const SLACK_NEXT: &str = "Next: ";
+pub fn slack_terminal(label: &str) -> String {
+    format!("In {label}")
+}
+pub fn slack_reminder(wait: &str, last: Option<&str>) -> String {
+    match last {
+        Some(t) => format!("Still waiting · {wait}. Last reminder at {t}."),
+        None => format!("Still waiting · {wait}."),
+    }
+}
+pub fn slack_answered_chip(at: &str, wait: &str) -> String {
+    format!("✓ Answered at {at}, after {wait}")
+}
+pub fn slack_answered_reply(wait: &str) -> String {
+    format!("✅ Answered after {wait}. No more pings for this one.")
+}
+pub fn slack_muted_fallback(folder: &str) -> String {
+    format!("✋ *{folder}* — muted")
+}
+pub fn slack_digest_header(day: &str, n: usize, done: usize, open: usize) -> String {
+    let noun = if n == 1 { "session" } else { "sessions" };
+    format!("📓 *Logbook · {day}* — {n} {noun}, {done} done, {open} still open")
+}
+pub const SLACK_DIGEST_STILL_OPEN: &str = " · still open";
+pub fn slack_digest_footer(at: &str) -> String {
+    format!("Daily summary at {at} · turn it off in Settings › Logbook")
+}
 
 pub fn quiet_all_day_set(days: &str) -> String {
     format!("no pings all day on {days}")
@@ -140,6 +186,18 @@ pub const OP_CANT_SAVE: &str =
 // The test ping (`dispatch.sh test-notify`).
 pub const TEST_TITLE: &str = "⚓ Watchkeeper";
 pub const TEST_BODY: &str = "Test notification: this is how a waiting session will look.";
+/// The test banner through the Mac app.
+pub const TEST_BANNER_TITLE: &str = "Watchkeeper";
+pub const TEST_BANNER_SUBTITLE: &str = "Notifications are working";
+
+// `watchkeeper agent --demo`: neutral example words (the design's sample
+// data stays in the tests, CLAUDE.md rule 2).
+pub const DEMO_FOLDERS: [&str; 3] = ["demo", "demo-2", "demo-3"];
+pub const DEMO_MISSION: &str = "example mission";
+pub const DEMO_NEXT: &str = "example next step";
+pub const DEMO_BLOCKER: &str = "Needs something only you can give";
+pub const DEMO_QUESTION: &str = "Example question from the last reply?";
+pub const DEMO_COMMAND: &str = "echo example";
 pub const TEST_SLACK: &str = "⚓ *Watchkeeper* is connected. You will get a message here when a Claude Code session waits for you.";
 
 pub const JUMP_ITS_TERMINAL: &str = "its terminal";

@@ -31,4 +31,4 @@
  │                                                                           │   p  pause for 1 hour   t  send a test   s  set up Slack again
  │                                                                           │
  └───────────────────────────────────────────────────────────────────────────┘
-  tab  next box   space  toggle   p  pause 1h   t  test   d  when done   s  Slack setup   4  settings   q  quit
+  tab  next box   space  toggle   p  pause 1h   t  test   d  ping when done   s  Slack setup   4  all settings   q  quit
