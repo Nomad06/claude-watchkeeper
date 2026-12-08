@@ -328,7 +328,7 @@ pub fn render(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
         }
     };
     render_key_bar_with_toast(
-        &visible_keys(state, key_items),
+        &bar_keys(state, key_items),
         state.toast.as_ref(),
         chunks[2],
         buf,
@@ -431,6 +431,22 @@ pub(crate) fn fit_rows(
         )));
     }
     lines
+}
+
+/// A key bar: the screen's keys that work, or, while a text field takes
+/// the keys, what `↵` and `esc` do in it.
+pub(crate) fn bar_keys<'a>(
+    state: &AppState,
+    items: &[(&'a str, &'a str, bool)],
+) -> Vec<(&'a str, &'a str, bool)> {
+    match (state.mode, state.tab) {
+        (InputMode::ValueEdit, _) => vec![("↵", "save", true), ("esc", "cancel", false)],
+        (InputMode::Filter, Tab::Logbook) => {
+            vec![("↵", "search", false), ("esc", "cancel", false)]
+        }
+        (InputMode::Filter, _) => vec![("↵", "keep filter", false), ("esc", "clear filter", false)],
+        _ => visible_keys(state, items),
+    }
 }
 
 /// Keys that cannot work right now are left out (rule 3); see

@@ -2533,3 +2533,53 @@ fn settings_screen_follows_the_template() {
     assert_eq!(find_cell(&buf, "deleted after 7 days"), (126, sy));
     assert_eq!(fg(126, sy), design_rgb("text_muted"));
 }
+
+/// I6 (the bar matches what every shown key does): while a text field takes
+/// the keys, `q`, `d`, `o`, `r`... type into it, so the bar names only what
+/// `↵` and `esc` do there and the chips that need other keys go.
+#[test]
+fn typing_shows_only_the_keys_that_work_while_typing() {
+    for (w, h) in [(164u16, 34u16), (100, 30)] {
+        let mut st = design_state();
+        st.tab = Tab::Settings;
+        st.mode = InputMode::ValueEdit;
+        st.edit_draft = "10".into();
+        let text = screen_text(&st, w, h);
+        let bar = text.lines().last().unwrap();
+        assert!(
+            bar.contains("↵  save") && bar.contains("esc  cancel"),
+            "{w}: {bar}"
+        );
+        for gone in ["quit", "default", "recheck", "setting", "row"] {
+            assert!(!bar.contains(gone), "{w}: {gone} in {bar}");
+        }
+        assert!(!text.contains("open the config file"), "{w}:\n{text}");
+        assert!(!text.contains("r again"), "{w}:\n{text}");
+
+        let mut st = design_state();
+        st.tab = Tab::Logbook;
+        st.mode = InputMode::Filter;
+        st.logbook_filter = "api".into();
+        let text = screen_text(&st, w, h);
+        let bar = text.lines().last().unwrap();
+        assert!(
+            bar.contains("↵  search") && bar.contains("esc  cancel"),
+            "{w}: {bar}"
+        );
+        assert!(
+            !bar.contains("quit") && !bar.contains("copy resume"),
+            "{w}: {bar}"
+        );
+
+        let mut st = design_state();
+        st.mode = InputMode::Filter;
+        st.watch_filter = "api".into();
+        let text = screen_text(&st, w, h);
+        let bar = text.lines().last().unwrap();
+        assert!(
+            bar.contains("↵  keep filter") && bar.contains("esc  clear filter"),
+            "{w}: {bar}"
+        );
+        assert!(!bar.contains("quit") && !bar.contains("jump"), "{w}: {bar}");
+    }
+}

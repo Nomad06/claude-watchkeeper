@@ -38,7 +38,7 @@ pub fn render_compact(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
                 // tui/02's keys in words that fit 80 columns; `↑↓` still
                 // scrolls, as the transcript's hint says.
                 super::render_key_bar_with_toast(
-                    &super::visible_keys(
+                    &super::bar_keys(
                         state,
                         &[
                             ("esc", "back", false),
@@ -58,7 +58,7 @@ pub fn render_compact(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
                 render_compact_watch(state, chunks[2], buf, mode);
                 // `tui/08`'s chip row; `r reply` waits for M9.
                 render_chip_row(
-                    &super::visible_keys(
+                    &super::bar_keys(
                         state,
                         &[
                             ("↵", "jump", true),
@@ -79,7 +79,7 @@ pub fn render_compact(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
             render_compact_logbook(state, chunks[2], buf, mode);
             // tui/05's keys that fit 80 columns.
             super::render_key_bar_with_toast(
-                &super::visible_keys(
+                &super::bar_keys(
                     state,
                     &[
                         ("←→", "day", false),
@@ -99,7 +99,7 @@ pub fn render_compact(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
         Tab::Signals => {
             super::signals::render_full(state, chunks[2], buf, mode);
             super::render_key_bar_with_toast(
-                &super::visible_keys(
+                &super::bar_keys(
                     state,
                     &[
                         ("tab", "box", false),
@@ -118,7 +118,7 @@ pub fn render_compact(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
         Tab::Settings => {
             super::settings::render_full(state, chunks[2], buf, mode);
             super::render_key_bar_with_toast(
-                &super::visible_keys(
+                &super::bar_keys(
                     state,
                     &[
                         ("↑↓", "row", false),

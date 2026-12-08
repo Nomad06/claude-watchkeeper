@@ -666,6 +666,11 @@ impl AppState {
     /// Whether `key`, as the current screen's key bar names it, works right
     /// now (rule 3). A key that doesn't is hidden and does nothing.
     pub fn key_works(&self, key: &str) -> bool {
+        // While a text field takes the keys, every key a bar or chip names
+        // types instead; the bar shows the field's own `↵` and `esc`.
+        if self.typing() {
+            return false;
+        }
         match (self.tab, key) {
             (Tab::Watch, "↵" | "^j" | "ctrl-j") => self.can_jump_selected(),
             (Tab::Watch, "n") => self.can_jump_longest(),
@@ -693,6 +698,12 @@ impl AppState {
             (Tab::Settings, "o") => self.config_exists && !self.config_path.is_empty(),
             _ => true,
         }
+    }
+
+    /// A text field takes the keys: the filter, the logbook search or a
+    /// setting's value.
+    pub fn typing(&self) -> bool {
+        matches!(self.mode, InputMode::Filter | InputMode::ValueEdit)
     }
 
     /// The selected (or open) session's terminal can be focused right now.
