@@ -200,7 +200,12 @@ fn event_loop<B: ratatui::backend::Backend>(
 ) -> io::Result<()> {
     while quit().is_none() {
         while let Ok(ev) = rx.try_recv() {
-            state.apply_source(ev);
+            match ev {
+                SourceEvent::Copy { label, text } => {
+                    apply_action(state, Action::Copy { label, text }, send, copy);
+                }
+                ev => state.apply_source(ev),
+            }
         }
         state.now = wk_core::now();
         let mut width = 0;
@@ -350,6 +355,48 @@ mod tests {
 
     /// A copy key copies through the copy it is given (never the real
     /// clipboard in a test) and the toast says how it went.
+    /// M3: a copy the source asks for (a jump with no agent to answer) is
+    /// made here, on the UI thread, with the given copy, and the toast
+    /// names what was copied.
+    #[test]
+    fn a_copy_from_the_source_uses_the_given_copy() {
+        struct Quit;
+        impl Input for Quit {
+            fn next(&mut self, _wait: Duration) -> io::Result<Option<Event>> {
+                Ok(Some(Event::Key(KeyEvent::from(KeyCode::Char('q')))))
+            }
+        }
+        let mut terminal = Terminal::new(TestBackend::new(164, 34)).unwrap();
+        let mut state = AppState::new(wk_core::now(), None);
+        let (tx, rx) = mpsc::channel::<SourceEvent>();
+        tx.send(SourceEvent::Copy {
+            label: "attach command".into(),
+            text: "claude attach 7c2e".into(),
+        })
+        .unwrap();
+        let copied = RefCell::new(Vec::new());
+        let copy = |text: &str| {
+            copied.borrow_mut().push(text.to_string());
+            CopyResult::Local
+        };
+        let r = event_loop(
+            &mut terminal,
+            &mut state,
+            &mut |_| {},
+            &rx,
+            ColorMode::NoColor,
+            &mut Quit,
+            &|| None,
+            &copy,
+        );
+        assert!(r.is_ok());
+        assert_eq!(copied.into_inner(), ["claude attach 7c2e"]);
+        assert_eq!(
+            state.toast,
+            Some(("Copied attach command".to_string(), false))
+        );
+    }
+
     #[test]
     fn a_copy_key_uses_the_given_copy_and_says_how() {
         struct Keys(Vec<char>);

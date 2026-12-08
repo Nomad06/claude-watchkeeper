@@ -12,6 +12,14 @@ use wk_core::config::Config;
 use wk_core::fmt::age;
 use wk_core::{settings, steps};
 
+/// Jump to `s`, with its attach command for when no agent answers.
+fn jump_cmd(s: &SessionItem) -> SourceCmd {
+    SourceCmd::Jump {
+        sid: s.sid.clone(),
+        attach: s.attach_cmd.clone(),
+    }
+}
+
 /// A setting's default, from the registry.
 fn default_str(key: &str) -> &'static str {
     settings::find(key).map_or("", |s| s.default)
@@ -328,6 +336,8 @@ impl AppState {
                     self.edit_error = None;
                 }
             }
+            // The event loop copies (it owns the clipboard).
+            SourceEvent::Copy { .. } => {}
             SourceEvent::ConfigError { key, message } => {
                 self.edit_error = Some(format!("{key}: {message}"));
                 self.toast = Some((message, true));
@@ -891,7 +901,7 @@ impl AppState {
                     return vec![];
                 };
                 match (&s.jump, &s.attach_cmd) {
-                    (Some(_), _) => vec![Action::Source(SourceCmd::Jump(sid))],
+                    (Some(_), _) => vec![Action::Source(jump_cmd(s))],
                     // Rule 3: no jump for this terminal, so its attach command.
                     (None, Some(cmd)) => vec![Action::Copy {
                         label: "attach command".to_string(),
@@ -969,7 +979,7 @@ impl AppState {
     /// longest can be jumped to (rule 3).
     fn jump_longest_action(&mut self) -> Vec<Action> {
         match self.longest_waiting_session() {
-            Some(s) if s.jump.is_some() => vec![Action::Source(SourceCmd::Jump(s.sid))],
+            Some(s) if s.jump.is_some() => vec![Action::Source(jump_cmd(&s))],
             _ => vec![],
         }
     }
@@ -977,7 +987,7 @@ impl AppState {
     /// `↵` / `^j`: jump to the selected session's terminal, when it can.
     fn jump_selected_action(&self) -> Vec<Action> {
         match self.selected_session() {
-            Some(s) if s.jump.is_some() => vec![Action::Source(SourceCmd::Jump(s.sid))],
+            Some(s) if s.jump.is_some() => vec![Action::Source(jump_cmd(&s))],
             _ => vec![],
         }
     }
@@ -1698,12 +1708,18 @@ mod tests {
         // Enter jumps selected session (docs)
         assert_eq!(
             st.handle_key(key(KeyCode::Enter)),
-            vec![Action::Source(SourceCmd::Jump("7c2e91f0".into()))]
+            vec![Action::Source(SourceCmd::Jump {
+                sid: "7c2e91f0".into(),
+                attach: Some("claude attach 7c2e".into()),
+            })]
         );
         // 'n' jumps longest waiting (billing waits 30m vs docs 12m)
         assert_eq!(
             st.handle_key(key(KeyCode::Char('n'))),
-            vec![Action::Source(SourceCmd::Jump("b41a0000".into()))]
+            vec![Action::Source(SourceCmd::Jump {
+                sid: "b41a0000".into(),
+                attach: Some("claude attach b41a".into()),
+            })]
         );
         // 'm', 'p', 'a', 'y'
         assert_eq!(
@@ -1739,7 +1755,10 @@ mod tests {
         );
         assert_eq!(
             st.handle_key(ctrl(KeyCode::Char('j'))),
-            vec![Action::Source(SourceCmd::Jump("7c2e91f0".into()))]
+            vec![Action::Source(SourceCmd::Jump {
+                sid: "7c2e91f0".into(),
+                attach: Some("claude attach 7c2e".into()),
+            })]
         );
         assert_eq!(
             st.handle_key(key(KeyCode::Char('m'))),

@@ -1,6 +1,5 @@
 //! Background agent subscription with seamless direct-file fallback & M7 action handlers.
 
-use crate::clipboard::{self, CopyResult};
 use crate::model::{
     self, format_ymd, parse_config_list, parse_data_stats, parse_doctor, parse_history,
     parse_logbook_entries, parse_logbook_range, parse_problems, parse_sessions, parse_signals,
@@ -66,6 +65,12 @@ pub enum SourceEvent {
         key: String,
         message: String,
     },
+    /// Copy `text` on the UI thread (the event loop owns the clipboard and
+    /// the terminal), then say "Copied {label}".
+    Copy {
+        label: String,
+        text: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,13 +81,32 @@ pub enum SourceCmd {
     LoadSettings,
     RunDoctor,
     Refresh,
-    Jump(String),
-    ToggleMute { sid: String, on: bool },
-    TogglePause { pause: bool },
-    ResumeInNewTab { sid: String, resume_cmd: String },
-    TestNotify { channel: String },
-    ConfigSet { key: String, value: String },
-    ConfigReset { key: String },
+    /// Focus `sid`'s terminal; with no agent to answer, copy `attach`.
+    Jump {
+        sid: String,
+        attach: Option<String>,
+    },
+    ToggleMute {
+        sid: String,
+        on: bool,
+    },
+    TogglePause {
+        pause: bool,
+    },
+    ResumeInNewTab {
+        sid: String,
+        resume_cmd: String,
+    },
+    TestNotify {
+        channel: String,
+    },
+    ConfigSet {
+        key: String,
+        value: String,
+    },
+    ConfigReset {
+        key: String,
+    },
     OpenFile(String),
 }
 
@@ -243,6 +267,7 @@ fn push_snapshot(root: &Path, tx: &Sender<SourceEvent>, now: i64) {
 }
 
 // Toast words, as the Mac app says them (`Copy.swift`).
+const AGENT_UNREACHABLE: &str = "Couldn't reach the watchkeeper agent";
 const MUTE_FAILED: &str = "Couldn't change mute";
 const PAUSE_FAILED: &str = "Couldn't pause pings";
 const RESUME_FAILED: &str = "Couldn't resume pings";
@@ -277,14 +302,6 @@ fn feedback(tx: &Sender<SourceEvent>, message: impl Into<String>, is_error: bool
         message: message.into(),
         is_error,
     });
-}
-
-fn copy_feedback_label(res: CopyResult, item: &str) -> (&'static str, String) {
-    match res {
-        CopyResult::Local => ("", format!("Copied {item}")),
-        CopyResult::Osc52 => ("", format!("Copied {item} via OSC 52")),
-        CopyResult::Failed => ("err", format!("Couldn't copy {item}")),
-    }
 }
 
 fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
@@ -339,7 +356,7 @@ fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
         SourceCmd::Refresh => {
             push_snapshot(root, tx, now);
         }
-        SourceCmd::Jump(sid) => {
+        SourceCmd::Jump { sid, attach } => {
             if let Some(rep) = client::request(
                 root,
                 &json!({"op": "jump", "id": 40, "sid": sid}),
@@ -364,17 +381,16 @@ fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
                 feedback(tx, err, true);
                 return;
             }
-            // Direct fallback when agent is stopped.
-            let data = model::load_from_files(root, now);
-            if let Some(s) = data.sessions.into_iter().find(|x| x.sid == sid) {
-                if let Some(attach) = s.attach_cmd {
-                    let res = clipboard::copy_to_clipboard(&attach);
-                    let (tag, msg) = copy_feedback_label(res, &attach);
-                    feedback(tx, msg, tag == "err");
-                    return;
+            // No agent to answer: copy the attach command, on the UI thread.
+            match attach {
+                Some(text) => {
+                    let _ = tx.send(SourceEvent::Copy {
+                        label: "attach command".into(),
+                        text,
+                    });
                 }
+                None => feedback(tx, AGENT_UNREACHABLE, true),
             }
-            feedback(tx, "Couldn't jump (agent stopped)", true);
         }
         SourceCmd::ToggleMute { sid, on } => {
             let req = json!({"op": "mute", "id": 41, "sid": sid, "on": on});
@@ -470,9 +486,8 @@ fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
                     return;
                 }
             }
-            let res = clipboard::copy_to_clipboard(&resume_cmd);
-            let (tag, msg) = copy_feedback_label(res, "resume command");
-            feedback(tx, msg, tag == "err");
+            let _ = resume_cmd;
+            feedback(tx, "Couldn't resume in a new tab", true);
         }
         SourceCmd::TestNotify { channel } => {
             if let Some(rep) = client::request(
@@ -741,6 +756,40 @@ mod tests {
             SourceEvent::ActionFeedback { message, is_error } => Some((message.clone(), *is_error)),
             _ => None,
         })
+    }
+
+    /// M3: with no agent to answer, a jump asks the UI thread to copy the
+    /// attach command (it never touches the clipboard here), and a new tab
+    /// copies nothing behind the user's back.
+    #[test]
+    fn no_answer_copies_through_the_ui_thread() {
+        let t = crate::testutil::TempRoot::new();
+        let evs = events_of(
+            t.path(),
+            SourceCmd::Jump {
+                sid: "s1".into(),
+                attach: Some("claude attach 7c2e".into()),
+            },
+        );
+        assert!(
+            evs.iter()
+                .any(|e| matches!(e, SourceEvent::Copy { label, text }
+                if label == "attach command" && text == "claude attach 7c2e")),
+            "{evs:?}"
+        );
+        assert!(feedback_of(&evs).is_none(), "{evs:?}");
+        let evs = events_of(
+            t.path(),
+            SourceCmd::ResumeInNewTab {
+                sid: "s1".into(),
+                resume_cmd: "cd x && claude -r s1".into(),
+            },
+        );
+        assert!(
+            !evs.iter().any(|e| matches!(e, SourceEvent::Copy { .. })),
+            "{evs:?}"
+        );
+        assert!(feedback_of(&evs).is_some_and(|(_, err)| err), "{evs:?}");
     }
 
     /// M4: the files are written only when the agent didn't answer; an
