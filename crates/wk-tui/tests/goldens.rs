@@ -2105,3 +2105,25 @@ fn no_color_palette_selection_spans_the_row() {
         );
     }
 }
+
+/// I4: a search lists entries from other days; each row and the detail say
+/// which day.
+#[test]
+fn search_results_say_their_day() {
+    let mut st = design_state();
+    st.tab = Tab::Logbook;
+    st.logbook_filter = "flaky".into();
+    let mut old = design_logbook().remove(0);
+    old.started_at = old.started_at.map(|t| t - 86_400);
+    old.ended_at -= 86_400;
+    st.apply_source(SourceEvent::LogbookFound {
+        q: "flaky".into(),
+        entries: vec![old],
+    });
+    let text = screen_text(&st, 164, 34);
+    assert!(text.contains("3 Dec 09:05"), "{text}");
+    assert!(
+        text.contains("## Thu 3 Dec · 09:05 → 10:40 · api"),
+        "{text}"
+    );
+}

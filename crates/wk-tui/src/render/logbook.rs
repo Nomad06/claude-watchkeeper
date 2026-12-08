@@ -4,7 +4,7 @@
 use super::{boxed_block, pad_right, sty, truncate_chars};
 use crate::model::{
     compact_home_path, display_dir, display_resume, format_day_title, format_hhmm,
-    format_short_day, shift_ymd, LogbookEntryItem,
+    format_short_day, format_ymd, shift_ymd, LogbookEntryItem,
 };
 use crate::state::{AppState, InputMode};
 use crate::tokens::{self, ColorMode};
@@ -293,7 +293,7 @@ fn render_entries_box(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
             Span::styled(pad_right(marker, MARK_W), s(tokens::color::ACCENT)),
             gap(),
             Span::styled(
-                pad_right(&entry_times(state, e), TIME_W),
+                pad_right(&row_times(state, e), TIME_W),
                 s(tokens::color::TEXT),
             ),
             gap(),
@@ -344,6 +344,27 @@ fn entry_times(state: &AppState, e: &LogbookEntryItem) -> String {
     format!("{start} {} {end}", tokens::glyph::ARROW)
 }
 
+/// The day of an entry a search found (`Thu 3 Dec`); `None` for the shown
+/// day's own entries.
+fn found_day(state: &AppState, e: &LogbookEntryItem) -> Option<String> {
+    state
+        .logbook_found
+        .as_ref()
+        .map(|_| format_short_day(&format_ymd(e.ended_at, state.tz_offset_secs)))
+}
+
+/// The list's time cell: `09:05 → 10:40`, or `3 Dec 09:05` for a search row.
+fn row_times(state: &AppState, e: &LogbookEntryItem) -> String {
+    match found_day(state, e) {
+        Some(day) => {
+            let date = day.split_once(' ').map_or(day.as_str(), |(_, d)| d);
+            let at = e.started_at.unwrap_or(e.ended_at);
+            format!("{date} {}", format_hhmm(at, state.tz_offset_secs))
+        }
+        None => entry_times(state, e),
+    }
+}
+
 /// `ended`, or `idle, still open` in the stale color for an entry written
 /// while the session sat idle.
 fn entry_status(e: &LogbookEntryItem) -> (&str, tokens::ColorToken) {
@@ -358,9 +379,13 @@ fn render_entry_detail(state: &AppState, area: Rect, buf: &mut Buffer, mode: Col
     let Some(e) = state.selected_logbook_entry() else {
         return;
     };
+    let times = match found_day(state, &e) {
+        Some(day) => format!("{day} · {}", entry_times(state, &e)),
+        None => entry_times(state, &e),
+    };
     let title = format!(
         " ## {} · {} — {} ",
-        entry_times(state, &e),
+        times,
         e.folder,
         truncate_chars(&e.mission, 64)
     );
