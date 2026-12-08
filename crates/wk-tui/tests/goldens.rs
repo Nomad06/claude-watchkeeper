@@ -2086,3 +2086,22 @@ fn logbook_search_uses_the_configured_days() {
     assert!(text.contains(" /nothing like it · 0 entries"), "{text}");
     assert!(text.contains("Nothing found in the last 14 days"), "{text}");
 }
+
+/// Without colour the selected palette row is reversed across the whole box.
+#[test]
+fn no_color_palette_selection_spans_the_row() {
+    use ratatui::style::Modifier;
+    let mut st = design_state();
+    st.mode = InputMode::Palette;
+    let buf = render_to_buffer(&st, 164, 34, ColorMode::NoColor);
+    let (mx, y) = find_cell(&buf, "update API reference");
+    let left = mx - 23;
+    for x in left + 1..left + 101 {
+        let c = buf.cell((x, y)).unwrap();
+        assert!(
+            c.modifier.contains(Modifier::REVERSED),
+            "column {}",
+            x - left
+        );
+    }
+}

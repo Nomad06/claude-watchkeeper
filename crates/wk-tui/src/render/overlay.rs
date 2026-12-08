@@ -243,7 +243,11 @@ fn render_palette_body(
                     tokens::color::SURFACE
                 });
                 if selected {
-                    fill_rect(buf, row_rect, sty(tokens::color::TEXT, bg, mode));
+                    let fill = match mode {
+                        ColorMode::NoColor => Style::default().add_modifier(Modifier::REVERSED),
+                        _ => sty(tokens::color::TEXT, bg, mode),
+                    };
+                    fill_rect(buf, row_rect, fill);
                 }
                 let plain = |s: String, c: tokens::ColorToken| Span::styled(s, sty(c, bg, mode));
                 let mark = if selected {
