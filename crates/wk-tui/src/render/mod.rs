@@ -61,6 +61,30 @@ pub fn chip(key: &str, label: &str, mode: ColorMode, accent: bool) -> Vec<Span<'
     ]
 }
 
+/// `s` broken at spaces into lines of at most `width` characters; a word
+/// longer than `width` is cut.
+pub fn wrap_words(s: &str, width: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for word in s.split_whitespace() {
+        let len = cur.chars().count();
+        if len > 0 && len + 1 + word.chars().count() > width {
+            lines.push(std::mem::take(&mut cur));
+        }
+        if !cur.is_empty() {
+            cur.push(' ');
+        }
+        cur.push_str(word);
+    }
+    if !cur.is_empty() {
+        lines.push(cur);
+    }
+    lines
+        .into_iter()
+        .map(|l| truncate_chars(&l, width))
+        .collect()
+}
+
 pub fn truncate_chars(s: &str, max: usize) -> String {
     if max == 0 {
         return String::new();

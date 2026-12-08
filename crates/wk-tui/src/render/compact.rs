@@ -118,13 +118,16 @@ pub fn render_compact(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
         Tab::Settings => {
             super::settings::render_full(state, chunks[2], buf, mode);
             super::render_key_bar_with_toast(
-                &[
-                    ("↑↓", "row", false),
-                    ("↵", "edit", true),
-                    ("d", "default", false),
-                    ("r", "recheck", false),
-                    ("q", "quit", false),
-                ],
+                &super::visible_keys(
+                    state,
+                    &[
+                        ("↑↓", "row", false),
+                        ("↵", "edit", true),
+                        ("d", "default", false),
+                        ("r", "recheck", false),
+                        ("q", "quit", false),
+                    ],
+                ),
                 state.toast.as_ref(),
                 chunks[3],
                 buf,

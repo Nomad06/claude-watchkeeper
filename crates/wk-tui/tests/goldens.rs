@@ -1704,6 +1704,55 @@ fn paused_bars_say_p_resumes() {
     assert!(last(&watch, 164, 34).contains("p  resume pings"));
 }
 
+/// I2 (rule 3): with the agent down, no `r` (doctor) and no `t` (test)
+/// control shows anywhere on 06 and 07, full or compact; the doctor box says
+/// the agent is stopped and where the checks run instead.
+#[test]
+fn agent_down_hides_r_and_t() {
+    let mut st = design_state();
+    st.connected = false;
+    for (w, h) in [(164, 34), (100, 30)] {
+        let mut settings = st.clone();
+        settings.tab = Tab::Settings;
+        let text = screen_text(&settings, w, h);
+        for gone in ["r  recheck", "r again", "run checks again", "Press r"] {
+            assert!(!text.contains(gone), "{w}x{h} shows {gone:?}:\n{text}");
+        }
+        assert!(
+            text.contains("agent is not running") && text.contains("watchkeeper doctor runs"),
+            "{w}x{h}:\n{text}"
+        );
+        let mut signals = st.clone();
+        signals.tab = Tab::Signals;
+        signals.data.signals.last_test_at = None;
+        let text = screen_text(&signals, w, h);
+        for gone in ["t  test", "send a test"] {
+            assert!(!text.contains(gone), "{w}x{h} shows {gone:?}:\n{text}");
+        }
+    }
+    // Up, but no channel on: still nothing to test.
+    let mut off = design_state();
+    off.tab = Tab::Signals;
+    off.data.signals.last_test_at = None;
+    for c in &mut off.data.signals.channels {
+        c.on = false;
+    }
+    let text = screen_text(&off, 164, 34);
+    assert!(
+        !text.contains("send a test") && !text.contains("t  test"),
+        "{text}"
+    );
+    // Up with a channel on: both show.
+    let mut on = design_state();
+    on.tab = Tab::Signals;
+    on.data.signals.last_test_at = None;
+    let text = screen_text(&on, 164, 34);
+    assert!(
+        text.contains("t  send a test") && text.contains("t  test"),
+        "{text}"
+    );
+}
+
 /// I10: the data box counts the days the logbook holds, not its files
 /// (each day has a markdown file and one JSON file per session).
 #[test]

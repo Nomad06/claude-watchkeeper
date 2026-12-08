@@ -1,6 +1,8 @@
 //! Full-width Settings & Doctor screen (`07-settings.png`).
 
-use super::{boxed_block, chip, fill_rect, pad_right, sty, truncate_chars};
+use super::{
+    boxed_block, chip, fill_rect, pad_right, sty, truncate_chars, visible_keys, wrap_words,
+};
 use crate::model::{compact_home_path, format_hhmm};
 use crate::state::{AppState, InputMode};
 use crate::tokens::{self, ColorMode};
@@ -11,6 +13,9 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Paragraph, Widget},
 };
+
+/// The doctor box with the agent down.
+const DOCTOR_IN_A_SHELL: &str = "watchkeeper doctor runs the checks in a shell";
 
 pub fn render_full(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
     if area.height < 14 {
@@ -293,7 +298,13 @@ fn render_right_panel(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
     let doc_inner = doc_block.inner(boxes[0]);
     doc_block.render(boxes[0], buf);
 
-    let hint = format!(" {checked_str} · r again ");
+    let hint = if state.key_works("r") {
+        format!(" {checked_str} · r again ")
+    } else if state.doctor_checked_at.is_some() {
+        format!(" {checked_str} ")
+    } else {
+        String::new()
+    };
     let hw = hint.chars().count() as u16;
     if boxes[0].width > hw + 14 {
         let hint_rect = Rect {
@@ -310,11 +321,30 @@ fn render_right_panel(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
     }
 
     let mut doc_lines = Vec::new();
+    if !state.connected {
+        // Information, not a control: the checks need the agent here.
+        doc_lines.push(Line::from(vec![
+            Span::styled(" ! ", sty(tokens::color::NEEDS_YOU, None, mode)),
+            Span::styled(
+                wk_core::copy::DOCTOR_AGENT_DOWN_TITLE,
+                sty(tokens::color::TEXT, None, mode),
+            ),
+        ]));
+        let width = usize::from(doc_inner.width).saturating_sub(4);
+        for l in wrap_words(DOCTOR_IN_A_SHELL, width) {
+            doc_lines.push(Line::from(Span::styled(
+                format!("   {l}"),
+                sty(tokens::color::TEXT_DIM, None, mode),
+            )));
+        }
+    }
     if state.doctor_checks.is_empty() {
-        doc_lines.push(Line::from(Span::styled(
-            " Press r to run doctor checks",
-            sty(tokens::color::TEXT_DIM, None, mode),
-        )));
+        if state.key_works("r") {
+            doc_lines.push(Line::from(Span::styled(
+                " Press r to run doctor checks",
+                sty(tokens::color::TEXT_DIM, None, mode),
+            )));
+        }
     } else {
         let max_d = usize::from(doc_inner.width).saturating_sub(4);
         for c in state
@@ -402,7 +432,14 @@ fn render_right_panel(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
     Paragraph::new(data_lines).render(data_inner, buf);
 
     let mut chips = vec![Span::raw(" ")];
-    chips.extend(chip("o", "open the config file", mode, false));
-    chips.extend(chip("r", "run checks again", mode, false));
+    for (k, label, accent) in visible_keys(
+        state,
+        &[
+            ("o", "open the config file", false),
+            ("r", "run checks again", false),
+        ],
+    ) {
+        chips.extend(chip(k, label, mode, accent));
+    }
     Paragraph::new(Line::from(chips)).render(boxes[2], buf);
 }

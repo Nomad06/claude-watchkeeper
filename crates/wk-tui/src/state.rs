@@ -568,6 +568,8 @@ impl AppState {
                 !self.logbook_entries.is_empty() && !self.logbook_path.is_empty()
             }
             (Tab::Signals, "t") => self.test_notify_channel().is_some(),
+            // The checks run in the agent; without it they run in a shell.
+            (Tab::Settings, "r") => self.connected,
             _ => true,
         }
     }
@@ -779,10 +781,11 @@ impl AppState {
             KeyCode::Char('4') => {
                 self.tab = Tab::Settings;
                 self.open_sid = None;
-                return vec![
-                    Action::Source(SourceCmd::LoadSettings),
-                    Action::Source(SourceCmd::RunDoctor),
-                ];
+                let mut out = vec![Action::Source(SourceCmd::LoadSettings)];
+                if self.key_works("r") {
+                    out.push(Action::Source(SourceCmd::RunDoctor));
+                }
+                return out;
             }
             _ => {}
         }
@@ -1268,7 +1271,7 @@ impl AppState {
                     self.config_path.clone(),
                 ))];
             }
-            KeyCode::Char('r') => {
+            KeyCode::Char('r') if self.key_works("r") => {
                 return vec![Action::Source(SourceCmd::RunDoctor)];
             }
             _ => {}
@@ -1439,6 +1442,26 @@ mod tests {
         assert_eq!((st.notify_done(), st.notify_minimal()), before);
         st.apply_settings_for_test("notify_done", "1");
         assert!(st.notify_done());
+    }
+
+    /// I2 (rule 3): with the agent down the doctor can't run here, so `r`
+    /// does nothing and `4` only opens the screen.
+    #[test]
+    fn doctor_keys_need_the_agent() {
+        let mut st = sample_state();
+        st.connected = false;
+        assert_eq!(
+            st.handle_key(key(KeyCode::Char('4'))),
+            vec![Action::Source(SourceCmd::LoadSettings)]
+        );
+        assert!(!st.key_works("r"));
+        assert!(st.handle_key(key(KeyCode::Char('r'))).is_empty());
+        st.connected = true;
+        assert!(st.key_works("r"));
+        assert_eq!(
+            st.handle_key(key(KeyCode::Char('r'))),
+            vec![Action::Source(SourceCmd::RunDoctor)]
+        );
     }
 
     /// M11: before the settings load, every value is the registry's default.

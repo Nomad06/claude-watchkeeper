@@ -1,6 +1,6 @@
 //! Full-width Signals screen (`06-signals.png`).
 
-use super::{boxed_block, chip, pad_right, sty, truncate_chars};
+use super::{boxed_block, chip, pad_right, sty, truncate_chars, visible_keys};
 use crate::model::format_hhmm;
 use crate::state::{AppState, SignalsFocus};
 use crate::tokens::{self, ColorMode};
@@ -139,7 +139,13 @@ fn render_channels_box(state: &AppState, area: Rect, buf: &mut Buffer, mode: Col
                 format_hhmm(at, state.tz_offset_secs)
             )
         })
-        .unwrap_or_else(|| "t send a test".to_string());
+        .unwrap_or_else(|| {
+            if state.key_works("t") {
+                "t send a test".to_string()
+            } else {
+                String::new()
+            }
+        });
 
     let slack_target = sig
         .slack_channel
@@ -587,8 +593,15 @@ fn render_right_column(state: &AppState, area: Rect, buf: &mut Buffer, mode: Col
     } else {
         "pause for 1 hour"
     };
-    action_spans.extend(chip("p", pause_lbl, mode, true));
-    action_spans.extend(chip("t", "send a test", mode, false));
-    action_spans.extend(chip("s", "set up Slack again", mode, false));
+    for (k, label, accent) in visible_keys(
+        state,
+        &[
+            ("p", pause_lbl, true),
+            ("t", "send a test", false),
+            ("s", "set up Slack again", false),
+        ],
+    ) {
+        action_spans.extend(chip(k, label, mode, accent));
+    }
     Paragraph::new(Line::from(action_spans)).render(boxes[2], buf);
 }
