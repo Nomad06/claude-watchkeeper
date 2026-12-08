@@ -1,7 +1,7 @@
 //! Full-width Signals screen (`06-signals.png`).
 
 use super::{boxed_block, chip, pad_right, sty, truncate_chars, visible_keys};
-use crate::model::format_hhmm;
+use crate::model::{format_hhmm, ScheduledItem, SentItem};
 use crate::state::{AppState, SignalsFocus};
 use crate::tokens::{self, ColorMode};
 use ratatui::{
@@ -497,38 +497,7 @@ fn render_right_column(state: &AppState, area: Rect, buf: &mut Buffer, mode: Col
     );
     let sched_inner = sched_block.inner(boxes[0]);
     sched_block.render(boxes[0], buf);
-    let mut sched_lines = Vec::new();
-    if sig.scheduled.is_empty() {
-        sched_lines.push(Line::from(Span::styled(
-            " Nothing scheduled",
-            sty(tokens::color::TEXT_DIM, None, mode),
-        )));
-    } else {
-        for r in sig.scheduled.iter().take(usize::from(sched_inner.height)) {
-            let kind_txt = if r.kind == "logbook" {
-                "logbook entry".to_string()
-            } else if r.level <= 1 {
-                "first ping".to_string()
-            } else {
-                "reminder".to_string()
-            };
-            sched_lines.push(Line::from(vec![
-                Span::styled(
-                    format!(" {} ", format_hhmm(r.at, state.tz_offset_secs)),
-                    sty(tokens::color::ACCENT, None, mode),
-                ),
-                Span::styled(
-                    pad_right(&r.folder, 15),
-                    sty(tokens::color::TEXT, None, mode),
-                ),
-                Span::styled(
-                    pad_right(&kind_txt, 15),
-                    sty(tokens::color::TEXT_MUTED, None, mode),
-                ),
-                Span::styled(r.why.clone(), sty(tokens::color::TEXT_DIM, None, mode)),
-            ]));
-        }
-    }
+    let sched_lines = scheduled_lines(state, sched_inner.width, mode);
     Paragraph::new(sched_lines).render(sched_inner, buf);
 
     let sent_block = boxed_block(
@@ -542,58 +511,7 @@ fn render_right_column(state: &AppState, area: Rect, buf: &mut Buffer, mode: Col
     );
     let sent_inner = sent_block.inner(boxes[1]);
     sent_block.render(boxes[1], buf);
-    let mut sent_lines = Vec::new();
-    if sig.sent.is_empty() {
-        sent_lines.push(Line::from(Span::styled(
-            " No notifications sent today",
-            sty(tokens::color::TEXT_DIM, None, mode),
-        )));
-    } else {
-        for r in sig.sent.iter().take(usize::from(sent_inner.height)) {
-            let folder = r
-                .folder
-                .as_deref()
-                .unwrap_or(if r.is_test { "test" } else { "—" });
-            let desc = if r.is_test {
-                "test notification".to_string()
-            } else {
-                let st = r.state.as_deref().unwrap_or("needs-you");
-                let wait = r.wait.map(age).unwrap_or_else(|| "10m".into());
-                format!("{}, waiting {wait}", st.replace('-', " "))
-            };
-            let ans = r
-                .answered_at
-                .map(|at| {
-                    format!(
-                        " {} answered {}",
-                        tokens::glyph::SENT,
-                        format_hhmm(at, state.tz_offset_secs)
-                    )
-                })
-                .unwrap_or_default();
-            let chs: Vec<&str> = r
-                .channels
-                .iter()
-                .map(|c| crate::model::channel_word(c))
-                .collect();
-            let w_left = usize::from(sent_inner.width).saturating_sub(36);
-            sent_lines.push(Line::from(vec![
-                Span::styled(
-                    format!(" {} ", format_hhmm(r.at, state.tz_offset_secs)),
-                    sty(tokens::color::TEXT_DIM, None, mode),
-                ),
-                Span::styled(pad_right(folder, 15), sty(tokens::color::TEXT, None, mode)),
-                Span::styled(
-                    pad_right(
-                        &truncate_chars(&format!("{desc}{ans}"), w_left),
-                        w_left.max(12),
-                    ),
-                    sty(tokens::color::TEXT_MUTED, None, mode),
-                ),
-                Span::styled(chs.join(" "), sty(tokens::color::TEXT_DIM, None, mode)),
-            ]));
-        }
-    }
+    let sent_lines = sent_lines(state, sent_inner.width, mode);
     Paragraph::new(sent_lines).render(sent_inner, buf);
 
     let mut action_spans = vec![Span::raw(" ")];
@@ -613,4 +531,156 @@ fn render_right_column(state: &AppState, area: Rect, buf: &mut Buffer, mode: Col
         action_spans.extend(chip(k, label, mode, accent));
     }
     Paragraph::new(Line::from(action_spans)).render(boxes[2], buf);
+}
+
+/// A scheduled row's kind and reason in the design's words (`tui/06`), from
+/// the agent's codes (§3): the first ping says why, a reminder its step, a
+/// logbook entry the idle time. A code it doesn't know shows nothing.
+pub fn scheduled_words(r: &ScheduledItem) -> (&'static str, String) {
+    if r.kind == "logbook" {
+        return ("logbook entry", format!("idle {}m", r.minutes));
+    }
+    let kind = if r.level <= 1 {
+        "first ping"
+    } else {
+        "reminder"
+    };
+    let why = match r.why.as_str() {
+        "catch_up" => "after quiet hours".to_string(),
+        _ if r.level > 1 => format!("{}m", r.minutes),
+        "permission" => "permission prompt".to_string(),
+        "question" => "needs you".to_string(),
+        "blocked" => "blocked".to_string(),
+        "finishes" => "finished".to_string(),
+        _ => String::new(),
+    };
+    (kind, why)
+}
+
+/// `14:39 billing  first ping  permission prompt`: 6/14/16/1fr, 1ch apart,
+/// 1ch in from the border; only the next one's time in the accent colour.
+fn scheduled_lines(state: &AppState, width: u16, mode: ColorMode) -> Vec<Line<'static>> {
+    let sig = &state.data.signals;
+    if sig.scheduled.is_empty() {
+        return vec![Line::from(Span::styled(
+            " Nothing scheduled",
+            sty(tokens::color::TEXT_DIM, None, mode),
+        ))];
+    }
+    let why_w = usize::from(width).saturating_sub(2 + 6 + 14 + 16 + 3);
+    sig.scheduled
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let (kind, why) = scheduled_words(r);
+            let time_col = if i == 0 {
+                tokens::color::ACCENT
+            } else {
+                tokens::color::TEXT_MUTED
+            };
+            Line::from(vec![
+                Span::raw(" "),
+                Span::styled(
+                    pad_right(&format_hhmm(r.at, state.tz_offset_secs), 7),
+                    sty(time_col, None, mode),
+                ),
+                Span::styled(
+                    pad_right(&r.folder, 15),
+                    sty(tokens::color::TEXT, None, mode),
+                ),
+                Span::styled(pad_right(kind, 17), sty(tokens::color::TEXT, None, mode)),
+                Span::styled(
+                    truncate_chars(&why, why_w),
+                    sty(tokens::color::TEXT_DIM, None, mode),
+                ),
+            ])
+        })
+        .collect()
+}
+
+/// `needs you, waiting 10m`: the state as the design says it and the wait;
+/// a part the agent didn't send is left out.
+fn sent_words(r: &SentItem) -> String {
+    let state = match r.state.as_deref() {
+        Some("needs-you") => Some("needs you"),
+        Some("blocked") => Some("blocked"),
+        Some("done") => Some("finished"),
+        _ => None,
+    };
+    let wait = r.wait.map(|w| format!("waiting {}", age(w)));
+    [state.map(str::to_string), wait]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// `14:30 docs  needs you, waiting 10m  Mac Slack`: 6/14/1fr/10ch, newest
+/// first; a test row in the muted colour.
+fn sent_lines(state: &AppState, width: u16, mode: ColorMode) -> Vec<Line<'static>> {
+    let sig = &state.data.signals;
+    if sig.sent.is_empty() {
+        return vec![Line::from(Span::styled(
+            " No notifications sent today",
+            sty(tokens::color::TEXT_DIM, None, mode),
+        ))];
+    }
+    let mut rows: Vec<&SentItem> = sig.sent.iter().collect();
+    rows.sort_by_key(|r| std::cmp::Reverse(r.at));
+    let desc_w = usize::from(width).saturating_sub(2 + 6 + 14 + 10 + 3);
+    rows.into_iter()
+        .map(|r| {
+            let (folder, desc, col) = if r.is_test {
+                (
+                    "test".to_string(),
+                    "test notification".to_string(),
+                    tokens::color::TEXT_MUTED,
+                )
+            } else {
+                (
+                    r.folder.clone().unwrap_or_default(),
+                    sent_words(r),
+                    tokens::color::TEXT,
+                )
+            };
+            let answered = r
+                .answered_at
+                .map(|at| {
+                    format!(
+                        "{} answered {}",
+                        tokens::glyph::SENT,
+                        format_hhmm(at, state.tz_offset_secs)
+                    )
+                })
+                .unwrap_or_default();
+            let desc = truncate_chars(&desc, desc_w);
+            let room = desc_w.saturating_sub(desc.chars().count() + 1);
+            let answered = if answered.is_empty() || room == 0 {
+                String::new()
+            } else {
+                format!(" {}", truncate_chars(&answered, room))
+            };
+            let pad = desc_w.saturating_sub(desc.chars().count() + answered.chars().count());
+            let chs: Vec<&str> = r
+                .channels
+                .iter()
+                .map(|c| crate::model::channel_word(c))
+                .collect();
+            Line::from(vec![
+                Span::raw(" "),
+                Span::styled(
+                    pad_right(&format_hhmm(r.at, state.tz_offset_secs), 7),
+                    sty(tokens::color::TEXT_DIM, None, mode),
+                ),
+                Span::styled(pad_right(&folder, 15), sty(col, None, mode)),
+                Span::styled(desc, sty(col, None, mode)),
+                Span::styled(answered, sty(tokens::color::DONE, None, mode)),
+                Span::raw(" ".repeat(pad + 1)),
+                Span::styled(
+                    truncate_chars(&chs.join(" "), 10),
+                    sty(tokens::color::TEXT_DIM, None, mode),
+                ),
+            ])
+        })
+        .collect()
 }

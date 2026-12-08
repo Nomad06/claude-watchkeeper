@@ -2084,3 +2084,58 @@ fn search_results_say_their_day() {
         "{text}"
     );
 }
+
+/// I8: scheduled rows say what the design says, from the agent's codes, on
+/// the 6/14/16/1fr grid; sent rows are newest first on 6/14/1fr/10ch.
+#[test]
+fn signals_rows_use_the_designs_words() {
+    let mut st = design_state();
+    st.tab = Tab::Signals;
+    let buf = render_to_buffer(&st, 164, 34, ColorMode::TrueColor);
+    let text = buffer_to_string(&buf);
+    let row = |time: &str| -> String {
+        let (x, y) = find_cell(&buf, time);
+        (x..buf.area.width)
+            .map(|c| buf.cell((c, y)).unwrap().symbol().to_string())
+            .collect::<String>()
+    };
+    for (time, folder, kind, why) in [
+        ("14:39", "billing", "first ping", "permission prompt"),
+        ("14:44", "data-pipeline", "logbook entry", "idle 60m"),
+        ("14:50", "docs", "reminder", "30m"),
+        ("15:21", "infra", "reminder", "90m"),
+    ] {
+        let r = row(time);
+        let want = format!("{time:<6} {folder:<14} {kind:<16} {why}");
+        assert!(r.starts_with(&want), "{r:?}\n{text}");
+    }
+    for raw in ["permission  ", "question", " idle  "] {
+        assert!(!text.contains(raw), "raw why {raw:?}:\n{text}");
+    }
+    assert_eq!(fg_at(&buf, "14:39"), design_rgb("accent"));
+    assert_eq!(fg_at(&buf, "14:44"), design_rgb("text_muted"));
+    assert_eq!(fg_at(&buf, "permission prompt"), design_rgb("text_dim"));
+
+    let (_, newest) = find_cell(&buf, "14:30  docs");
+    let (_, oldest) = find_cell(&buf, "09:02  test");
+    assert!(newest < oldest, "{text}");
+    let r = row("12:31");
+    assert!(
+        r.starts_with("12:31  mobile         blocked, waiting 10m ✓ answered 12:40"),
+        "{r:?}"
+    );
+    assert_eq!(fg_at(&buf, "✓ answered 12:40"), design_rgb("done"));
+    assert_eq!(fg_at(&buf, "14:30  docs"), design_rgb("text_dim"));
+    assert_eq!(fg_at(&buf, "test notification"), design_rgb("text_muted"));
+}
+
+/// I8: a code the TUI doesn't know shows nothing, never the code.
+#[test]
+fn an_unknown_why_shows_nothing() {
+    let mut st = design_state();
+    st.tab = Tab::Signals;
+    st.data.signals.scheduled[0].why = "brand_new_reason".into();
+    let text = screen_text(&st, 164, 34);
+    assert!(!text.contains("brand_new_reason"), "{text}");
+    assert!(text.contains("billing        first ping"), "{text}");
+}
