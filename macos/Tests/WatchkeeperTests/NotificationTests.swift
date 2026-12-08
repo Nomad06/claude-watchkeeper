@@ -3,7 +3,7 @@ import Foundation
 import XCTest
 @testable import WatchkeeperCore
 
-private final class MockSettingsTransport: AgentTransport, @unchecked Sendable {
+final class MockSettingsTransport: AgentTransport, @unchecked Sendable {
     private let lock = NSLock()
     var values: [String: String] = [
         "notify": "desktop,slack",
@@ -24,12 +24,15 @@ private final class MockSettingsTransport: AgentTransport, @unchecked Sendable {
     ]
     var rules: [FolderRule] = [
         FolderRule(folder: "infra", when: "now", channels: ["desktop", "slack"]),
-        FolderRule(folder: "site", when: "never", channels: []),
+        FolderRule(folder: "site", when: "never"),
     ]
     var lastTestChannel: String?
     var setCalls: [(String, String)] = []
+    /// Keys the agent refuses, with its words.
+    var refuse: [String: String] = [:]
 
-    func snapshot() async throws -> Snapshot { .empty }
+    var snapshotValue: Snapshot = .empty
+    func snapshot() async throws -> Snapshot { lock.withLock { snapshotValue } }
     func refresh() async throws {}
     func jump(sid: String) async throws -> JumpResponse {
         JumpResponse(ok: true, method: "mock", app: nil, front: true, command: nil, copied: false, error: nil)
@@ -50,7 +53,13 @@ private final class MockSettingsTransport: AgentTransport, @unchecked Sendable {
     func history(sid: String) async throws -> [HistorySegment] { [] }
     func transcriptTail(sid: String, turns: Int) async throws -> [TranscriptTurn] { [] }
     func doctor() async throws -> [DoctorCheck] { [] }
-    func ack(notificationID: String) async throws {}
+    func ack(notificationID: String) async throws -> Bool { false }
+    func configGet(key: String) async throws -> String {
+        try lock.withLock {
+            guard let v = values[key] else { throw AgentClientError.serverError(code: "unknown_key", message: nil) }
+            return v
+        }
+    }
 
     func configList() async throws -> [SettingItem] {
         lock.withLock {
@@ -68,9 +77,12 @@ private final class MockSettingsTransport: AgentTransport, @unchecked Sendable {
     }
 
     func configSet(key: String, value: String) async throws -> String {
-        lock.withLock {
-            values[key] = value
+        try lock.withLock {
             setCalls.append((key, value))
+            if let words = refuse[key] {
+                throw AgentClientError.serverError(code: "invalid", message: words)
+            }
+            values[key] = value
             return value
         }
     }
@@ -103,170 +115,195 @@ private final class MockSettingsTransport: AgentTransport, @unchecked Sendable {
 
 @MainActor
 final class NotificationTests: XCTestCase {
-    func testBannerCategoriesContainNoPreM9ReplyOrPermissionActions() {
-        let forbiddenTitles = Set(["Reply", "Allow once", "Always allow", "Deny"])
+    private let full = BannerCapability(canJump: true, canAttach: true)
+
+    // MARK: categories and buttons (rule 3)
+
+    func testCategoriesOfferNoPreM9ButtonsAndJumpOnlyWhereItWorks() {
+        let forbidden = Set(["Reply", "Allow once", "Always allow", "Deny"])
         for cat in BannerCategoryID.allCases {
             for (_, title) in cat.actions {
-                XCTAssertFalse(
-                    forbiddenTitles.contains(title),
-                    "Category \(cat.rawValue) must not expose pre-M9 action '\(title)'"
-                )
+                XCTAssertFalse(forbidden.contains(title), "\(cat.rawValue) offers \(title)")
             }
         }
         XCTAssertEqual(BannerCategoryID.session.actions.map(\.id), [.jump, .mute])
+        XCTAssertEqual(BannerCategoryID.sessionAttach.actions.map(\.title), ["Copy attach command", "Mute"])
+        XCTAssertEqual(BannerCategoryID.sessionMute.actions.map(\.id), [.mute])
         XCTAssertEqual(BannerCategoryID.permission.actions.map(\.id), [.show])
         XCTAssertEqual(BannerCategoryID.finished.actions.map(\.id), [.jump, .logbook])
+        XCTAssertEqual(BannerCategoryID.finishedNoJump.actions.map(\.id), [.logbook])
         XCTAssertTrue(BannerCategoryID.info.actions.isEmpty)
     }
 
-    func testBannerContentSpecCoversAllN2Variants() {
-        let needsYou = BannerPayload(
-            id: "n-1",
-            thread: "sid-1",
-            sid: "sid-1",
-            title: "docs needs you",
-            subtitle: "update\u{0007} API reference",
-            body: "Waiting 10m · Next: approve the new endpoint table",
-            category: "WK_SESSION",
-            sound: "Glass",
-            level: "time-sensitive",
-            state: "needs-you",
-            kind: "needs-you",
-            wait: 600,
-            folder: "docs"
-        )
-        let lightSpec = BannerContentSpec.from(payload: needsYou, isDark: false)
-        XCTAssertEqual(lightSpec.subtitle, "update  API reference")
-        XCTAssertEqual(lightSpec.category, .session)
-        XCTAssertEqual(lightSpec.soundName, "Glass")
-        XCTAssertEqual(lightSpec.tileKind, .needsYou)
-        XCTAssertTrue(lightSpec.requestedTimeSensitive)
+    func testCategoryFollowsWhatWorksForTheSession() {
+        let jump = BannerCapability(canJump: true, canAttach: false)
+        let attach = BannerCapability(canJump: false, canAttach: true)
+        let nothing = BannerCapability()
+        XCTAssertEqual(BannerCategoryID.resolve("WK_SESSION", jump), .session)
+        XCTAssertEqual(BannerCategoryID.resolve("WK_SESSION", attach), .sessionAttach)
+        XCTAssertEqual(BannerCategoryID.resolve("WK_SESSION", nothing), .sessionMute)
+        XCTAssertEqual(BannerCategoryID.resolve("WK_FINISHED", jump), .finished)
+        XCTAssertEqual(BannerCategoryID.resolve("WK_FINISHED", attach), .finishedNoJump)
+        XCTAssertEqual(BannerCategoryID.resolve("WK_PERMISSION", nothing), .permission)
+        XCTAssertEqual(BannerCategoryID.resolve("WK_INFO", full), .info)
+        XCTAssertEqual(BannerCategoryID.resolve("WK_SOMETHING_NEW", full), .info)
 
-        let darkSpec = BannerContentSpec.from(payload: needsYou, isDark: true)
-        XCTAssertEqual(darkSpec.tileKind, .needsYouDark)
-
-        let blocked = BannerPayload(
-            id: "n-2",
-            thread: "sid-2",
-            sid: "sid-2",
-            title: "billing blocked",
-            subtitle: "stripe webhook migration",
-            body: "Waiting 15m · Command timed out waiting for confirmation",
-            category: "WK_PERMISSION",
-            sound: "Ping",
-            level: "time-sensitive",
-            state: "blocked",
-            kind: "blocked",
-            wait: 900,
-            folder: "billing"
-        )
-        let blockedSpec = BannerContentSpec.from(payload: blocked)
-        XCTAssertEqual(blockedSpec.category, .permission)
-        XCTAssertEqual(blockedSpec.tileKind, .blocked)
-        XCTAssertEqual(blockedSpec.soundName, "Ping")
-
-        let done = BannerPayload(
-            id: "n-3",
-            thread: "sid-3",
-            sid: "sid-3",
-            title: "auth finished",
-            subtitle: "add refresh token rotation",
-            body: "Done in 18m · 4 files updated",
-            category: "WK_FINISHED",
-            sound: "none",
-            level: "active",
-            state: "done",
-            kind: "done",
-            wait: 0,
-            folder: "auth"
-        )
-        let doneSpec = BannerContentSpec.from(payload: done)
-        XCTAssertEqual(doneSpec.category, .finished)
-        XCTAssertEqual(doneSpec.tileKind, .done)
-        XCTAssertNil(doneSpec.soundName)
-        XCTAssertFalse(doneSpec.requestedTimeSensitive)
-
-        let several = BannerPayload(
-            id: "n-4",
-            thread: "several",
-            sid: nil,
-            title: "3 sessions waiting",
-            subtitle: nil,
-            body: "docs (12m), billing (18m), auth (34m)",
-            category: "WK_INFO",
-            sound: nil,
-            level: "active",
-            state: "needs-you",
-            kind: "several",
-            wait: 2040,
-            folder: "several"
-        )
-        let severalSpec = BannerContentSpec.from(payload: several)
-        XCTAssertEqual(severalSpec.category, .info)
-        XCTAssertNil(severalSpec.tileKind)
-        XCTAssertNil(severalSpec.subtitle)
-        XCTAssertNil(severalSpec.soundName)
+        // From the session itself: no jump method and no short id means
+        // neither Jump nor Copy attach command. An unknown session: nothing.
+        let now = NotificationFixtures.n1Now
+        let docs = NotificationFixtures.docsSession(now: now)
+        XCTAssertEqual(BannerCapability(session: docs), BannerCapability(canJump: true, canAttach: true))
+        let plain = Session(sid: "s-2", name: "api", folder: "api", cwd: "/w/api", state: .needsYou, mission: "")
+        XCTAssertEqual(BannerCapability(session: plain), BannerCapability())
+        XCTAssertEqual(BannerCapability(session: nil), BannerCapability())
     }
 
-    func testStateTileRendererProduces68PxPNGsForAllKinds() throws {
+    func testBodyClicksAndButtonsGoWhereTheyWork() {
+        let jump = BannerCapability(canJump: true)
+        let attach = BannerCapability(canJump: false, canAttach: true)
+        XCTAssertEqual(BannerRouter.route(actionID: nil, sid: "s", capability: jump), .jump(sid: "s"))
+        XCTAssertEqual(BannerRouter.route(actionID: nil, sid: "s", capability: attach), .detail(sid: "s"))
+        XCTAssertEqual(BannerRouter.route(actionID: nil, sid: nil, capability: full), .sessions)
+        // A Jump button whose session lost its jump since posting.
+        XCTAssertEqual(BannerRouter.route(actionID: "WK_JUMP", sid: "s", capability: attach), .detail(sid: "s"))
+        XCTAssertEqual(BannerRouter.route(actionID: "WK_JUMP", sid: "s", capability: jump), .jump(sid: "s"))
+        XCTAssertEqual(BannerRouter.route(actionID: "WK_COPY_ATTACH", sid: "s", capability: attach), .copyAttach(sid: "s"))
+        XCTAssertEqual(BannerRouter.route(actionID: "WK_COPY_ATTACH", sid: "s", capability: BannerCapability()), .detail(sid: "s"))
+        XCTAssertEqual(BannerRouter.route(actionID: "WK_MUTE", sid: "s", capability: BannerCapability()), .mute(sid: "s"))
+        XCTAssertEqual(BannerRouter.route(actionID: "WK_SHOW", sid: "s", capability: BannerCapability()), .detail(sid: "s"))
+        XCTAssertEqual(BannerRouter.route(actionID: "WK_LOGBOOK", sid: "s", capability: BannerCapability()), .logbook)
+        XCTAssertEqual(BannerRouter.route(actionID: "WK_REPLY", sid: "s", capability: full), .none)
+    }
+
+    // MARK: n2 banners from the composer
+
+    func testN2CardsMapToSpecTilesSoundsAndButtons() throws {
+        let cards = try NotificationFixtures.n2Cards()
+        XCTAssertEqual(
+            cards.map(\.card),
+            ["needs-you", "question", "permission", "blocked", "reminder", "focus", "finished", "minimal", "several"]
+        )
+        func spec(_ name: String, dark: Bool = false) throws -> BannerContentSpec {
+            BannerContentSpec.from(payload: try NotificationFixtures.n2Card(name).banner, isDark: dark, capability: full)
+        }
+        func buttons(_ name: String) throws -> [String] {
+            try spec(name).category.actions.map(\.title)
+        }
+        // Permission prompts wait for you: the amber needs-you tile, not red.
+        XCTAssertEqual(try spec("permission").tileKind, .needsYou)
+        XCTAssertEqual(try spec("needs-you").tileKind, .needsYou)
+        XCTAssertEqual(try spec("needs-you", dark: true).tileKind, .needsYouDark)
+        XCTAssertEqual(try spec("blocked").tileKind, .blocked)
+        XCTAssertEqual(try spec("focus").tileKind, .blocked)
+        XCTAssertEqual(try spec("finished").tileKind, .done)
+        XCTAssertNil(try spec("several").tileKind)
+
+        XCTAssertEqual(try buttons("needs-you"), ["Jump", "Mute"])
+        XCTAssertEqual(try buttons("reminder"), ["Jump", "Mute"])
+        XCTAssertEqual(try buttons("permission"), ["Show"])
+        XCTAssertEqual(try buttons("finished"), ["Jump", "Logbook"])
+        XCTAssertEqual(try buttons("several"), [])
+
+        XCTAssertEqual(try spec("needs-you").soundName, "Glass")
+        XCTAssertNil(try spec("reminder").soundName, "reminders are silent")
+        XCTAssertNil(try spec("several").soundName)
+        XCTAssertTrue(try spec("focus").requestedTimeSensitive)
+        XCTAssertEqual(try spec("reminder").body, "Last reminder at 15:50")
+        XCTAssertEqual(try spec("permission").subtitle, "npm run migrate -- --env=staging")
+        XCTAssertEqual(try spec("several").title, "3 sessions need you")
+        XCTAssertEqual(try spec("several").body, "infra 41m · docs 12m · billing 3m")
+    }
+
+    func testControlCharactersAreCleaned() {
+        let p = BannerPayload(id: "wk.s", thread: "wk.s", sid: "s", title: "docs needs you",
+                              subtitle: "update\u{0007} API", body: "b", category: "WK_SESSION", folder: "docs")
+        XCTAssertEqual(BannerContentSpec.from(payload: p).subtitle, "update  API")
+    }
+
+    // MARK: delivery (no double banners, no lingering banners)
+
+    func testPostsPastTheirDeadlineAreDropped() throws {
+        let raw = """
+        {"event":"post_notification","post_notification":{"id":"wk.s","thread":"wk.s","sid":"s","title":"t","subtitle":null,"body":"b","category":"WK_SESSION","sound":null,"level":"active","state":"needs-you","kind":"needs-you","wait":600,"folder":"docs","deadline_ms":5000}}
+        """
+        guard case .postNotification(let banner)? = UnixAgentClient.decodeEvent(Data(raw.utf8)) else {
+            return XCTFail("post_notification not decoded")
+        }
+        XCTAssertEqual(banner.deadlineMs, 5000)
+        XCTAssertFalse(banner.isExpired(nowMs: 4999))
+        XCTAssertTrue(banner.isExpired(nowMs: 5001))
+        let old = BannerPayload(id: "x", thread: "x", title: "t", body: "b", category: "WK_INFO", folder: "f")
+        XCTAssertFalse(old.isExpired(nowMs: .max), "no deadline: never late")
+    }
+
+    func testWithdrawEventAndLateAck() {
+        // IMPLEMENTATION.md §3: the payload sits under the event's own name.
+        let raw = #"{"event":"withdraw_notification","withdraw_notification":{"id":"wk.s-1"}}"#
+        guard case .withdrawNotification(let id)? = UnixAgentClient.decodeEvent(Data(raw.utf8)) else {
+            return XCTFail("withdraw_notification not decoded")
+        }
+        XCTAssertEqual(id, "wk.s-1")
+        XCTAssertNil(UnixAgentClient.decodeEvent(Data(#"{"event":"withdraw_notification","id":"wk.s-1"}"#.utf8)))
+        XCTAssertNil(UnixAgentClient.decodeEvent(Data(#"{"event":"post_notification","notification":{"id":"x"}}"#.utf8)))
+        // The op's old name (renamed to spec §3's withdraw_notification) is
+        // refused; built from two parts so no code names it.
+        let oldName = "dismiss" + "_notification"
+        XCTAssertNil(UnixAgentClient.decodeEvent(Data(#"{"event":"\#(oldName)","id":"wk.s-1"}"#.utf8)))
+        XCTAssertTrue(UnixAgentClient.ackWasLate(Data(#"{"id":3,"ok":true,"late":true}"#.utf8)))
+        XCTAssertFalse(UnixAgentClient.ackWasLate(Data(#"{"id":3,"ok":true}"#.utf8)))
+    }
+
+    func testBannersOfSessionsThatStoppedWaitingAreStale() {
+        let now = NotificationFixtures.n1Now
+        let waiting = NotificationFixtures.docsSession(now: now)
+        let answered = Session(sid: "s-api", name: "api", folder: "api", cwd: "/w/api", state: .working, mission: "")
+        let delivered = [
+            DeliveredBanner(id: "wk.s-docs", sid: "s-docs", category: "WK_SESSION"),
+            DeliveredBanner(id: "wk.s-api", sid: "s-api", category: "WK_SESSION_ATTACH"),
+            DeliveredBanner(id: "wk.s-api-done", sid: "s-api", category: "WK_FINISHED"),
+            DeliveredBanner(id: "wk.s-gone", sid: "s-gone", category: "WK_PERMISSION"),
+            DeliveredBanner(id: "wk.test", sid: nil, category: "WK_INFO"),
+        ]
+        XCTAssertEqual(BannerReconciler.stale(delivered: delivered, sessions: [waiting, answered]), ["wk.s-api"])
+    }
+
+    // MARK: tiles
+
+    func testTilesAre68PxAndCachedInAVersionedFolder() throws {
         for kind in StateTileKind.allCases {
-            let data = try XCTUnwrap(StateTileRenderer.renderPNGData(kind: kind), "Expected PNG data for \(kind)")
-            let rep = try XCTUnwrap(NSBitmapImageRep(data: data), "Expected valid NSBitmapImageRep for \(kind)")
+            let data = try XCTUnwrap(StateTileRenderer.renderPNGData(kind: kind), "\(kind)")
+            let rep = try XCTUnwrap(NSBitmapImageRep(data: data))
             XCTAssertEqual(rep.pixelsWide, 68)
             XCTAssertEqual(rep.pixelsHigh, 68)
         }
-        let u1 = try XCTUnwrap(StateTileRenderer.cachedTileURL(kind: .needsYou))
-        let u2 = try XCTUnwrap(StateTileRenderer.cachedTileURL(kind: .needsYou))
+        XCTAssertTrue(
+            StateTileRenderer.defaultCacheDirectory.lastPathComponent.hasSuffix("-d\(StateTileRenderer.drawingVersion)"),
+            StateTileRenderer.defaultCacheDirectory.lastPathComponent
+        )
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("wk-tiles-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let u1 = try XCTUnwrap(StateTileRenderer.cachedTileURL(kind: .needsYou, in: dir))
+        let u2 = try XCTUnwrap(StateTileRenderer.cachedTileURL(kind: .needsYou, in: dir))
         XCTAssertEqual(u1, u2)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: u1.path))
-        let fileData = try Data(contentsOf: u1)
-        let fileRep = try XCTUnwrap(NSBitmapImageRep(data: fileData))
+        XCTAssertEqual(u1.deletingLastPathComponent().standardizedFileURL, dir.standardizedFileURL)
+        let fileRep = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: u1)))
         XCTAssertEqual(fileRep.pixelsWide, 68)
-        XCTAssertEqual(fileRep.pixelsHigh, 68)
     }
 
-    func testSettingsModelMutationsAndLivePreview() async {
-        let transport = MockSettingsTransport()
-        let appModel = SnapshotFixtures.makeEmptyModel()
-        let model = SettingsModel(client: transport, appModel: appModel)
+    // MARK: folder rules round trip (`channels` null)
 
-        await model.loadAll()
-        XCTAssertEqual(model.notifySound, "Glass")
-        XCTAssertEqual(model.detailMode, "mission")
-        XCTAssertEqual(model.steps.map(\.minutes), [10, 30, 90])
-        XCTAssertEqual(model.quietDays, ["sat", "sun"])
-        XCTAssertEqual(model.rules.count, 2)
-        XCTAssertNotNil(model.previewBanner.subtitle)
-
-        // Toggle notify_detail -> minimal updates live preview immediately
-        await model.setSetting("notify_detail", "minimal")
-        XCTAssertEqual(model.detailMode, "minimal")
-        XCTAssertNil(model.previewBanner.subtitle)
-        XCTAssertEqual(model.previewBanner.body, "Waiting 10m")
-
-        // Change notify_sound -> updates preview sound
-        await model.setSetting("notify_sound", "Submarine")
-        let loaded = await (try? transport.configList()) ?? []
-        model.apply(loadedSettings: loaded, loadedRules: model.rules)
-        XCTAssertEqual(model.notifySound, "Submarine")
-        XCTAssertEqual(model.previewBanner.sound, "Submarine")
-
-        // Add & remove reminder step persists encoded notify_steps
-        await model.addReminderStep()
-        XCTAssertEqual(model.steps.map(\.minutes), [10, 30, 90, 120])
-        if let thirdID = model.steps.dropFirst(2).first?.id {
-            await model.removeReminderStep(id: thirdID)
-        }
-        XCTAssertEqual(model.steps.map(\.minutes), [10, 30, 120])
-        XCTAssertEqual(transport.values["notify_steps"], "10:desktop,30:desktop+slack,120:desktop+slack")
-
-        // Toggle quiet_all_day
-        await model.toggleQuietDay("fri")
-        XCTAssertEqual(transport.values["quiet_all_day"], "fri,sat,sun")
-
-        // Save folder rules
-        let updatedRules = [FolderRule(folder: "api", when: "quiet", channels: ["desktop"])]
-        await model.saveRules(updatedRules)
-        XCTAssertEqual(model.rules, updatedRules)
+    func testRulesKeepChannelsNullWithoutInventingDefaults() throws {
+        let rules = try UnixAgentClient.decodeRules(Data(NotificationFixtures.n1RulesJSON.utf8))
+        XCTAssertEqual(rules, [
+            FolderRule(folder: "infra", when: "now", channels: ["desktop", "slack"]),
+            FolderRule(folder: "site", when: "never", channels: nil),
+        ])
+        let sent = UnixAgentClient.encodeRules(rules)
+        XCTAssertEqual(sent[0]["channels"] as? [String], ["desktop", "slack"])
+        XCTAssertNil(sent[1]["channels"], "no channels of its own: left out, not []")
+        XCTAssertEqual(sent[1]["when"] as? String, "never")
+        let nowRule = UnixAgentClient.encodeRules([FolderRule(folder: "api", when: "now")])
+        XCTAssertNil(nowRule[0]["channels"])
     }
 }

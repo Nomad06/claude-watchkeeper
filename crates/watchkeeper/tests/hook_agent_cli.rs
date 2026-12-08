@@ -273,14 +273,23 @@ fn agent_answers_no_dispatch() {
 
 #[test]
 fn hung_agent_falls_back() {
+    // The same fallback with no agent at all, timed just before: a hung agent
+    // may cost the hook its POKE_WAIT and little more. A bound relative to
+    // this run holds on a loaded CI machine (a fixed 300 ms failed there at
+    // 303 and 308 ms) and still fails a hook that waits on the agent.
+    let t = short_tempdir();
+    let bare = Fakes::new(t.path());
+    warm(&bare);
+    let base = hook(&bare, "Stop", &needs_you("s-0"));
+
     let a = AgentProc::start(Some(wall()));
     warm(a.fakes());
     stop(a.pid());
     let took = hook(a.fakes(), "Stop", &needs_you("s-1"));
     let s = stamp(a.fakes(), "s-1");
     assert!(
-        took >= POKE_WAIT && took <= Duration::from_millis(1000),
-        "{took:?}"
+        took >= POKE_WAIT && took <= base + Duration::from_millis(250),
+        "{took:?} (no agent: {base:?})"
     );
     assert_eq!(sync_text(a.fakes()), timers("s-1", s));
 
@@ -319,8 +328,14 @@ fn kill_falls_back_without_losing_a_ping() {
 
     let at = sa.max(sb) + 600;
     a.restart(Some(at));
-    assert!(wait_until(Duration::from_secs(2), || a.fakes().sends() == 2));
+    // Both pings fall due in the restart's first tick: on a Mac that is one
+    // "several at once" banner listing both (RF-17); on Linux, one each.
+    let want = if cfg!(target_os = "macos") { 1 } else { 2 };
+    assert!(wait_until(Duration::from_secs(2), || a.fakes().sends() == want));
     let sent = sent_text(a.fakes());
+    if cfg!(target_os = "macos") {
+        assert!(sent.contains("2 sessions need you"), "{sent}");
+    }
     let lines: Vec<&str> = sent.lines().collect();
     assert_eq!(
         lines.iter().filter(|l| l.contains("s-a")).count(),
@@ -338,7 +353,7 @@ fn kill_falls_back_without_losing_a_ping() {
         dispatch(a.fakes(), at, &["check", "s-b", &st, "notify", "1"]),
         Some(0)
     );
-    assert_eq!(a.fakes().sends(), 2, "{}", sent_text(a.fakes()));
+    assert_eq!(a.fakes().sends(), want, "{}", sent_text(a.fakes()));
 }
 
 #[test]

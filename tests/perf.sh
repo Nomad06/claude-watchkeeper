@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Budget check for the native hook (p50 <= 10 ms, max RSS <= 5 MiB), `status --tmux`
 # (warm cache, p50 <= 50 ms), the binary (<= 8 MiB) and the idle agent (RSS <= 10 MiB,
-# CPU <= 0.02 s over 10 s).
+# CPU <= 0.02 s over 10 s), also in Slack app mode with a Socket Mode connection up
+# to a fake Slack on loopback.
 # The hook rows measure the binary alone: WATCHKEEPER_SCRIPTS is unset, so the hook
 # never starts dispatch.sh (bash, outside the hook budget). With an agent running,
 # the poke (the handoff on agent.sock) is part of the budget. With a hung agent
@@ -43,6 +44,7 @@ TIME=/usr/bin/time
 # exit the agent is continued (it may be stopped), killed and reaped, and every
 # temp folder is removed.
 agent_pid=""
+slack_pid=""
 DATA_DIRS=""
 T=""
 cleanup() {
@@ -51,6 +53,11 @@ cleanup() {
     kill -KILL "$agent_pid" 2>/dev/null
     wait "$agent_pid" 2>/dev/null
     agent_pid=""
+  fi
+  if [ -n "$slack_pid" ]; then
+    kill -KILL "$slack_pid" 2>/dev/null
+    wait "$slack_pid" 2>/dev/null
+    slack_pid=""
   fi
   for d in $DATA_DIRS; do rm -rf "$d"; done
   DATA_DIRS=""
@@ -354,6 +361,95 @@ printf 'perf: agent idle RSS %s B, CPU %s s over 10 s\n' "$idle_rss" "$idle_cpu"
 [ "$idle_rss" -gt "$MAX_IDLE_RSS" ] && { echo "perf: FAIL agent idle RSS over budget ($MAX_IDLE_RSS B)"; bad=1; }
 over "$idle_cpu" "$MAX_IDLE_CPU" && { echo "perf: FAIL agent idle CPU over budget ($MAX_IDLE_CPU s)"; bad=1; }
 stop_agent
+
+# agent idle, Slack app mode (M8): a fake Slack on loopback answers
+# apps.connections.open, upgrades one Socket Mode connection, says hello and then
+# holds it open. The agent must sleep with that connection up, under the same
+# budgets, and must not reconnect. Plain ws:// on loopback: the TLS state of a
+# real wss:// connection is not in this row.
+new_data
+SA=$D
+mkdir -p "$SA/state" "$SA/secrets"
+printf 'notify=slack\nslack_mode=app\n' >"$SA/config"
+printf '0\n' >"$SA/state/agent_since"
+(
+  umask 077
+  printf 'xoxb-perf-000000\n' >"$SA/secrets/slack-bot-token"
+  printf 'xapp-perf-000000\n' >"$SA/secrets/slack-app-token"
+  printf 'C0PERF0001\n' >"$SA/secrets/slack-channel"
+)
+rm -f "$T/slack.port" "$T/slack.ws"
+perl -MIO::Socket::INET -MDigest::SHA=sha1 -MMIME::Base64 -e '
+  my ($portf, $wsf) = @ARGV;
+  my $l = IO::Socket::INET->new(LocalAddr => "127.0.0.1", LocalPort => 0, Listen => 8, ReuseAddr => 1) or exit 1;
+  my $port = $l->sockport;
+  open(my $pf, ">", "$portf.new") or exit 1;
+  print $pf "$port\n";
+  close $pf;
+  rename "$portf.new", $portf;
+  while (my $c = $l->accept) {
+    my $h = "";
+    while ($h !~ /\r\n\r\n/) { my $n = sysread($c, my $b, 4096); last unless $n; $h .= $b; }
+    if ($h =~ /^POST /) {
+      my ($len) = $h =~ /Content-Length:\s*(\d+)/i;
+      my (undef, $body) = split /\r\n\r\n/, $h, 2;
+      $body = "" unless defined $body;
+      while (length($body) < ($len || 0)) { my $n = sysread($c, my $b, 4096); last unless $n; $body .= $b; }
+      my $r = "{\"ok\":true,\"url\":\"ws://127.0.0.1:$port/ws\"}";
+      syswrite $c, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " . length($r) . "\r\nConnection: close\r\n\r\n$r";
+      close $c;
+      next;
+    }
+    my ($key) = $h =~ /Sec-WebSocket-Key:\s*(\S+)/i;
+    unless (defined $key) { close $c; next; }
+    my $acc = encode_base64(sha1($key . "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"), "");
+    my $hello = "{\"type\":\"hello\",\"num_connections\":1}";
+    syswrite $c, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $acc\r\n\r\n" . chr(0x81) . chr(length $hello) . $hello;
+    open(my $wf, ">>", $wsf) or exit 1;
+    print $wf "hello\n";
+    close $wf;
+    1 while sysread($c, my $b, 4096);
+    close $c;
+  }
+' "$T/slack.port" "$T/slack.ws" &
+slack_pid=$!
+i=0
+until [ -s "$T/slack.port" ]; do
+  i=$((i + 1))
+  [ "$i" -le 50 ] || die "the fake Slack did not start"
+  sleep 0.1
+done
+SLACK_BASE="http://127.0.0.1:$(cat "$T/slack.port")/api"
+(PATH="$AB:/usr/bin:/bin"; WATCHKEEPER_SLACK_API_BASE="$SLACK_BASE"; guard_fakes "$AB") || die "guard failed for the app-mode agent"
+PATH="$AB:/usr/bin:/bin" WATCHKEEPER_DIR="$SA" WATCHKEEPER_SLACK_API_BASE="$SLACK_BASE" "$BIN" agent </dev/null >/dev/null 2>"$T/agent.err" &
+agent_pid=$!
+wait_agent "$SA"
+i=0
+until [ -s "$T/slack.ws" ]; do
+  i=$((i + 1))
+  [ "$i" -le 100 ] || die "the app-mode agent opened no Socket Mode connection within 10 s"
+  sleep 0.1
+done
+sleep 2
+app_kb=$(ps -o rss= -p "$agent_pid" | tr -d ' ')
+c1=$(cpu_ticks)
+sleep 10
+c2=$(cpu_ticks)
+kill -0 "$agent_pid" 2>/dev/null || die "the app-mode agent died"
+for v in "$app_kb" "$c1" "$c2"; do
+  case "$v" in ''|*[!0-9]*) die "could not read the app-mode agent's RSS or CPU time: $v" ;; esac
+done
+app_rss=$((app_kb * 1024))
+app_cpu=$(perl -e 'printf "%.2f", ($ARGV[1] - $ARGV[0]) / $ARGV[2]' "$c1" "$c2" "$CPU_HZ")
+app_conns=$(wc -l <"$T/slack.ws" | tr -d ' ')
+printf 'perf: agent idle, Slack app mode RSS %s B, CPU %s s over 10 s, %s connection(s)\n' "$app_rss" "$app_cpu" "$app_conns"
+[ "$app_rss" -gt "$MAX_IDLE_RSS" ] && { echo "perf: FAIL agent idle (Slack app mode) RSS over budget ($MAX_IDLE_RSS B)"; bad=1; }
+over "$app_cpu" "$MAX_IDLE_CPU" && { echo "perf: FAIL agent idle (Slack app mode) CPU over budget ($MAX_IDLE_CPU s)"; bad=1; }
+[ "$app_conns" = 1 ] || { echo "perf: FAIL the app-mode agent reconnected ($app_conns connections)"; bad=1; }
+stop_agent
+kill -KILL "$slack_pid" 2>/dev/null
+wait "$slack_pid" 2>/dev/null
+slack_pid=""
 
 # TUI 164x34 one-shot frame RSS budget (<= 20 MiB).
 RSS_RUNS_SAVE=$RSS_RUNS

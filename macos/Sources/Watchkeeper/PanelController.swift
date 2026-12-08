@@ -13,6 +13,9 @@ private final class KeyHandlingPanel: NSPanel {
 final class PanelController: NSObject, NSWindowDelegate {
     private let model: AppModel
     private var panel: KeyHandlingPanel?
+    private var hosting: FittingHostingView<PanelView>?
+    private var maxPanelHeight: CGFloat = 600
+    private var refitPending = false
     private var globalClickMonitor: Any?
     private var localKeyMonitor: Any?
     var onVisibilityChanged: ((Bool) -> Void)?
@@ -37,30 +40,51 @@ final class PanelController: NSObject, NSWindowDelegate {
     func open(anchoredTo button: NSStatusBarButton?) {
         let screen = button?.window?.screen ?? NSScreen.main ?? NSScreen.screens.first
         let visibleFrame = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
-        let maxPanelHeight = floor(visibleFrame.height * 0.80)
-        let maxListHeight = max(240, maxPanelHeight - 140)
+        // Native plan Part A item 6: at most 80 % of the screen; the list scrolls, the header
+        // and footer stay.
+        maxPanelHeight = floor(visibleFrame.height * 0.80)
+        let maxListHeight = max(160, maxPanelHeight - 220)
 
         let p = ensurePanel()
-        let rootView = PanelView(model: model, maxListHeight: maxListHeight)
-        let hosting = NSHostingView(rootView: rootView)
-        hosting.translatesAutoresizingMaskIntoConstraints = true
-        let fitting = hosting.fittingSize
-        let width = Tokens.Sizes.popoverWidth
-        let height = min(maxPanelHeight, max(220, fitting.height))
-
-        hosting.frame = NSRect(x: 0, y: 0, width: width, height: height)
+        ControlFocus.shared.reset()
+        let hosting = FittingHostingView(rootView: PanelView(model: model, maxListHeight: maxListHeight))
+        hosting.onSizeChange = { [weak self] in self?.scheduleRefit() }
         p.contentView = hosting
+        self.hosting = hosting
 
-        let origin = panelOrigin(size: NSSize(width: width, height: height), button: button, visibleFrame: visibleFrame)
-        p.setFrame(NSRect(origin: origin, size: NSSize(width: width, height: height)), display: true)
+        let size = fittingSize()
+        let origin = panelOrigin(size: size, button: button, visibleFrame: visibleFrame)
+        p.setFrame(NSRect(origin: origin, size: size), display: true)
         p.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: false)
         installMonitors()
         onVisibilityChanged?(true)
     }
 
+    private func fittingSize() -> NSSize {
+        let fit = hosting?.fittingSize ?? .zero
+        return NSSize(width: Tokens.Sizes.popoverWidth, height: min(maxPanelHeight, max(120, ceil(fit.height))))
+    }
+
+    /// The content changed height (another route, a new card): keep the top edge under the
+    /// menu bar and grow or shrink downwards.
+    private func scheduleRefit() {
+        guard !refitPending else { return }
+        refitPending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.refitPending = false
+            guard let panel = self.panel, panel.isVisible else { return }
+            let size = self.fittingSize()
+            guard abs(size.height - panel.frame.height) >= 1 else { return }
+            let top = panel.frame.maxY
+            panel.setFrame(NSRect(x: panel.frame.minX, y: top - size.height, width: size.width, height: size.height), display: true)
+        }
+    }
+
     func close() {
         removeMonitors()
+        ControlFocus.shared.reset()
         guard let panel, panel.isVisible else {
             self.panel?.contentView = nil
             onVisibilityChanged?(false)
@@ -69,6 +93,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.orderOut(nil)
         // Drop SwiftUI view hierarchy when closed so idle RSS stays low.
         panel.contentView = nil
+        hosting = nil
         onVisibilityChanged?(false)
     }
 
@@ -142,40 +167,34 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
 
     private func handleKeyDown(_ event: NSEvent) -> Bool {
-        // Don't hijack typing when focused inside a text field (e.g. logbook search).
-        let firstResponderIsText = (panel?.firstResponder as? NSTextView) != nil
-
-        switch event.keyCode {
-        case 53: // Escape
-            if case .detail = model.route {
-                model.switchTab(.sessions)
-                return true
-            }
-            if model.route == .logbook && model.searchOpen {
-                model.searchOpen = false
-                model.searchQuery = ""
-                model.searchResults = []
-                return true
-            }
+        // Don't take keys a text field needs (logbook search), nor Space and Return while a
+        // button has keyboard focus: they press that button.
+        let typing = (panel?.firstResponder as? NSTextView) != nil
+        guard let key = PanelKey.from(
+            keyCode: event.keyCode,
+            modifiers: event.modifierFlags,
+            characters: event.charactersIgnoringModifiers,
+            typing: typing,
+            controlFocused: ControlFocus.shared.any
+        ) else { return false }
+        switch model.handle(key) {
+        case .handled:
+            return true
+        case .ignored:
+            return false
+        case .closePanel:
             close()
             return true
-        case 126 where !firstResponderIsText: // Up arrow
-            model.moveSelection(delta: -1)
-            return true
-        case 125 where !firstResponderIsText: // Down arrow
-            model.moveSelection(delta: 1)
-            return true
-        case 36 where !firstResponderIsText, 76 where !firstResponderIsText: // Return / Enter
-            model.activateSelected()
-            return true
-        case 3 where event.modifierFlags.contains(.command): // Cmd+F
-            if model.route == .logbook {
-                model.searchOpen.toggle()
-                return true
-            }
-            return false
-        default:
-            return false
         }
+    }
+}
+
+/// A hosting view that reports when its SwiftUI content changes size.
+final class FittingHostingView<Content: View>: NSHostingView<Content> {
+    var onSizeChange: (() -> Void)?
+
+    override func invalidateIntrinsicContentSize() {
+        super.invalidateIntrinsicContentSize()
+        onSizeChange?()
     }
 }

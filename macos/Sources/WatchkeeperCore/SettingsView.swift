@@ -10,7 +10,7 @@ public struct SettingsView: View {
     @State private var editingRuleIndex: Int?
     @State private var ruleFolder = ""
     @State private var ruleWhen = "now"
-    @State private var ruleDesktop = true
+    @State private var ruleDesktop = false
     @State private var ruleSlack = false
 
     public init(
@@ -38,7 +38,7 @@ public struct SettingsView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Tokens.Colors.popover)
         }
-        .frame(width: 960)
+        .frame(width: 1040)
         .frame(minHeight: 700)
         .background(Tokens.Colors.popover)
         .preferredColorScheme(.dark)
@@ -55,10 +55,20 @@ public struct SettingsView: View {
                     }
                 } label: {
                     HStack(spacing: 9) {
-                        Image(systemName: sec.systemImage)
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundColor(active ? Tokens.Colors.accent : Tokens.Colors.textSecondary)
-                            .frame(width: 18)
+                        Group {
+                            if let glyph = sec.glyph {
+                                SettingsGlyphView(
+                                    glyph: glyph,
+                                    size: 15,
+                                    color: active ? Tokens.Colors.accent : Tokens.Colors.textSecondary
+                                )
+                            } else {
+                                Image(systemName: sec.systemImage)
+                                    .font(.system(size: 13.5, weight: .medium))
+                                    .foregroundColor(active ? Tokens.Colors.accent : Tokens.Colors.textSecondary)
+                            }
+                        }
+                        .frame(width: 18)
                         Text(sec.title)
                             .font(.system(size: Tokens.TypeScale.body, weight: active ? .semibold : .regular))
                             .foregroundColor(active ? Tokens.Colors.text : Tokens.Colors.textSecondary)
@@ -176,7 +186,7 @@ public struct SettingsView: View {
                 .foregroundColor(Tokens.Colors.text)
 
             HStack(spacing: 12) {
-                iconBox("macwindow")
+                iconBox(glyph: .display)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Mac notifications")
                         .font(.system(size: Tokens.TypeScale.body, weight: .semibold))
@@ -187,14 +197,15 @@ public struct SettingsView: View {
                 }
                 Spacer()
                 soundMenu
-                WKActionButton("Send test", kind: .secondary, height: Tokens.Sizes.buttonHeightSm) {
+                SettingsButton("Send test", kind: .secondary, height: Tokens.Sizes.buttonHeightSm) {
                     Task { await settings.sendTest(channel: "desktop") }
                 }
                 WKPillToggle(isOn: settings.desktopEnabled, label: "Mac notifications") { next in
                     settings.desktopEnabled = next
-                    Task { await settings.saveNotifyChannels() }
+                    Task { await settings.saveNotifyChannels(changed: "desktop") }
                 }
             }
+            fieldError("notify.desktop", "notify_sound", "test_desktop")
 
             Divider().overlay(Tokens.Colors.divider)
 
@@ -207,38 +218,54 @@ public struct SettingsView: View {
                     slackStatusLine
                 }
                 Spacer()
-                WKActionButton("Change channel…", kind: .ghost, height: Tokens.Sizes.buttonHeightSm) {
-                    settings.statusNotice = "Run `install.sh --notifications` in Terminal to update the Slack link"
-                }
-                WKActionButton("Send test", kind: .secondary, height: Tokens.Sizes.buttonHeightSm) {
+                // "Change channel…" comes with Slack app mode (M8); until
+                // then the link changes only through install.sh (rule 3).
+                SettingsButton("Send test", kind: .secondary, height: Tokens.Sizes.buttonHeightSm) {
                     Task { await settings.sendTest(channel: "slack") }
                 }
                 WKPillToggle(isOn: settings.slackEnabled, label: "Slack") { next in
                     settings.slackEnabled = next
-                    Task { await settings.saveNotifyChannels() }
+                    Task { await settings.saveNotifyChannels(changed: "slack") }
                 }
+            }
+            fieldError("notify.slack", "test_slack")
+        }
+    }
+
+    /// A refused value, in words, next to its control (settings.md §5).
+    @ViewBuilder
+    private func fieldError(_ keys: String...) -> some View {
+        if let msg = keys.compactMap({ settings.fieldErrors[$0] }).first {
+            HStack(alignment: .top, spacing: 6) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11))
+                    .foregroundColor(Tokens.Colors.stateBlocked)
+                Text(msg)
+                    .font(.system(size: Tokens.TypeScale.meta, weight: .medium))
+                    .foregroundColor(Tokens.Colors.dangerControlText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
     @Environment(\.watchkeeperIsSnapshot) private var isSnapshot
 
+    /// The sound pill's words, as n1 writes them.
+    static func soundPill(_ sound: String) -> String {
+        "Sound: \(sound) ▾"
+    }
+
     @ViewBuilder
     private var soundMenu: some View {
-        let label = HStack(spacing: 4) {
-            Text("Sound: \(settings.notifySound)")
-                .font(.system(size: Tokens.TypeScale.bodySmall))
-                .foregroundColor(Tokens.Colors.text)
-            Image(systemName: "chevron.down")
-                .font(.system(size: 10))
-                .foregroundColor(Tokens.Colors.textMuted)
-        }
-        .padding(.horizontal, 10)
-        .frame(height: Tokens.Sizes.buttonHeightSm)
-        .overlay(
-            RoundedRectangle(cornerRadius: Tokens.Radii.button)
-                .stroke(Tokens.Colors.border, lineWidth: 1)
-        )
+        let label = Text(Self.soundPill(settings.notifySound))
+            .font(.system(size: Tokens.TypeScale.bodySmall))
+            .foregroundColor(Tokens.Colors.text)
+            .padding(.horizontal, 10)
+            .frame(height: Tokens.Sizes.buttonHeightSm)
+            .overlay(
+                RoundedRectangle(cornerRadius: Tokens.Radii.button)
+                    .stroke(Tokens.Colors.border, lineWidth: 1)
+            )
 
         if isSnapshot {
             label
@@ -301,6 +328,7 @@ public struct SettingsView: View {
                 settings.notifyDone = next
                 Task { await settings.setSetting("notify_done", next ? "1" : "0") }
             }
+            fieldError("notify_on", "notify_done")
         }
     }
 
@@ -362,6 +390,7 @@ public struct SettingsView: View {
                 .font(.system(size: Tokens.TypeScale.meta))
                 .foregroundColor(Tokens.Colors.textDim)
                 .fixedSize(horizontal: false, vertical: true)
+            fieldError("quiet_hours", "quiet_all_day")
         }
     }
 
@@ -461,6 +490,7 @@ public struct SettingsView: View {
                 }
                 .buttonStyle(.plain)
             }
+            fieldError("notify_steps")
         }
     }
 
@@ -486,36 +516,33 @@ public struct SettingsView: View {
 
             HStack(spacing: 6) {
                 miniStepButton("−") {
-                    settings.steps[idx].minutes = max(1, step.minutes - 5)
-                    Task { await settings.saveSteps() }
+                    Task { await settings.setStepMinutes(id: step.id, to: step.minutes - 5) }
                 }
                 Text("\(step.minutes) min")
                     .font(.system(size: Tokens.TypeScale.body, weight: .semibold).monospacedDigit())
                     .foregroundColor(Tokens.Colors.text)
                     .frame(minWidth: 50)
                 miniStepButton("+") {
-                    settings.steps[idx].minutes = min(600, step.minutes + 5)
-                    Task { await settings.saveSteps() }
+                    Task { await settings.setStepMinutes(id: step.id, to: step.minutes + 5) }
                 }
             }
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 4) {
-                    stepChip("Mac", active: step.desktop) {
-                        settings.steps[idx].desktop.toggle()
-                        Task { await settings.saveSteps() }
-                    }
-                    stepChip("Slack", active: step.slack) {
-                        settings.steps[idx].slack.toggle()
-                        Task { await settings.saveSteps() }
-                    }
+            // No "Through Focus" chip: Time Sensitive banners need an
+            // entitlement only a Developer ID build has (rule 3). A flag
+            // already stored is shown as it is, not offered.
+            HStack(spacing: 4) {
+                stepChip("Mac", active: step.desktop) {
+                    Task { await settings.toggleStepChannel(id: step.id, slack: false) }
                 }
-                if idx == total - 1 {
-                    stepChip("Through Focus", active: step.focus) {
-                        settings.steps[idx].focus.toggle()
-                        Task { await settings.saveSteps() }
-                    }
+                stepChip("Slack", active: step.slack) {
+                    Task { await settings.toggleStepChannel(id: step.id, slack: true) }
                 }
+            }
+            if step.focus {
+                Text(SettingsWords.focusStored)
+                    .font(.system(size: Tokens.TypeScale.meta))
+                    .foregroundColor(Tokens.Colors.textDim)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(10)
@@ -570,16 +597,14 @@ public struct SettingsView: View {
                     .foregroundColor(Tokens.Colors.text)
                 Spacer()
                 miniStepButton("−") {
-                    settings.dailyMax = max(1, settings.dailyMax - 1)
-                    Task { await settings.setSetting("notify_daily_max", "\(settings.dailyMax)") }
+                    Task { await settings.stepDailyMax(by: -1) }
                 }
                 Text("\(settings.dailyMax)")
                     .font(.system(size: Tokens.TypeScale.body, weight: .semibold).monospacedDigit())
                     .foregroundColor(Tokens.Colors.text)
                     .frame(minWidth: 28)
                 miniStepButton("+") {
-                    settings.dailyMax = min(200, settings.dailyMax + 1)
-                    Task { await settings.setSetting("notify_daily_max", "\(settings.dailyMax)") }
+                    Task { await settings.stepDailyMax(by: 1) }
                 }
                 Text("\(settings.signals.sentToday) sent today")
                     .font(.system(size: Tokens.TypeScale.meta))
@@ -603,6 +628,7 @@ public struct SettingsView: View {
                     .font(.system(size: Tokens.TypeScale.meta))
                     .foregroundColor(Tokens.Colors.textDim)
             }
+            fieldError("notify_daily_max", "notify_detail")
         }
     }
 
@@ -638,7 +664,7 @@ public struct SettingsView: View {
                         .padding(.vertical, 2)
                         .background(Tokens.Colors.pausedSurface)
                         .cornerRadius(Tokens.Radii.menuHighlight)
-                    Text(describeRule(rule))
+                    Text(settings.describe(rule))
                         .font(.system(size: Tokens.TypeScale.bodySmall))
                         .foregroundColor(Tokens.Colors.textSecondary)
                         .lineLimit(2)
@@ -648,8 +674,8 @@ public struct SettingsView: View {
                         editingRuleIndex = idx
                         ruleFolder = rule.folder
                         ruleWhen = rule.when
-                        ruleDesktop = rule.channels.isEmpty || rule.channels.contains("desktop")
-                        ruleSlack = rule.channels.contains("slack")
+                        ruleDesktop = rule.channels?.contains("desktop") ?? false
+                        ruleSlack = rule.channels?.contains("slack") ?? false
                         addingRule = true
                     }
                     .buttonStyle(.plain)
@@ -673,7 +699,7 @@ public struct SettingsView: View {
                     editingRuleIndex = nil
                     ruleFolder = ""
                     ruleWhen = "now"
-                    ruleDesktop = true
+                    ruleDesktop = false
                     ruleSlack = false
                     addingRule = true
                 } label: {
@@ -689,6 +715,7 @@ public struct SettingsView: View {
                 }
                 .buttonStyle(.plain)
             }
+            fieldError("rules")
         }
     }
 
@@ -709,10 +736,15 @@ public struct SettingsView: View {
                 HStack(spacing: 6) {
                     stepChip("Mac", active: ruleDesktop) { ruleDesktop.toggle() }
                     stepChip("Slack", active: ruleSlack) { ruleSlack.toggle() }
+                    if !ruleDesktop && !ruleSlack {
+                        Text("Uses the Send to channels")
+                            .font(.system(size: Tokens.TypeScale.meta))
+                            .foregroundColor(Tokens.Colors.textDim)
+                    }
                 }
             }
             HStack(spacing: 8) {
-                WKActionButton("Save rule", kind: .accent, height: Tokens.Sizes.buttonHeightXs) {
+                SettingsButton("Save rule", kind: .accent, height: Tokens.Sizes.buttonHeightXs) {
                     let cleanFolder = ruleFolder.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !cleanFolder.isEmpty else { return }
                     var chs: [String] = []
@@ -720,7 +752,8 @@ public struct SettingsView: View {
                         if ruleDesktop { chs.append("desktop") }
                         if ruleSlack { chs.append("slack") }
                     }
-                    let newRule = FolderRule(folder: cleanFolder, when: ruleWhen, channels: chs)
+                    // No channel picked: the rule keeps none of its own (uses `notify`).
+                    let newRule = FolderRule(folder: cleanFolder, when: ruleWhen, channels: chs.isEmpty ? nil : chs)
                     var next = settings.rules
                     if let idx = editingRuleIndex, idx < next.count {
                         next[idx] = newRule
@@ -731,14 +764,14 @@ public struct SettingsView: View {
                     Task { await settings.saveRules(next) }
                 }
                 if let idx = editingRuleIndex, idx < settings.rules.count {
-                    WKActionButton("Delete", kind: .danger, height: Tokens.Sizes.buttonHeightXs) {
+                    SettingsButton("Delete", kind: .danger, height: Tokens.Sizes.buttonHeightXs) {
                         var next = settings.rules
                         next.remove(at: idx)
                         addingRule = false
                         Task { await settings.saveRules(next) }
                     }
                 }
-                WKActionButton("Cancel", kind: .ghost, height: Tokens.Sizes.buttonHeightXs) {
+                SettingsButton("Cancel", kind: .ghost, height: Tokens.Sizes.buttonHeightXs) {
                     addingRule = false
                 }
             }
@@ -748,19 +781,9 @@ public struct SettingsView: View {
         .cornerRadius(Tokens.Radii.pill)
     }
 
-    private func describeRule(_ rule: FolderRule) -> String {
-        if rule.when == "never" {
-            return "Never ping, menu only"
-        }
-        let chWords = rule.channels.isEmpty
-            ? "Mac"
-            : rule.channels.map(Format.channelWord).joined(separator: " and ")
-        return "Ping right away, \(chWords)"
-    }
-
     private var previewCard: some View {
         let preview = settings.previewBanner
-        let minimal = settings.detailMode == "minimal"
+        let slack = settings.slackPreview
         return SettingsCard {
             Text("Preview")
                 .font(.system(size: Tokens.TypeScale.popoverTitle, weight: .semibold))
@@ -781,7 +804,7 @@ public struct SettingsView: View {
                             Text("now")
                                 .font(.system(size: 11.5))
                         }
-                        .foregroundColor(Color(hex: 0x6B6455))
+                        .foregroundColor(Tokens.Notification.bannerLightMeta)
 
                         Text(preview.title)
                             .font(.system(size: 13.5, weight: .semibold))
@@ -794,11 +817,12 @@ public struct SettingsView: View {
                         Text(preview.body)
                             .font(.system(size: Tokens.TypeScale.body))
                             .foregroundColor(Tokens.Notification.bannerLightBody)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color(hex: 0xF3F2EF))
+                .background(Tokens.Notification.bannerLightBackground)
                 .cornerRadius(Tokens.Radii.large)
 
                 HStack(alignment: .top, spacing: 10) {
@@ -816,21 +840,18 @@ public struct SettingsView: View {
                                 .font(.system(size: 10, weight: .semibold))
                                 .foregroundColor(Tokens.Notification.bannerLightBody)
                                 .padding(.horizontal, 4)
-                                .background(Color(hex: 0xECEAE5))
+                                .background(Tokens.Notification.bannerLightButton)
                                 .cornerRadius(3)
-                            Text("14:30")
+                            Text(slack.time)
                                 .font(.system(size: 12))
-                                .foregroundColor(Color(hex: 0x6B6455))
+                                .foregroundColor(Tokens.Notification.bannerLightMeta)
                         }
-                        Text(
-                            minimal
-                                ? "✋ docs — needs you, waiting 10m"
-                                : "✋ docs · update API reference — needs you, waiting 10m"
-                        )
-                        .font(.system(size: 13.5))
-                        .foregroundColor(Tokens.Notification.bannerLightTitle)
-                        if !minimal {
-                            Text("Next: approve the new endpoint table")
+                        (Text("\(slack.emoji) ") + Text(slack.folder).bold() + Text(slack.tail))
+                            .font(.system(size: 13.5))
+                            .foregroundColor(Tokens.Notification.bannerLightTitle)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let next = slack.next {
+                            Text(next)
                                 .font(.system(size: 13.5))
                                 .foregroundColor(Tokens.Notification.bannerLightTitle)
                         }
@@ -876,6 +897,7 @@ public struct SettingsView: View {
                         Task { await settings.setSetting("stale_minutes", "\(settings.staleMinutes)") }
                     }
                 }
+                fieldError("stale_minutes")
             }
 
             SettingsCard {
@@ -956,6 +978,7 @@ public struct SettingsView: View {
                         Task { await settings.setSetting("logbook_summary", "ai") }
                     }
                 }
+                fieldError("logbook_after", "logbook_days", "logbook_summary")
             }
         }
     }
@@ -982,6 +1005,7 @@ public struct SettingsView: View {
                         Task { await settings.setSetting("enforce_footer", next ? "1" : "0") }
                     }
                 }
+                fieldError("enforce_footer")
             }
         }
     }
@@ -993,7 +1017,7 @@ public struct SettingsView: View {
                     .font(.system(size: Tokens.TypeScale.settingsTitle, weight: .semibold))
                     .foregroundColor(Tokens.Colors.text)
                 Spacer()
-                WKActionButton("Run checks", systemImage: "arrow.clockwise", kind: .secondary) {
+                SettingsButton("Run checks", systemImage: "arrow.clockwise", kind: .secondary) {
                     Task { await settings.runDoctor() }
                 }
             }
@@ -1018,8 +1042,8 @@ public struct SettingsView: View {
                             }
                             Spacer()
                             if let fix = chk.fixCommand, !fix.isEmpty {
-                                WKActionButton("Copy fix", kind: .secondary, height: Tokens.Sizes.buttonHeightXs) {
-                                    appModel.copyText(fix, feedback: "Copied: \(fix)")
+                                SettingsButton("Copy fix", kind: .secondary, height: Tokens.Sizes.buttonHeightXs) {
+                                    appModel.copyCommand(fix)
                                 }
                             }
                         }
@@ -1041,6 +1065,75 @@ public struct SettingsView: View {
                     .font(.system(size: 14, weight: .medium))
                     .foregroundColor(Tokens.Colors.text)
             )
+    }
+
+    private func iconBox(glyph: SettingsGlyph) -> some View {
+        RoundedRectangle(cornerRadius: Tokens.Radii.pill)
+            .fill(Tokens.Colors.pausedSurface)
+            .frame(width: 32, height: 32)
+            .overlay(SettingsGlyphView(glyph: glyph, size: 16, color: Tokens.Colors.text))
+    }
+}
+
+/// A settings line icon: the design's path, stroke 2 of 24, round ends.
+struct SettingsGlyphView: View {
+    let glyph: SettingsGlyph
+    let size: CGFloat
+    let color: Color
+
+    var body: some View {
+        SettingsGlyphShape(glyph: glyph)
+            .stroke(color, style: StrokeStyle(lineWidth: 2 * size / 24, lineCap: .round, lineJoin: .round))
+            .frame(width: size, height: size)
+    }
+}
+
+/// The n1 design's SVG paths (24-unit view box) for the settings icons.
+struct SettingsGlyphShape: Shape {
+    let glyph: SettingsGlyph
+
+    func path(in rect: CGRect) -> Path {
+        let u = min(rect.width, rect.height) / 24
+        let x0 = rect.midX - 12 * u
+        let y0 = rect.midY - 12 * u
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x0 + x * u, y: y0 + y * u) }
+        var path = Path()
+        func line(_ a: CGPoint, _ b: CGPoint) {
+            path.move(to: a)
+            path.addLine(to: b)
+        }
+        switch glyph {
+        case .general:
+            // M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6
+            line(p(4, 21), p(4, 14)); line(p(4, 10), p(4, 3))
+            line(p(12, 21), p(12, 12)); line(p(12, 8), p(12, 3))
+            line(p(20, 21), p(20, 16)); line(p(20, 12), p(20, 3))
+            line(p(1, 14), p(7, 14)); line(p(9, 8), p(15, 8)); line(p(17, 16), p(23, 16))
+        case .logbook:
+            // M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z M9 9h6M9 13h6
+            path.move(to: p(5, 4))
+            path.addLine(to: p(16, 4))
+            path.addArc(tangent1End: p(19, 4), tangent2End: p(19, 7), radius: 3 * u)
+            path.addLine(to: p(19, 20))
+            path.addLine(to: p(8, 20))
+            path.addArc(tangent1End: p(5, 20), tangent2End: p(5, 17), radius: 3 * u)
+            path.closeSubpath()
+            line(p(9, 9), p(15, 9)); line(p(9, 13), p(15, 13))
+        case .statusLine:
+            // m5 8 4 4-4 4M12 16h7
+            path.move(to: p(5, 8))
+            path.addLine(to: p(9, 12))
+            path.addLine(to: p(5, 16))
+            line(p(12, 16), p(19, 16))
+        case .display:
+            // rect x=2 y=4 w=20 h=13 rx=2; M8 21h8M12 17v4
+            path.addRoundedRect(
+                in: CGRect(origin: p(2, 4), size: CGSize(width: 20 * u, height: 13 * u)),
+                cornerSize: CGSize(width: 2 * u, height: 2 * u)
+            )
+            line(p(8, 21), p(16, 21)); line(p(12, 17), p(12, 21))
+        }
+        return path
     }
 }
 
@@ -1136,5 +1229,107 @@ private struct WKCheckRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// A button of the settings window (`n1`): amber, outlined, danger or ghost, with a 2 pt
+/// accent focus ring. The panel's buttons use `WKButtonStyle`.
+struct SettingsButton: View {
+    enum Kind {
+        case accent
+        case secondary
+        case danger
+        case ghost
+    }
+
+    let title: String
+    let systemImage: String?
+    let kind: Kind
+    let height: CGFloat
+    let action: () -> Void
+
+    @State private var isHovered = false
+    @FocusState private var isFocused: Bool
+
+    init(
+        _ title: String,
+        systemImage: String? = nil,
+        kind: Kind = .secondary,
+        height: CGFloat = Tokens.Sizes.buttonHeightSm,
+        action: @escaping () -> Void
+    ) {
+        self.title = title
+        self.systemImage = systemImage
+        self.kind = kind
+        self.height = height
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: Tokens.TypeScale.meta, weight: .medium))
+                }
+                Text(title)
+                    .font(.system(size: Tokens.TypeScale.bodySmall, weight: .semibold))
+                    .lineLimit(1)
+            }
+            .foregroundColor(foregroundColor)
+            .padding(.horizontal, 10)
+            .frame(height: height)
+            .background(backgroundColor)
+            .cornerRadius(Tokens.Radii.button)
+            .overlay(
+                RoundedRectangle(cornerRadius: Tokens.Radii.button)
+                    .stroke(borderColor, lineWidth: 1)
+            )
+        }
+        .buttonStyle(PressedStyle())
+        .focusable()
+        .focused($isFocused)
+        .overlay(
+            RoundedRectangle(cornerRadius: Tokens.Radii.button)
+                .stroke(Tokens.Colors.accent, lineWidth: isFocused ? 2 : 0)
+        )
+        .onHover { isHovered = $0 }
+    }
+
+    private var foregroundColor: Color {
+        switch kind {
+        case .accent: Tokens.Colors.onAccent
+        case .secondary, .ghost: Tokens.Colors.text
+        case .danger: Tokens.Colors.dangerControlText
+        }
+    }
+
+    private var backgroundColor: Color {
+        switch kind {
+        case .accent:
+            isHovered ? Tokens.Colors.accent.opacity(0.9) : Tokens.Colors.accent
+        case .secondary:
+            isHovered ? Tokens.Colors.control : Tokens.Colors.rowSelected
+        case .danger:
+            isHovered ? Tokens.Colors.dangerControl.opacity(0.9) : Tokens.Colors.dangerControl
+        case .ghost:
+            isHovered ? Tokens.Colors.rowSelected : .clear
+        }
+    }
+
+    private var borderColor: Color {
+        switch kind {
+        case .accent, .ghost: .clear
+        case .secondary: Tokens.Colors.border
+        case .danger: Tokens.Colors.danger.opacity(0.5)
+        }
+    }
+
+    private struct PressedStyle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .background(configuration.isPressed ? Tokens.Colors.control.opacity(0.35) : Color.clear)
+                .cornerRadius(Tokens.Radii.button)
+        }
     }
 }

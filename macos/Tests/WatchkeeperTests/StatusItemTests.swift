@@ -1,6 +1,7 @@
 import XCTest
 @testable import WatchkeeperCore
 
+@MainActor
 final class StatusItemTests: XCTestCase {
     private let now: Int64 = 1_760_000_000
 
@@ -18,7 +19,7 @@ final class StatusItemTests: XCTestCase {
             cwd: "/tmp/proj",
             group: state.group,
             state: state,
-            reason: state.spokenWord,
+            reason: state == .needsYou ? "question" : "",
             mission: "work",
             since: since,
             stale: stale,
@@ -40,18 +41,18 @@ final class StatusItemTests: XCTestCase {
         )
         XCTAssertEqual(
             StatusItemPresentation.resolve(snapshot: unreachable, now: now, agentReachable: false),
-            .needsFixing(count: 1)
+            .needsFixing
         )
 
         // 1b. Problems in snapshot -> needsFixing beats paused/quiet
         let withProblem = Snapshot(
             sessions: [staleWaiting],
             signals: Signals(pausedUntil: now + 600),
-            problems: [Problem(id: "hook", severity: "error", title: "Hook missing", detail: "Run install")]
+            problems: [DesignFixtures.cannotList]
         )
         XCTAssertEqual(
             StatusItemPresentation.resolve(snapshot: withProblem, now: now, agentReachable: true),
-            .needsFixing(count: 1)
+            .needsFixing
         )
 
         // 2. Paused beats quiet & waiting
@@ -116,9 +117,53 @@ final class StatusItemTests: XCTestCase {
         )
     }
 
+    /// I3: warn and info problems never turn the icon red; the waiting pill stays.
+    func testInfoAndWarnProblemsDoNotTurnTheIconRed() {
+        let waiting = makeSession(sid: "s1", state: .needsYou, since: now - 60)
+        for p in [DesignFixtures.beforeInstall, DesignFixtures.slackRejected] {
+            let snap = Snapshot(sessions: [waiting], signals: .empty, problems: [p])
+            XCTAssertEqual(
+                StatusItemPresentation.resolve(snapshot: snap, now: now, agentReachable: true),
+                .waiting(count: 1, longestStaleWait: nil),
+                p.id
+            )
+        }
+        let both = Snapshot(sessions: [waiting], signals: .empty, problems: [DesignFixtures.beforeInstall, DesignFixtures.cannotList])
+        XCTAssertEqual(StatusItemPresentation.resolve(snapshot: both, now: now, agentReachable: true), .needsFixing)
+    }
+
+    /// Tokens `menu_bar.longest_wait.when`: the wait shows when the oldest waiting session is
+    /// stale, not when any is.
+    func testLongestWaitFollowsTheOldestWaitingSession() {
+        let oldFresh = makeSession(sid: "a", state: .needsYou, since: now - 40 * 60, stale: false)
+        let newStale = makeSession(sid: "b", state: .blocked, since: now - 20 * 60, stale: true)
+        let snap = Snapshot(sessions: [oldFresh, newStale], signals: .empty, problems: [])
+        XCTAssertEqual(StatusItemPresentation.resolve(snapshot: snap, now: now, agentReachable: true), .waiting(count: 2, longestStaleWait: nil))
+        let oldStale = makeSession(sid: "a", state: .needsYou, since: now - 41 * 60, stale: true)
+        let snap2 = Snapshot(sessions: [oldStale, newStale], signals: .empty, problems: [])
+        XCTAssertEqual(StatusItemPresentation.resolve(snapshot: snap2, now: now, agentReachable: true), .waiting(count: 2, longestStaleWait: "41m"))
+    }
+
+    /// RF-21 (plan §4 M4 "template anchor"): the anchor alone is a template image, so the menu
+    /// bar tints it; every state with a pill, badge, check, count, bell or moon keeps drawing the
+    /// anchor in the menu bar's label color next to its colored parts.
+    func testOnlyTheAnchorAloneIsATemplateImage() {
+        let cases: [StatusItemPresentation] = [
+            .clear, .open(count: 2), .waiting(count: 3, longestStaleWait: nil),
+            .waiting(count: 3, longestStaleWait: "41m"), .done(count: 2), .paused(waitingCount: 0),
+            .paused(waitingCount: 3), .quiet(waitingCount: 1), .needsFixing,
+        ]
+        for c in cases {
+            for mode in [MenuBarAppearance.light, .dark] {
+                let image = StatusItemRenderer.render(presentation: c, appearance: mode)
+                XCTAssertEqual(image.isTemplate, c == .clear, "\(c) \(mode)")
+            }
+        }
+    }
+
     func testRendersNonEmptyImagesForLightAndDark() {
         let cases: [StatusItemPresentation] = [
-            .needsFixing(count: 1),
+            .needsFixing,
             .paused(waitingCount: 2),
             .quiet(waitingCount: 0),
             .waiting(count: 2, longestStaleWait: "18m"),
