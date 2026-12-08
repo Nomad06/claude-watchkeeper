@@ -101,18 +101,17 @@ export PATH="$T/fakebin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 # ---------------------------------------------------------------- the test guard (ruling R2-1)
 # Every tool that could reach launchd, systemd, notifications, the Keychain, Claude Code, the
-# network, a terminal or the clipboard must be a fake in $T/fakebin, and so must uname, defaults
-# (the user's real SwiftBar settings), pkill and pgrep. Fails closed: nothing runs otherwise.
-# guard() repeats this before each case, so a case that swaps a fake must put one back.
+# network, a terminal, the clipboard, the user's SwiftBar settings (defaults) or their running
+# apps (pkill, pgrep) must be a fake in $T/fakebin (tests/guard.sh's list), and so must uname.
+# Fails closed: nothing runs otherwise. guard() below repeats it in os_case and right before
+# every installer or hook run, so a fake swapped or removed mid-case stops the run.
 guard_local_fakes() {
-  local name found
-  for name in uname defaults pkill pgrep; do
-    found=$(command -v "$name" 2>/dev/null || true)
-    case "$found" in
-      "$T/fakebin"/*) ;;
-      *) echo "guard: $name resolves to ${found:-nothing}, not a fake" >&2; exit 1 ;;
-    esac
-  done
+  local found
+  found=$(command -v uname 2>/dev/null || true)
+  case "$found" in
+    "$T/fakebin"/*) ;;
+    *) echo "guard: uname resolves to ${found:-nothing}, not a fake" >&2; exit 1 ;;
+  esac
 }
 terminal_fakes "$T/fakebin" "$T/calls"
 guard_fakes "$T/fakebin"
@@ -198,7 +197,24 @@ OUT=""; RC=0
 guard() {  # abort unless every path we delete lives under the temporary folder, and the fakes are still first
   case "$HOME" in "$T"/home) ;; *) echo "tests/install.sh: HOME escaped the temporary folder" >&2; exit 1 ;; esac
   case "$WATCHKEEPER_DIR" in "$T"/home/*) ;; *) echo "tests/install.sh: WATCHKEEPER_DIR escaped" >&2; exit 1 ;; esac
+  guard_fakes "$T/fakebin"
   guard_local_fakes
+}
+guard_with_path() {  # guard_with_path DIRS: guard, then every guarded tool again with DIRS first on PATH,
+  local name found  # as the run has them; a link to a fake (own_claude) counts as the fake
+  guard
+  for name in $GUARDED_TOOLS uname; do
+    found=$(PATH="$1:$PATH"; command -v "$name" 2>/dev/null || true)
+    case "$found" in
+      "$T/fakebin"/*) ;;
+      *)
+        case "$(readlink "$found" 2>/dev/null)" in
+          "$T/fakebin/$name") ;;
+          *) echo "guard: $name resolves to ${found:-nothing}, not a fake" >&2; exit 1 ;;
+        esac
+        ;;
+    esac
+  done
 }
 fresh() {  # an empty HOME whose config already has a notify setting, so no questions are asked
   guard
@@ -209,6 +225,7 @@ fresh() {  # an empty HOME whose config already has a notify setting, so no ques
 run_install() {  # run_install RELEASE_DIR [ARGS...]: installer output in $OUT, exit code in $RC
   local rel="$1"
   shift
+  guard
   OUT=$(WATCHKEEPER_RELEASE_URL="file://$rel" bash "$REPO_DIR/install.sh" --yes --no-menubar "$@" </dev/null 2>&1)
   RC=$?
 }
@@ -219,6 +236,7 @@ plant() {  # plant VERSION: a fake binary that reports VERSION, and our link to 
   ln -sfn "$WK/bin/watchkeeper" "$LINK"
 }
 start_hook() {  # SessionStart through the hook shim
+  guard
   printf '{"session_id":"s-1","cwd":"/tmp/demo-project","transcript_path":"/dev/null","hook_event_name":"SessionStart"}' \
     | CLAUDE_CODE_ENTRYPOINT=cli bash "$REPO_DIR/scripts/watchkeeper.sh" SessionStart >/dev/null 2>&1
 }
@@ -228,6 +246,7 @@ os_case() {  # os_case N OS: case N runs with `uname -s` saying OS; REAL=1 skips
     printf 'skip: case %s needs %s\n' "$1" "$2"
     return 1
   fi
+  guard
   export FAKE_UNAME_S="$2"
   return 0
 }
@@ -253,6 +272,7 @@ run_at() {  # run_at DATA_DIR RELEASE_DIR [ARGS...]: run_install with the data f
   shift 2
   mkdir -p "$wk"
   if [ ! -f "$wk/config" ]; then printf 'notify=desktop\n' > "$wk/config"; fi   # no questions
+  guard
   OUT=$(WATCHKEEPER_DIR="$wk" WATCHKEEPER_RELEASE_URL="file://$rel" bash "$REPO_DIR/install.sh" --yes --no-menubar "$@" </dev/null 2>&1)
   RC=$?
 }
@@ -273,6 +293,7 @@ yes_if() { if "$@" >/dev/null 2>&1; then echo yes; else echo no; fi; }
 run_path() {  # run_path DIRS [ARGS...]: run_install with DIRS first on PATH
   local dirs="$1"
   shift
+  guard_with_path "$dirs"
   OUT=$(PATH="$dirs:$PATH" WATCHKEEPER_RELEASE_URL="file://$REL" bash "$REPO_DIR/install.sh" --yes --no-menubar "$@" </dev/null 2>&1)
   RC=$?
 }
@@ -385,6 +406,7 @@ mkdir -p "$T/failbin"
 printf '#!/bin/sh\nexit 1\n' > "$T/failbin/mv"
 chmod 755 "$T/failbin/mv"
 mkdir -p "$T/tmpd"
+guard_with_path "$T/failbin"
 OUT=$(TMPDIR="$T/tmpd" PATH="$T/failbin:$PATH" WATCHKEEPER_RELEASE_URL="file://$REL" bash "$REPO_DIR/install.sh" --yes --no-menubar </dev/null 2>&1)
 RC=$?
 check "step fails: exit code" "$RC" "0"
@@ -658,6 +680,7 @@ XEOF5
     local wk="$1" rel="$2"
     mkdir -p "$wk"
     if [ ! -f "$wk/config" ]; then printf 'notify=desktop\n' > "$wk/config"; fi
+    guard
     OUT=$(WATCHKEEPER_NO_LAUNCH=1 WATCHKEEPER_DIR="$wk" WATCHKEEPER_RELEASE_URL="file://$rel" bash "$REPO_DIR/install.sh" --yes </dev/null 2>&1)
     RC=$?
   }
@@ -710,6 +733,7 @@ if os_case 25 Darwin; then
   reset_calls
   D25="$S/d25"
   rm -f "$T/fakebin/jq"
+  guard
   OUT=$(WATCHKEEPER_NO_LAUNCH=1 WATCHKEEPER_DIR="$D25" WATCHKEEPER_RELEASE_URL="file://$REL" WATCHKEEPER_JQ_DIRS="$T/nojq" /bin/bash "$REPO_DIR/install.sh" --yes </dev/null 2>&1)
   RC=$?
   ln -s "$real_jq" "$T/fakebin/jq"
@@ -761,7 +785,7 @@ if os_case 27 Darwin; then
   run_install "$REL"
   printf 'notify=desktop,slack\nnotify_after=5\n' > "$WK/config"
   rm -f "$T/calls/security"
-  guard_fakes "$T/fakebin"
+  guard
   OUT=$(WATCHKEEPER_SECRET_BACKEND=keychain WATCHKEEPER_RELEASE_URL="file://$REL" bash "$REPO_DIR/install.sh" --yes --no-menubar --uninstall </dev/null 2>&1)
   RC=$?
   check "plain uninstall, Keychain: exit code" "$RC" "0"
@@ -784,12 +808,20 @@ contains "guard fails closed: Keychain backend, the reason" "$err" "guard: WATCH
 err=$( (PATH=/usr/bin:/bin; guard_local_fakes) 2>&1 )
 check "guard fails closed: real uname" "$?" "1"
 contains "guard fails closed: real uname, the reason" "$err" "guard: uname resolves to"
-mkdir -p "$T/fakebin/only-uname"   # a fake uname alone on PATH (still under $T/fakebin), then the system
-ln -sfn "$T/fakebin/uname" "$T/fakebin/only-uname/uname"
-err=$( (PATH="$T/fakebin/only-uname:/usr/bin:/bin"; guard_local_fakes) 2>&1 )
-check "guard fails closed: real defaults" "$?" "1"
-contains "guard fails closed: real defaults, the reason" "$err" "guard: defaults resolves to"
-rm -rf "${T:?}/fakebin/only-uname"
+# A fake gone mid-case: guard(), which os_case and every run call, stops before anything runs.
+for name in defaults pkill pgrep launchctl; do
+  mv "$T/fakebin/$name" "$T/$name.aside"
+  err=$( (guard) 2>&1 )
+  check "guard fails closed: no $name fake" "$?" "1"
+  contains "guard fails closed: no $name fake, the reason" "$err" "guard: $name resolves to"
+  mv "$T/$name.aside" "$T/fakebin/$name"
+done
+mkdir -p "$T/evil"
+cp "$T/fakebin/pkill" "$T/evil/pkill"   # a run's own PATH folder that shadows a fake
+err=$( (guard_with_path "$T/evil") 2>&1 )
+check "guard fails closed: a run's PATH shadows a fake" "$?" "1"
+contains "guard fails closed: a run's PATH shadows a fake, the reason" "$err" "guard: pkill resolves to $T/evil/pkill"
+rm -rf "${T:?}/evil"
 check "every case ended with the fake defaults" "$(command -v defaults)" "$T/fakebin/defaults"
 
 printf '%s passed, %s failed\n' "$pass" "$fail"

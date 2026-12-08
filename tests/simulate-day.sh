@@ -30,7 +30,7 @@ export TZ=UTC
 
 # ---------------------------------------------------------------- fakes and the guard
 mkdir -p "$T/fake" "$T/home" "$T/calls"
-for name in osascript notify-send curl security claude launchctl systemctl; do
+for name in osascript notify-send curl security claude launchctl systemctl defaults pkill pgrep; do
   {
     printf '#!/bin/bash\n'
     printf 'printf "%%s\\n" "$*" >>"%s/calls/%s"\n' "$T" "$name"
