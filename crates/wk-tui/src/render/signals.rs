@@ -380,14 +380,21 @@ fn limit_lines(state: &AppState, cw: usize, mode: ColorMode) -> Vec<Line<'static
     ]
 }
 
-/// What Slack would get, then the privacy line.
+/// What Slack would get, then the privacy line. In app mode that is the
+/// Slack app's message while the agent runs. With the agent down it is what
+/// the bash timers send (RF-31): `dispatch.sh` posts the webhook words
+/// through a kept webhook link, and nothing without one.
 fn preview_lines(state: &AppState, mode: ColorMode) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
+    let sig = &state.data.signals;
+    let app = sig.slack_mode == "app";
     let file = preview_file(state);
-    if let Some(file) = file
-        .as_ref()
-        .filter(|_| state.data.signals.slack_mode == "app")
-    {
+    if file.is_some() && app && !state.connected && sig.slack_fallback != Some(true) {
+        lines.push(Line::from(Span::styled(
+            wk_core::copy::PREVIEW_SLACK_WAITS,
+            sty(tokens::color::TEXT_MUTED, None, mode),
+        )));
+    } else if let Some(file) = file.as_ref().filter(|_| app && state.connected) {
         lines.extend(
             app_preview(file, state.now, state.notify_minimal())
                 .into_iter()

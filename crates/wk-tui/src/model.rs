@@ -2,7 +2,9 @@
 
 use crate::tokens::{self, ColorToken};
 use serde_json::Value;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Instant;
 use wk_core::{
     agents::Agent,
     config::Config,
@@ -226,6 +228,10 @@ pub struct SignalsItem {
     /// Where the Slack link is kept: `keychain` or `file` (§3); `None` when
     /// not connected or not said.
     pub slack_stored_in: Option<String>,
+    /// Read from the files with no agent, in app mode only: whether a webhook
+    /// link is kept, the only way the bash timers (`dispatch.sh`) reach Slack.
+    /// `None` when not checked.
+    pub slack_fallback: Option<bool>,
     pub last_test_at: Option<i64>,
     pub scheduled: Vec<ScheduledItem>,
     pub sent: Vec<SentItem>,
@@ -750,6 +756,7 @@ pub fn parse_signals(v: &Value) -> SignalsItem {
             .unwrap_or(false),
         slack_channel: clean_opt(v.pointer("/slack/channel_name")),
         slack_stored_in: clean_opt(v.pointer("/slack/stored_in")),
+        slack_fallback: None,
         last_test_at: v.get("last_test_at").and_then(Value::as_i64),
         scheduled,
         sent,
@@ -1151,7 +1158,48 @@ pub fn load_from_files(root: &Path, now: i64) -> AppData {
     );
     // Direct-file mode does not spawn `claude agents --json`; drop the synthetic fetch placeholder.
     data.problems.retain(|p| p.id != "claude_list");
+    fill_slack_fallback(&mut data.signals, || {
+        cached_check(&FALLBACK_CHECK, root, Instant::now(), || {
+            let mac = cfg!(target_os = "macos");
+            let keychain = wk_core::notify::use_keychain(mac, &|k| std::env::var(k).ok());
+            let run = wk_core::proc::real_runner();
+            wk_core::notify::slack_linked(&run, root, keychain)
+        })
+    });
     data
+}
+
+/// How long a webhook link check holds with no agent: the files are read
+/// every 2s, and asking the Keychain may take up to 2s.
+const FALLBACK_CHECK_SECS: u64 = 60;
+
+static FALLBACK_CHECK: Mutex<Option<(Instant, PathBuf, bool)>> = Mutex::new(None);
+
+/// RF-31: with no agent, in app mode only, whether a webhook link is kept
+/// (the bash timers reach Slack only through it). `kept` runs only then.
+pub fn fill_slack_fallback(sig: &mut SignalsItem, kept: impl FnOnce() -> bool) {
+    if sig.slack_mode == "app" {
+        sig.slack_fallback = Some(kept());
+    }
+}
+
+/// `check`'s answer for `root`, asked again once it is
+/// `FALLBACK_CHECK_SECS` old or `root` changes.
+fn cached_check(
+    cache: &Mutex<Option<(Instant, PathBuf, bool)>>,
+    root: &Path,
+    now: Instant,
+    check: impl FnOnce() -> bool,
+) -> bool {
+    let mut c = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, r, kept)) = c.as_ref() {
+        if r == root && now.saturating_duration_since(*at).as_secs() < FALLBACK_CHECK_SECS {
+            return *kept;
+        }
+    }
+    let kept = check();
+    *c = Some((now, root.to_path_buf(), kept));
+    kept
 }
 
 /// How many transcript turns the session screen loads.
@@ -1265,6 +1313,42 @@ pub fn load_logbook_from_files(
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    /// RF-31: the webhook link is checked in app mode only.
+    #[test]
+    fn the_webhook_link_is_checked_in_app_mode_only() {
+        let mut sig = SignalsItem {
+            slack_mode: "webhook".into(),
+            ..Default::default()
+        };
+        fill_slack_fallback(&mut sig, || panic!("checked in webhook mode"));
+        assert_eq!(sig.slack_fallback, None);
+        sig.slack_mode = "app".into();
+        fill_slack_fallback(&mut sig, || true);
+        assert_eq!(sig.slack_fallback, Some(true));
+        fill_slack_fallback(&mut sig, || false);
+        assert_eq!(sig.slack_fallback, Some(false));
+    }
+
+    /// RF-31: a check holds for a minute, for one data folder.
+    #[test]
+    fn the_webhook_link_check_is_kept_a_minute() {
+        use std::time::Duration;
+        let cache = Mutex::new(None);
+        let t0 = Instant::now();
+        let (a, b) = (Path::new("/nonexistent/a"), Path::new("/nonexistent/b"));
+        assert!(cached_check(&cache, a, t0, || true));
+        let later = t0 + Duration::from_secs(59);
+        assert!(cached_check(&cache, a, later, || panic!("asked again")));
+        assert!(!cached_check(
+            &cache,
+            a,
+            t0 + Duration::from_secs(60),
+            || false
+        ));
+        let other = t0 + Duration::from_secs(61);
+        assert!(cached_check(&cache, b, other, || true));
+    }
 
     /// m-2: with the agent stopped, the desktop row is named like the
     /// agent names it: "Mac" on macOS, "Desktop" elsewhere.

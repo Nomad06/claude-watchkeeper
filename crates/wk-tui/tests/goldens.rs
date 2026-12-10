@@ -2315,6 +2315,71 @@ fn signals_slack_row_names_the_app_tokens_in_app_mode() {
     );
 }
 
+/// RF-31: with the agent down in app mode the preview is what the bash
+/// timers send. `dispatch.sh` posts the webhook words through a kept webhook
+/// link, so with one the preview is those words, and a permission prompt
+/// reads "needs you"; with none (or not known) it is one plain line.
+#[test]
+fn app_mode_with_the_agent_down_previews_the_bash_timers() {
+    let waits = "Slack messages wait for the agent";
+    let privacy = "never your prompts, the transcript or your code";
+    let mut st = design_state();
+    st.tab = Tab::Signals;
+    st.connected = false;
+    st.data.signals.slack_mode = "app".into();
+    st.data.signals.slack_fallback = Some(true);
+    let text = screen_text(&st, 164, 34);
+    assert!(
+        text.contains(" docs · update API reference — needs you, waiting 10m"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Next: approve the new endpoint table"),
+        "{text}"
+    );
+    assert!(!text.contains("In iTerm2 · tab 3"), "{text}");
+    assert!(!text.contains(waits), "{text}");
+
+    st.data
+        .sessions
+        .retain(|s| !(s.state == StateKind::NeedsYou && s.reason != "permission"));
+    let text = screen_text(&st, 164, 34);
+    assert!(
+        text.contains(" billing · upgrade Stripe SDK — needs you, waiting 10m"),
+        "{text}"
+    );
+    assert!(!text.contains("wants to run a command"), "{text}");
+
+    for unknown in [Some(false), None] {
+        st.data.signals.slack_fallback = unknown;
+        let text = screen_text(&st, 164, 34);
+        assert!(text.contains(waits), "{unknown:?}:\n{text}");
+        assert!(text.contains(privacy), "{unknown:?}:\n{text}");
+        assert!(!text.contains("billing · upgrade"), "{unknown:?}:\n{text}");
+        assert!(
+            !text.contains(wk_core::copy::SLACK_APP_PERMISSION_CONTEXT),
+            "{unknown:?}:\n{text}"
+        );
+    }
+
+    // The agent up in app mode, and webhook mode with it down, are as before.
+    st.connected = true;
+    let text = screen_text(&st, 164, 34);
+    assert!(
+        text.contains(" billing · upgrade Stripe SDK — wants to run a command, waiting 10m"),
+        "{text}"
+    );
+    assert!(!text.contains(waits), "{text}");
+    st.connected = false;
+    st.data.signals.slack_mode = "webhook".into();
+    let text = screen_text(&st, 164, 34);
+    assert!(
+        text.contains(" billing · upgrade Stripe SDK — needs you, waiting 10m"),
+        "{text}"
+    );
+    assert!(!text.contains(waits), "{text}");
+}
+
 /// settings.md: 07 shows every key in its group, M8's `slack_mode` under
 /// signals and `digest` under logbook among them, marked when changed.
 #[test]

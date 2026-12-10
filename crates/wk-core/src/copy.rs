@@ -248,6 +248,9 @@ pub fn jump_no_match(arg: &str) -> String {
 pub const PREVIEW_FOLDER: &str = "project";
 pub const PREVIEW_MISSION: &str = "what the session is for";
 pub const PREVIEW_NEXT: &str = "what comes next";
+/// The Slack preview in app mode with the agent down and no webhook link for
+/// the bash timers: nothing goes to Slack until the agent runs (RF-31).
+pub const PREVIEW_SLACK_WAITS: &str = "Slack messages wait for the agent";
 
 /// The desktop channel's name, as the agent's snapshot sends it: "Mac" on a
 /// Mac, "Desktop" elsewhere.
