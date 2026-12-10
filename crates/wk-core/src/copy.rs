@@ -120,3 +120,46 @@ pub const OP_CANT_SAVE: &str =
 pub const TEST_TITLE: &str = "⚓ Watchkeeper";
 pub const TEST_BODY: &str = "Test notification: this is how a waiting session will look.";
 pub const TEST_SLACK: &str = "⚓ *Watchkeeper* is connected. You will get a message here when a Claude Code session waits for you.";
+
+pub const JUMP_ITS_TERMINAL: &str = "its terminal";
+pub const JUMP_USAGE: &str = "usage: watchkeeper jump <sid|folder>";
+
+pub fn jump_switching(label: &str) -> String {
+    format!("switching to {label} …")
+}
+
+pub fn jump_cant(label: &str) -> String {
+    format!("can't switch to {label}")
+}
+
+pub fn jump_brought(app: &str) -> String {
+    format!("brought {app} to the front")
+}
+
+pub fn jump_copied(cmd: &str) -> String {
+    format!("copied: {cmd}")
+}
+
+pub fn jump_attach_with(cmd: &str) -> String {
+    format!("attach with: {cmd}")
+}
+
+pub fn jump_gone(label: &str) -> String {
+    format!("can't find {label} anymore")
+}
+
+pub fn jump_denied(app: &str) -> String {
+    format!("macOS didn't let watchkeeper control {app}. Allow it in System Settings › Privacy & Security › Automation.")
+}
+
+pub fn jump_detached(cmd: &str) -> String {
+    format!("no tmux client is attached · attach with: {cmd}")
+}
+
+pub fn jump_failed(label: &str) -> String {
+    format!("couldn't switch to {label}")
+}
+
+pub fn jump_no_match(arg: &str) -> String {
+    format!("No session matches {}.", crate::fmt::clean(arg))
+}

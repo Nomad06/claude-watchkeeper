@@ -12,14 +12,16 @@ use serde_json::{json, Map, Value};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 use wk_core::agents::{self, Agent};
 use wk_core::config::Config;
+use wk_core::hook::safe_sid;
 use wk_core::ledger::{self, Key};
 use wk_core::notify::{self, SendCtx};
 use wk_core::problems::Problem;
 use wk_core::schedule::Watch;
 use wk_core::steps::{self, Channel};
-use wk_core::{copy, events, logbook, paths, rules, sessions, settings, transcript};
+use wk_core::{copy, events, jump, logbook, paths, rules, sessions, settings, transcript};
 
 /// The ops this file answers, in `IMPLEMENTATION.md` §3 order.
 const OPS: [&str; 26] = [
@@ -69,12 +71,26 @@ pub(crate) fn is_op(name: &str) -> bool {
     OPS.contains(&name)
 }
 
+pub(crate) struct JumpJob {
+    target: jump::Target,
+    listed: bool,
+    attach: Option<String>,
+}
+
+pub(crate) struct OpenJob {
+    target: jump::Target,
+    cwd: String,
+    sid: String,
+}
+
 /// Work for a worker thread.
 pub(crate) enum Job {
     /// The last poll's result, if there was one.
     Doctor(Option<Result<Vec<Agent>, Problem>>),
     TestNotify(Channel),
     NotifyNow(Claimed),
+    Jump(Box<JumpJob>),
+    OpenTab(Box<OpenJob>),
 }
 
 /// A `notify_now` that passed its checks on the loop thread and holds its
@@ -194,8 +210,29 @@ pub(crate) fn handle(st: &AgentState, req: &Map<String, Value>, now: i64) -> Han
     let op = req.get("op").and_then(Value::as_str).unwrap_or("");
     let root = st.root.as_path();
     let out = match op {
+        "jump" => match jump_prepare(st, req) {
+            Ok(job) => return Handled::Deferred(Job::Jump(Box::new(job))),
+            Err(f) => Err(f),
+        },
+        "open_in_new_tab" => match open_tab_prepare(st, req) {
+            Ok(Handled::Reply(v)) => {
+                let mut f = match v {
+                    Value::Object(m) => m,
+                    _ => Map::new(),
+                };
+                return Handled::Reply(answer(
+                    &id,
+                    Ok({
+                        f.remove("id");
+                        f
+                    }),
+                ));
+            }
+            Ok(Handled::Deferred(job)) => return Handled::Deferred(job),
+            Err(f) => Err(f),
+        },
         // Rule 3: never fake a capability. Nothing is touched.
-        "jump" | "open_in_new_tab" | "reply" | "answer" => Err(Fail("unsupported", None)),
+        "reply" | "answer" => Err(Fail("unsupported", None)),
         "ack" => ok(),
         "attach_command" => attach_command(st.agents.as_ref(), req),
         "resume_command" => resume_command(root, req),
@@ -255,13 +292,22 @@ pub(crate) fn run_job(cx: &EffectCtx, job: &Job, id: &Value, now: i64) -> Value 
         Job::Doctor(agents) => doctor(cx, agents.as_ref(), now),
         Job::TestNotify(ch) => test_notify(cx, *ch, now),
         Job::NotifyNow(c) => notify_now_send(cx, c, now),
+        Job::Jump(j) => jump_run(cx, j),
+        Job::OpenTab(o) => open_tab_run(cx, o),
     };
     answer(id, out)
 }
 
-/// Decision 16, ruling R2-11: text only, from the last poll.
-fn attach_command(agents: Option<&Result<Vec<Agent>, Problem>>, req: &Map<String, Value>) -> Out {
-    let sid = sid(req)?;
+fn jump_sid(req: &Map<String, Value>) -> Result<&str, Fail> {
+    let s = sid(req)?;
+    if s.starts_with('-') {
+        Err(not_found())
+    } else {
+        Ok(s)
+    }
+}
+
+fn attach_text(agents: Option<&Result<Vec<Agent>, Problem>>, sid: &str) -> Option<String> {
     let short = match agents {
         Some(Ok(list)) => list
             .iter()
@@ -274,8 +320,193 @@ fn attach_command(agents: Option<&Result<Vec<Agent>, Problem>>, req: &Map<String
             }),
         _ => None,
     };
-    match short {
-        Some(s) => with(json!({"command": format!("claude attach {s}")})),
+    short.map(|s| format!("claude attach {s}"))
+}
+
+/// How long a good poll lists a session for the methods that need a listing
+/// (Decision 3: Terminal.app, and tmux or WezTerm with no recorded tty),
+/// counted from when the poll was asked for. A client that watches polls every
+/// 30 s.
+const LISTED_FOR: Duration = Duration::from_secs(60);
+
+/// True when the last poll was asked for at most `LISTED_FOR` before `now`.
+pub(crate) fn poll_fresh(asked: Option<Instant>, now: Instant) -> bool {
+    asked.is_some_and(|t| now.saturating_duration_since(t) <= LISTED_FOR)
+}
+
+/// What the last poll, asked for at `asked`, says about `sid` for `jump`
+/// (Decision 6): `gone` when a good poll doesn't list it, else whether it is
+/// `listed`. Only a poll from the last `LISTED_FOR` lists it: an older list
+/// still names a session that crashed without `SessionEnd`, whose tty may now
+/// be someone else's tab.
+fn listing(
+    agents: Option<&Result<Vec<Agent>, Problem>>,
+    asked: Option<Instant>,
+    now: Instant,
+    sid: &str,
+) -> Result<bool, Fail> {
+    match agents {
+        Some(Ok(list)) if !list.iter().any(|a| a.sid == sid) => Err(Fail("gone", None)),
+        Some(Ok(_)) => Ok(poll_fresh(asked, now)),
+        None | Some(Err(_)) => Ok(false),
+    }
+}
+
+fn jump_prepare(st: &AgentState, req: &Map<String, Value>) -> Result<JumpJob, Fail> {
+    let sid = jump_sid(req)?;
+    let root = st.root.as_path();
+    let file = read_session(&session_path(root, sid)).ok_or_else(not_found)?;
+    if file.get("state").and_then(Value::as_str) == Some("ended") {
+        return Err(Fail("gone", None));
+    }
+    let listed = listing(st.agents.as_ref(), st.polled_at, Instant::now(), sid)?;
+    let target = file
+        .get("terminal")
+        .and_then(Value::as_object)
+        .map(jump::Target::from_terminal)
+        .unwrap_or_default();
+    let host = jump::Host::here();
+    let attach = attach_text(st.agents.as_ref(), sid);
+    if jump::method(&target, &host, listed).is_none()
+        && jump::front_app(&target, &host).is_none()
+        && attach.is_none()
+    {
+        return Err(Fail("unsupported", None));
+    }
+    Ok(JumpJob {
+        target,
+        listed,
+        attach,
+    })
+}
+
+fn jump_run(cx: &EffectCtx, j: &JumpJob) -> Out {
+    match jump::jump(
+        cx.run,
+        &jump::Host::here(),
+        &j.target,
+        j.listed,
+        j.attach.as_deref(),
+    ) {
+        Ok(jump::Jumped::Focused(m)) => with(json!({"method": m.word()})),
+        Ok(jump::Jumped::Fallback {
+            app,
+            front,
+            command,
+            copied,
+        }) => with(json!({
+            "method": "fallback",
+            "app": app,
+            "front": front,
+            "command": command,
+            "copied": copied,
+        })),
+        Err(e) => Err(Fail(e.word(), None)),
+    }
+}
+
+fn most_recent_terminal(root: &Path) -> Option<jump::Target> {
+    let Ok(rd) = std::fs::read_dir(root.join("sessions")) else {
+        return None;
+    };
+    let mut best: Option<(i64, String, jump::Target)> = None;
+    for e in rd.flatten() {
+        let Ok(name) = e.file_name().into_string() else {
+            continue;
+        };
+        let Some(sid) = name.strip_suffix(".json").filter(|s| safe_sid(s)) else {
+            continue;
+        };
+        let Some(obj) = read_session(&e.path()) else {
+            continue;
+        };
+        let Some(term) = obj.get("terminal").and_then(Value::as_object) else {
+            continue;
+        };
+        let started = epoch(obj.get("started_at")).unwrap_or(i64::MIN);
+        let replace = match &best {
+            None => true,
+            Some((best_t, best_sid, _)) => {
+                started > *best_t || (started == *best_t && sid < best_sid.as_str())
+            }
+        };
+        if replace {
+            best = Some((started, sid.to_string(), jump::Target::from_terminal(term)));
+        }
+    }
+    best.map(|(_, _, t)| t)
+}
+
+fn open_tab_prepare(st: &AgentState, req: &Map<String, Value>) -> Result<Handled, Fail> {
+    let sid = jump_sid(req)?;
+    let check = match req.get("check") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => return Err(bad()),
+    };
+    let root = st.root.as_path();
+    let log_entry = logbook::latest(root, sid);
+    let sess_file = read_session(&session_path(root, sid));
+    if log_entry.is_none() && sess_file.is_none() {
+        return Err(not_found());
+    }
+    let target = most_recent_terminal(root).ok_or(Fail("unsupported", None))?;
+    let cwd = log_entry
+        .as_ref()
+        .and_then(|v| v.get("cwd"))
+        .and_then(Value::as_str)
+        .or_else(|| {
+            sess_file
+                .as_ref()
+                .and_then(|m| m.get("cwd"))
+                .and_then(Value::as_str)
+        })
+        .unwrap_or("");
+    // Before the folder check: tmux refuses some folders outright (RF-7b),
+    // and `check` gives the same answer as a real call.
+    let host = jump::Host::here();
+    let method = jump::new_tab_method(&target, &host, cwd).ok_or(Fail("unsupported", None))?;
+    if !Path::new(cwd).is_absolute() || !Path::new(cwd).is_dir() {
+        return Err(not_found());
+    }
+    let running = match st.agents.as_ref() {
+        Some(Ok(list)) => list.iter().any(|a| a.sid == sid),
+        None | Some(Err(_)) => sess_file
+            .as_ref()
+            .is_some_and(|m| m.get("state").and_then(Value::as_str) != Some("ended")),
+    };
+    if running {
+        return Err(Fail("running", None));
+    }
+    if check {
+        return Ok(Handled::Reply(json!({"method": method.word()})));
+    }
+    Ok(Handled::Deferred(Job::OpenTab(Box::new(OpenJob {
+        target,
+        cwd: cwd.to_string(),
+        sid: sid.to_string(),
+    }))))
+}
+
+fn open_tab_run(cx: &EffectCtx, o: &OpenJob) -> Out {
+    match jump::open_tab(
+        cx.run,
+        &jump::Host::here(),
+        &o.target,
+        &o.cwd,
+        cx.claude,
+        &o.sid,
+    ) {
+        Ok(m) => with(json!({"method": m.word()})),
+        Err(e) => Err(Fail(e.word(), None)),
+    }
+}
+
+/// Decision 16, ruling R2-11: text only, from the last poll.
+fn attach_command(agents: Option<&Result<Vec<Agent>, Problem>>, req: &Map<String, Value>) -> Out {
+    let sid = sid(req)?;
+    match attach_text(agents, sid) {
+        Some(cmd) => with(json!({"command": cmd})),
         None => Err(not_found()),
     }
 }
@@ -699,5 +930,38 @@ mod tests {
             json!({"id": "a", "ok": true, "value": "1"})
         );
         assert!(is_op("doctor") && !is_op("version") && !is_op("bogus"));
+    }
+
+    /// M-3: a poll older than `LISTED_FOR` can still answer `gone`, but it
+    /// never lists a session for the tty-only Terminal.app method.
+    #[test]
+    fn only_a_recent_poll_lists() {
+        use std::time::{Duration, Instant};
+        let now = Instant::now() + Duration::from_secs(600);
+        assert!(!poll_fresh(None, now));
+        assert!(poll_fresh(Some(now), now));
+        assert!(poll_fresh(Some(now - LISTED_FOR), now));
+        assert!(!poll_fresh(
+            Some(now - LISTED_FOR - Duration::from_secs(1)),
+            now
+        ));
+        assert_eq!(LISTED_FOR, Duration::from_secs(60));
+
+        // `listing` measures the age itself: a poll asked for 61 s ago lists
+        // nothing, whatever the caller passes.
+        let ok = Some(agents::parse(
+            br#"[{"sessionId": "t-1", "status": "idle"}]"#,
+        ));
+        let recent = Some(now - LISTED_FOR);
+        let old = Some(now - LISTED_FOR - Duration::from_secs(1));
+        let says = |agents, asked, sid| listing(agents, asked, now, sid).map_err(|f| f.0);
+        assert_eq!(says(ok.as_ref(), recent, "t-1"), Ok(true));
+        assert_eq!(says(ok.as_ref(), old, "t-1"), Ok(false));
+        assert_eq!(says(ok.as_ref(), None, "t-1"), Ok(false));
+        assert_eq!(says(ok.as_ref(), recent, "x-9"), Err("gone"));
+        assert_eq!(says(ok.as_ref(), old, "x-9"), Err("gone"));
+        let failed = Some(Err(wk_core::problems::claude_cannot_list()));
+        assert_eq!(says(failed.as_ref(), recent, "t-1"), Ok(false));
+        assert_eq!(says(None, recent, "t-1"), Ok(false));
     }
 }

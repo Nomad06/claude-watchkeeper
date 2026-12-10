@@ -86,7 +86,8 @@ These come with the `watchkeeper` binary. The installer downloads it and links i
 watchkeeper status          # every session that needs you or is blocked, then more up to 4 rows
 watchkeeper status --all    # every session
 watchkeeper status --json   # {"sessions": [...], "problems": [...]} for scripts
-watchkeeper next            # the session that has waited longest: → infra · nightly backup job — waited 41m
+watchkeeper next            # the session that has waited longest, and jumps to it
+watchkeeper jump <sid|folder>   # bring the session's terminal to the front
 watchkeeper sessions --json # every session, with the last reply and question
 watchkeeper config list     # the 15 settings, with what each is now (--json for scripts)
 watchkeeper config get KEY  # one value, or its default
@@ -112,6 +113,23 @@ Three settings for the agent (from M2):
 The agent (M2) reads these three and the folder `rules` file. The bash timers (`dispatch.sh`) don't: they ping by `notify_after` and `notify_repeat`.
 
 Something looks wrong? Run `watchkeeper doctor`.
+
+What `watchkeeper jump` and `next` do depends on the terminal where the session started:
+
+| Terminal | `jump` / `next` |
+|----------|-----------------|
+| tmux | switches the client, window and pane to the session |
+| iTerm2 (macOS) | selects the session's tab and brings the app forward |
+| Terminal (macOS) | selects the session's tab and brings the app forward, only while Claude Code's session list (`claude agents`) shows the session (a reused tty could be someone else's tab); otherwise brings Terminal forward and copies `claude attach …` |
+| WezTerm, kitty | activates the pane or window (`listen_on` socket needed for kitty) |
+| Ghostty, Warp (macOS) | brings the app forward and copies `claude attach …` |
+| VS Code, others, Linux without display | copies `claude attach …` (or prints it when no display is set) |
+
+tmux and WezTerm check that the pane still has the tty recorded when the session started, so a restarted server can't send you to someone else's pane. A session with no recorded tty jumps there only while `claude agents` shows it; otherwise you get the fallback.
+
+Note: for kitty, enable remote control with `listen_on` (`allow_remote_control yes` and e.g. `listen_on unix:/tmp/kitty`). From the background agent service, `tmux`, `wezterm` and `kitty` are found on the service `PATH` (`~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`); tools elsewhere still work from the `watchkeeper jump` CLI. The agent also serves `jump` and `open_in_new_tab` over `agent.sock` for the menu and other clients: resuming a closed session in a new tab works in tmux, WezTerm and kitty. Elsewhere `open_in_new_tab` answers `unsupported`, and `resume_command` gives the command to run yourself.
+
+The first jump into iTerm2 or Terminal makes macOS ask, once, whether it may control that app (Automation). If you refuse, `jump` says so and where to allow it: System Settings › Privacy & Security › Automation.
 
 Counts for a status bar or a prompt come from a cache that is at most 10 s old, so they never wait for Claude Code:
 
@@ -170,7 +188,7 @@ Want a short summary of each session too? Add `logbook_summary=ai` to the settin
 - **What Slack receives:** the folder name, how long the session has waited, and the mission and next step from Claude's status line, as in the example above. Nothing else is sent: not your prompts, not the transcript, not your code. The status line is written by Claude, so it can mention what you are working on. Add `notify_detail=minimal` to send only the folder name and the waiting time.
 - **Your Slack link** is a secret. It is stored in the macOS Keychain (on Linux, in a file only you can read), never in a settings file, never on a command line, and the uninstaller deletes it.
 - **The AI summary** (off unless you turn it on) sends the last part of the session transcript to Claude, the same service the session itself already uses, with session saving turned off.
-- It keeps one small file per session in `~/.claude/watchkeeper/sessions/`: the mission, state and next step from the status line, the session's folder and transcript paths, timestamps, and the first 60 characters of your first prompt. Files older than 7 days are deleted automatically. The logbook keeps entries for 30 days.
+- It keeps one small file per session in `~/.claude/watchkeeper/sessions/`: the mission, state and next step from the status line, the session's folder and transcript paths, the terminal it runs in (app, tab label, tty, tmux pane and server socket, kitty socket), timestamps, and the first 60 characters of your first prompt. Files older than 7 days are deleted automatically. The logbook keeps entries for 30 days.
 - The menu and notifications show what your sessions are about. Keep that in mind when sharing your screen.
 - The agent answers only on `agent.sock`, a local socket in `~/.claude/watchkeeper/` that only you can read or write. It answers no other user and no network, and it writes no log file. Running it as a login service changes nothing about network use: it sends only the Slack messages and the AI summary you turn on, like the bash timers.
 - The installer downloads only from official sources: this repository, the `watchkeeper` binary from this project's GitHub releases (checked against the published SHA-256; if the check fails nothing is installed), SwiftBar (via Homebrew, or its official GitHub release, checked against GitHub's SHA-256 checksum when one is published) and, only if your computer has no `jq` (on Linux, only when the agent can't run), the official jq release, checked against its published SHA-256 checksum.
@@ -250,7 +268,7 @@ claude agents --json  (Claude Code's own list) ──┼────────
 
 ## Roadmap
 
-- **Jump to session:** click a menu item to bring its terminal tab to the front.
+- **Jump to session:** from the menu bar (M4); `watchkeeper jump` and `next` already work in the terminal.
 - **More places for the logbook:** for example a Notion page or a Slack digest.
 - **Reply from Slack:** answer a waiting session without going back to the terminal.
 

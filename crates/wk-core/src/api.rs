@@ -354,6 +354,9 @@ mod tests {
             terminal: None,
             has_file: true,
             ended: false,
+            target: None,
+            listed: true,
+            jump: None,
             tail: Tail::default(),
         }
     }

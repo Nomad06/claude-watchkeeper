@@ -3,6 +3,10 @@
 # No Claude Code, no network, made-up data only. Run:  tests/run.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
+# The test guard (ruling R2-1): the caller's terminal variables never reach a hook or a tool.
+# shellcheck source=tests/guard.sh
+. tests/guard.sh
+guard_env
 
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
@@ -239,6 +243,7 @@ for name in security claude launchctl systemctl; do
 done
 chmod +x "$T/fake/"*
 export FAKE_OUT="$T/out"; mkdir -p "$FAKE_OUT"
+terminal_fakes "$T/fake" "$FAKE_OUT"
 run() { PATH="$T/fake:$PATH" "$@"; }
 reset_out() { rm -f "$FAKE_OUT"/* "$WATCHKEEPER_SYNC"; rm -rf "$W/state/pings"; }
 desk() { if [ "$(uname -s)" = Darwin ]; then cat "$FAKE_OUT/osascript.args" 2>/dev/null; else cat "$FAKE_OUT/notify-send.args" 2>/dev/null; fi; }
@@ -256,8 +261,6 @@ session() {  # session ID STATE [extra json]
 mkdir -p "$T/home"
 export HOME="$T/home"
 export WATCHKEEPER_CLAUDE="$T/fake/claude"
-# shellcheck source=tests/guard.sh
-. tests/guard.sh
 guard_try() {  # guard_try [PATH]: guard_fakes, the fakes first on PATH by default; prints "EXIT|STDERR"
   local p="${1:-$T/fake:$PATH}" err code
   err=$( (PATH="$p"; guard_fakes "$T/fake") 2>&1 )
@@ -273,6 +276,10 @@ guard_fails "Keychain backend" "guard: WATCHKEEPER_SECRET_BACKEND is not file" "
 guard_fails "no fake claude" "guard: WATCHKEEPER_CLAUDE is unset" "$(unset WATCHKEEPER_CLAUDE; guard_try)"
 guard_fails "HOME outside the temp folder" "guard: HOME is /, not under" "$(HOME=/; guard_try)"
 guard_fails "real tools on PATH" "guard: osascript resolves to" "$(guard_try /usr/bin:/bin)"
+mv "$T/fake/tmux" "$T/tmux.aside"
+guard_fails "no tmux fake" "guard: tmux resolves to" "$(guard_try)"
+mv "$T/tmux.aside" "$T/fake/tmux"
+guard_fails "TMUX set" "guard: TMUX is set" "$(TMUX=/x,1,0 guard_try)"
 PATH="$T/fake:$PATH" guard_fakes "$T/fake"
 
 printf 'https://hooks.slack.com/services/T000/B000/secretTOKEN\n' | bash -c '. scripts/lib.sh; secret_set slack-webhook'

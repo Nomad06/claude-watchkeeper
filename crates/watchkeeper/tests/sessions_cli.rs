@@ -35,9 +35,13 @@ fn sessions_json_golden() {
     let o = fx.cmd(&["sessions", "--json"]).output().unwrap();
     assert_eq!(o.status.code(), Some(0));
     let expected = std::fs::read_to_string(fx.dir.join("expected/sessions.json")).unwrap();
+    let mut want: Value = serde_json::from_str(&expected).unwrap();
+    if cfg!(target_os = "macos") {
+        want[0]["capabilities"]["jump"] = serde_json::json!("iterm2");
+    }
     assert_eq!(
         pretty(&String::from_utf8(o.stdout).unwrap()),
-        pretty(&expected)
+        serde_json::to_string_pretty(&want).unwrap()
     );
 }
 
@@ -205,7 +209,9 @@ fn claude_is_found_in_the_menus_folders() {
     let local = fx.home().join(".local/bin");
     std::fs::create_dir_all(&local).unwrap();
     std::fs::copy(fx.dir.join("bin/claude"), local.join("claude")).unwrap();
-    std::fs::remove_file(fx.dir.join("bin/claude")).unwrap();
+    // The guard needs a fake `claude` in bin; this one fails, so reaching it
+    // would drop mobile.
+    fx.claude_fails();
     // Neither PATH nor WATCHKEEPER_CLAUDE reaches the fake; only HOME does.
     let list = sessions(&fx, |c| {
         c.env("PATH", "/usr/bin:/bin");

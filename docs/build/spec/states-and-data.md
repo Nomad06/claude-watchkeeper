@@ -74,6 +74,8 @@ Recorded from the environment the hook inherits from Claude Code. Every field is
   "apple_terminal_session": "…",     // TERM_SESSION_ID
   "wezterm_pane": "3",               // WEZTERM_PANE
   "kitty_window": "1",               // KITTY_WINDOW_ID
+  "tmux_socket": "/tmp/tmux-501/default", // $TMUX up to its first comma (only when TMUX is set) (M3)
+  "kitty_listen_on": "unix:/tmp/kitty",   // KITTY_LISTEN_ON (M3)
   "label": "iTerm2 · tab 3"          // human label shown in the UI; computed, may be refined later
 }
 ```
@@ -137,7 +139,7 @@ Check by hand in M0 that each variable really reaches the hook in that terminal.
 | `muted` | boolean | yes | `state/muted/<sid>` | M1 |
 | `started_at` | number or null | yes | session file | M1 |
 | `terminal` | object or null | yes | session file `terminal` | M1 |
-| `capabilities` | object | yes | fixed until M3 and M9 | M1 |
+| `capabilities` | object | yes | M3: `jump`; M9: `reply`, `answer` | M1 |
 | `stamp` | number | no | session file `updated_at`, only in group 1 | M1 |
 | `logbook_due_at` | number | no | agent | M2 |
 | `pings` | object | no | agent | M2 |
@@ -186,7 +188,7 @@ Rules:
   2. if that is empty, the transcript's first prompt
   3. else `name`
 - `stale`: `since` is known, `(now − since) / 60 ≥ stale_minutes`, and `group ≠ 4`.
-- `capabilities.jump`: the method name, or `null` (always `null` until M3). `reply` and `answer`: `false` until M9.
+- `capabilities.jump`: `tmux`, `iterm2`, `terminal`, `wezterm`, `kitty` or `null`. It comes from the recorded `terminal`, the platform and the tools on `PATH`, never by starting a process. It is `null` without a session file, for an ended session, and for terminals that only have the fallback (`IMPLEMENTATION.md` §6). `reply` and `answer`: `false` until M9.
 - `last_reply`: the last assistant text, with footer lines removed, at most 2000 characters (cut at the start with `…`). `last_reply_at` is its time.
 - `question`: the last sentence ending in `?` of that text, outside code fences, at most 2 lines, clipped to 200 characters.
 - None of `last_reply`, `last_reply_at`, `question` or `permission` is ever stored.

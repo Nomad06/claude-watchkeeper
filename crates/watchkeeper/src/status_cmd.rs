@@ -43,7 +43,8 @@ pub fn load_list(read_tail: bool) -> Loaded {
         stale_minutes,
         read_tail,
     };
-    let list = sessions::build(&inputs, agents.clone());
+    let mut list = sessions::build(&inputs, agents.clone());
+    wk_core::jump::fill(&mut list, &wk_core::jump::Host::here());
     let cache = Cache {
         at: now,
         counts: list.counts(),
@@ -383,16 +384,19 @@ fn usage_status() -> i32 {
     1
 }
 
-/// `watchkeeper next`: the session that has waited longest. It never jumps.
+/// `watchkeeper next`: the session that has waited longest, then jumps to it.
 pub fn next(args: &[String]) -> i32 {
     if !args.is_empty() {
         eprintln!("usage: watchkeeper next");
         return 1;
     }
     let loaded = load_list(false);
-    let line = render::next_line(loaded.list.longest_wait(), loaded.now, paint_now());
-    say(&[line]);
-    0
+    let p = paint_now();
+    let Some(s) = loaded.list.longest_wait() else {
+        say(&[render::next_line(None, loaded.now, p)]);
+        return 0;
+    };
+    crate::jump_cmd::go(&loaded, s, p)
 }
 
 #[cfg(test)]

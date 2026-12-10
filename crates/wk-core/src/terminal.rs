@@ -16,15 +16,26 @@ pub fn terminal_info(
     let program = get("TERM_PROGRAM");
     put("program", program.clone());
     put("tty", tty);
-    if get("TMUX").is_some() {
+    if let Some(t) = get("TMUX") {
         put("tmux_pane", get("TMUX_PANE"));
+        let socket = t.split(',').next().unwrap_or("");
+        put("tmux_socket", bounded(socket));
     }
     put("iterm_session", get("ITERM_SESSION_ID"));
     put("apple_terminal_session", get("TERM_SESSION_ID"));
     put("wezterm_pane", get("WEZTERM_PANE"));
     put("kitty_window", get("KITTY_WINDOW_ID"));
+    put(
+        "kitty_listen_on",
+        get("KITTY_LISTEN_ON").and_then(|v| bounded(&v)),
+    );
     put("label", label(&program, &get));
     m
+}
+
+/// A value worth recording: non-empty and at most 1024 bytes.
+fn bounded(v: &str) -> Option<String> {
+    (!v.is_empty() && v.len() <= 1024).then(|| v.to_string())
 }
 
 fn label(program: &Option<String>, get: &dyn Fn(&str) -> Option<String>) -> Option<String> {
@@ -96,6 +107,24 @@ mod tests {
             _ => None,
         };
         assert_eq!(terminal_info(&env, None)["tmux_pane"], "%12");
+    }
+
+    #[test]
+    fn records_tmux_socket_and_kitty_socket() {
+        let t = with(&[("TMUX", "/tmp/tmux-501/work,1234,0"), ("TMUX_PANE", "%12")]);
+        assert_eq!(t["tmux_socket"], "/tmp/tmux-501/work");
+        assert_eq!(t["tmux_pane"], "%12");
+        let t = with(&[("TMUX_PANE", "%12")]);
+        assert!(t.get("tmux_socket").is_none() && t.get("tmux_pane").is_none());
+        let t = with(&[
+            ("KITTY_LISTEN_ON", "unix:/tmp/kitty-77"),
+            ("KITTY_WINDOW_ID", "1"),
+        ]);
+        assert_eq!(t["kitty_listen_on"], "unix:/tmp/kitty-77");
+        assert_eq!(t["label"], "kitty · window 1");
+        let long = "unix:/".to_string() + &"a".repeat(1994);
+        let env = |k: &str| (k == "KITTY_LISTEN_ON").then(|| long.clone());
+        assert!(terminal_info(&env, None).get("kitty_listen_on").is_none());
     }
 
     fn with(pairs: &'static [(&'static str, &'static str)]) -> Map<String, Value> {

@@ -295,6 +295,7 @@ pub fn ai_summary(run: Runner, root: &Path, claude: &str, transcript: &Path) -> 
             stdin: Some(input.as_bytes()),
             cwd: Some(root),
             env: &[("WATCHKEEPER_CHILD", "1")],
+            quiet: false,
         },
         SUMMARY_TIMEOUT,
     )

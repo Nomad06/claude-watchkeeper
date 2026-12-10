@@ -82,7 +82,7 @@
       "tmux_pane": "%7"
     },
     "capabilities": {
-      "jump": null,
+      "jump": "tmux",
       "reply": false,
       "answer": false
     }

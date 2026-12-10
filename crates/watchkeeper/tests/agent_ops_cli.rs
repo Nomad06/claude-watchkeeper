@@ -156,7 +156,7 @@ fn api_ops_match_spec() {
 }
 
 #[test]
-fn unsupported_until_later() {
+fn unsupported_touches_nothing() {
     let a = AgentProc::start_with(Some(NOW), true, |f| {
         let v = json!({"session_id": "w-1", "cwd": "/home/u/api", "state": "working",
             "updated_at": NOW, "started_at": NOW - 60});
@@ -898,4 +898,445 @@ fn data_stats_counts() {
     assert!(folders[3]["files"].as_u64().unwrap() >= 1, "{r}");
     let sum: u64 = folders.iter().map(|f| f["bytes"].as_u64().unwrap()).sum();
     assert_eq!(r["total_bytes"], sum);
+}
+
+#[test]
+fn jump_tmux_from_the_agent() {
+    let a = AgentProc::start_with(Some(NOW), true, |f| {
+        let s = json!({
+            "session_id": "s-1",
+            "cwd": "/home/u/work",
+            "state": "needs-you",
+            "reason": "question",
+            "updated_at": NOW,
+            "turn_ended_at": NOW,
+            "terminal": {"program": "tmux", "tmux_pane": "%3", "tty": "/dev/ttys012", "label": "tmux work:3"}
+        });
+        plant(f, "sessions/s-1.json", &s.to_string());
+        f.set_agents(&json!([{"sessionId": "s-1", "id": "ab12", "cwd": "/home/u/work", "status": "waiting"}]));
+        f.script(
+            "tmux",
+            "case \"$*\" in *display-message*) echo /dev/ttys012;; esac",
+        );
+    });
+    assert_eq!(
+        a.request(&json!({"op": "refresh", "id": 1})),
+        json!({"id": 1, "ok": true})
+    );
+    assert_eq!(
+        a.request(&json!({"op": "jump", "id": 2, "sid": "s-1"})),
+        json!({"id": 2, "ok": true, "method": "tmux"})
+    );
+    assert_eq!(
+        a.fakes().calls_of("tmux"),
+        [
+            "display-message -p -t %3 #{pane_tty}",
+            "switch-client -t %3",
+            "select-window -t %3",
+            "select-pane -t %3",
+        ]
+    );
+    let snap = a.request(&json!({"op": "snapshot", "id": 3}));
+    assert_eq!(snap["sessions"][0]["capabilities"]["jump"], "tmux");
+}
+
+#[test]
+fn jump_fallback_from_the_agent() {
+    let a = AgentProc::start_with(Some(NOW), true, |f| {
+        let s = json!({
+            "session_id": "s-1",
+            "cwd": "/home/u/api",
+            "state": "needs-you",
+            "updated_at": NOW,
+            "terminal": {"program": "ghostty", "label": "Ghostty"}
+        });
+        plant(f, "sessions/s-1.json", &s.to_string());
+        f.set_agents(
+            &json!([{"sessionId": "s-1", "id": "ab12", "cwd": "/home/u/api", "status": "waiting"}]),
+        );
+    });
+    assert_eq!(
+        a.request(&json!({"op": "refresh", "id": 1})),
+        json!({"id": 1, "ok": true})
+    );
+    let r = a.request(&json!({"op": "jump", "id": 2, "sid": "s-1"}));
+    #[cfg(target_os = "macos")]
+    {
+        assert_eq!(
+            r,
+            json!({
+                "id": 2,
+                "ok": true,
+                "method": "fallback",
+                "app": "Ghostty",
+                "front": true,
+                "command": "claude attach ab12",
+                "copied": true
+            })
+        );
+        assert_eq!(
+            std::fs::read_to_string(a.fakes().calls().join("pbcopy.in")).unwrap(),
+            "claude attach ab12"
+        );
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        assert_eq!(
+            r,
+            json!({
+                "id": 2,
+                "ok": true,
+                "method": "fallback",
+                "app": null,
+                "front": false,
+                "command": "claude attach ab12",
+                "copied": false
+            })
+        );
+        assert_eq!(called(a.fakes()), ["claude"]);
+    }
+}
+
+#[test]
+fn ended_session_is_gone() {
+    let a = AgentProc::start_with(Some(NOW), true, |f| {
+        let ended = json!({
+            "session_id": "e-1",
+            "cwd": "/home/u/e",
+            "state": "ended",
+            "terminal": {"program": "Apple_Terminal", "tty": "/dev/ttys004"}
+        });
+        plant(f, "sessions/e-1.json", &ended.to_string());
+        let live = json!({
+            "session_id": "n-1",
+            "cwd": "/home/u/n",
+            "state": "needs-you",
+            "updated_at": NOW,
+            "terminal": {"program": "tmux", "tmux_pane": "%3"}
+        });
+        plant(f, "sessions/n-1.json", &live.to_string());
+    });
+    assert_eq!(
+        a.request(&json!({"op": "jump", "id": 1, "sid": "e-1"})),
+        json!({"id": 1, "ok": false, "error": "gone"})
+    );
+    assert_eq!(called(a.fakes()), Vec::<String>::new());
+
+    assert_eq!(
+        a.request(&json!({"op": "refresh", "id": 2})),
+        json!({"id": 2, "ok": true})
+    );
+    assert_eq!(
+        a.request(&json!({"op": "jump", "id": 3, "sid": "n-1"})),
+        json!({"id": 3, "ok": false, "error": "gone"})
+    );
+    assert_eq!(called(a.fakes()), ["claude"]);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn jump_terminal_needs_a_listing() {
+    let a = AgentProc::start_with(Some(NOW), true, |f| {
+        let s = json!({
+            "session_id": "t-1",
+            "cwd": "/home/u/t",
+            "state": "needs-you",
+            "updated_at": NOW,
+            "terminal": {"program": "Apple_Terminal", "tty": "/dev/ttys004"}
+        });
+        plant(f, "sessions/t-1.json", &s.to_string());
+        f.set_agents(&json!([{"sessionId": "t-1", "cwd": "/home/u/t", "status": "waiting"}]));
+        f.script("osascript", "echo ok");
+    });
+    assert_eq!(
+        a.request(&json!({"op": "jump", "id": 1, "sid": "t-1"})),
+        json!({
+            "id": 1,
+            "ok": true,
+            "method": "fallback",
+            "app": "Terminal",
+            "front": true,
+            "command": null,
+            "copied": false
+        })
+    );
+    assert!(a.fakes().calls_of("osascript").is_empty());
+
+    assert_eq!(
+        a.request(&json!({"op": "refresh", "id": 2})),
+        json!({"id": 2, "ok": true})
+    );
+    assert_eq!(
+        a.request(&json!({"op": "jump", "id": 3, "sid": "t-1"})),
+        json!({"id": 3, "ok": true, "method": "terminal"})
+    );
+    assert_eq!(a.fakes().calls_of("osascript").len(), 1);
+}
+
+#[test]
+fn jump_request_errors() {
+    let a = AgentProc::start(Some(NOW));
+    assert_eq!(
+        a.request(&json!({"op": "jump", "id": 1}))["error"],
+        "bad_request"
+    );
+    for (i, sid) in ["../x", "-x", "missing"].into_iter().enumerate() {
+        assert_eq!(
+            a.request(&json!({"op": "jump", "id": i + 2, "sid": sid}))["error"],
+            "not_found",
+            "{sid}"
+        );
+    }
+}
+
+#[test]
+fn jump_never_blocks_the_loop() {
+    use std::io::Write;
+    use std::os::unix::net::UnixStream;
+
+    let a = AgentProc::start_with(Some(NOW), true, |f| {
+        let s = json!({
+            "session_id": "s-1",
+            "cwd": "/home/u/s",
+            "state": "needs-you",
+            "updated_at": NOW,
+            // A recorded tty: with no poll, tmux needs one (RF-15b).
+            "terminal": {"program": "tmux", "tmux_pane": "%3", "tty": "/dev/ttys012"}
+        });
+        plant(f, "sessions/s-1.json", &s.to_string());
+        f.script("tmux", "sleep 5");
+    });
+    let mut sock = UnixStream::connect(wk_core::client::sock_path(&a.data())).unwrap();
+    sock.write_all(b"{\"op\":\"jump\",\"sid\":\"s-1\",\"id\":1}\n")
+        .unwrap();
+    sock.flush().unwrap();
+    assert!(
+        wait_until(Duration::from_secs(5), || !a
+            .fakes()
+            .calls_of("tmux")
+            .is_empty()),
+        "terminal worker never started tmux"
+    );
+
+    let t = Instant::now();
+    let snap = a.request(&json!({"op": "snapshot", "id": 2}));
+    assert_eq!(snap["ok"], true);
+    assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
+
+    let t = Instant::now();
+    let notify = a.request(&json!({"op": "test_notify", "id": 3, "channel": "desktop"}));
+    assert_eq!(notify["ok"], true);
+    assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
+}
+
+#[test]
+fn open_in_new_tab_ops() {
+    let a = AgentProc::start_with(Some(NOW), true, |f| {
+        let data = f.data();
+        let tmp = data.parent().unwrap();
+        let proj = tmp.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+        let gone = tmp.join("gone");
+        plant(
+            f,
+            "sessions/l-2.json",
+            &json!({
+                "session_id": "l-2",
+                "cwd": proj,
+                "state": "ended",
+                "started_at": NOW - 7200
+            })
+            .to_string(),
+        );
+        plant(
+            f,
+            "sessions/n-1.json",
+            &json!({
+                "session_id": "n-1",
+                "cwd": "/home/u/n",
+                "state": "working",
+                "started_at": NOW - 60,
+                "terminal": {"program": "tmux", "tmux_pane": "%5"}
+            })
+            .to_string(),
+        );
+        plant(
+            f,
+            "sessions/g-3.json",
+            &json!({
+                "session_id": "g-3",
+                "cwd": gone,
+                "state": "ended",
+                "started_at": NOW - 3600
+            })
+            .to_string(),
+        );
+    });
+    let proj = a.data().parent().unwrap().join("proj");
+    let claude = a.fakes().fakebin().join("claude");
+
+    assert_eq!(
+        a.request(&json!({"op": "open_in_new_tab", "id": 1, "sid": "l-2", "check": true})),
+        json!({"id": 1, "ok": true, "method": "tmux"})
+    );
+    assert!(a.fakes().calls_of("tmux").is_empty());
+
+    assert_eq!(
+        a.request(&json!({"op": "open_in_new_tab", "id": 2, "sid": "l-2"})),
+        json!({"id": 2, "ok": true, "method": "tmux"})
+    );
+    assert_eq!(
+        a.fakes().calls_of("tmux"),
+        [format!(
+            "new-window -c {} -- {} -r l-2",
+            proj.display(),
+            claude.display()
+        )]
+    );
+
+    assert_eq!(
+        a.request(&json!({"op": "open_in_new_tab", "id": 3, "sid": "g-3"})),
+        json!({"id": 3, "ok": false, "error": "not_found"})
+    );
+    assert_eq!(
+        a.request(&json!({"op": "open_in_new_tab", "id": 4, "sid": "-x"})),
+        json!({"id": 4, "ok": false, "error": "not_found"})
+    );
+    assert_eq!(a.fakes().calls_of("tmux").len(), 1);
+
+    a.fakes()
+        .set_agents(&json!([{"sessionId": "l-2", "cwd": proj, "status": "idle"}]));
+    assert_eq!(
+        a.request(&json!({"op": "refresh", "id": 5})),
+        json!({"id": 5, "ok": true})
+    );
+    assert_eq!(
+        a.request(&json!({"op": "open_in_new_tab", "id": 6, "sid": "l-2"})),
+        json!({"id": 6, "ok": false, "error": "running"})
+    );
+    assert_eq!(a.fakes().calls_of("tmux").len(), 1);
+
+    plant(
+        a.fakes(),
+        "sessions/n-1.json",
+        &json!({
+            "session_id": "n-1",
+            "cwd": "/home/u/n",
+            "state": "working",
+            "started_at": NOW - 60,
+            "terminal": {"program": "iTerm.app", "iterm_session": "w0t0p0:AB12"}
+        })
+        .to_string(),
+    );
+    assert_eq!(
+        a.request(&json!({"op": "open_in_new_tab", "id": 7, "sid": "l-2"})),
+        json!({"id": 7, "ok": false, "error": "unsupported"})
+    );
+    assert_eq!(a.fakes().calls_of("tmux").len(), 1);
+}
+
+/// I-3: tmux expands `new-window -c` as a format, so a `#` in the folder
+/// goes to tmux as `##`, its literal `#`.
+#[test]
+fn open_in_new_tab_tmux_folder_is_literal() {
+    let folders = ["C#Tools", "#(x)"];
+    let a = AgentProc::start_with(Some(NOW), true, |f| {
+        let tmp = f.data().parent().unwrap().to_path_buf();
+        for (i, name) in folders.iter().enumerate() {
+            let dir = tmp.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            plant(
+                f,
+                &format!("sessions/h-{i}.json"),
+                &json!({
+                    "session_id": format!("h-{i}"),
+                    "cwd": dir,
+                    "state": "ended",
+                    "started_at": NOW - 7200
+                })
+                .to_string(),
+            );
+        }
+        plant(
+            f,
+            "sessions/n-1.json",
+            &json!({
+                "session_id": "n-1",
+                "cwd": "/home/u/n",
+                "state": "working",
+                "started_at": NOW - 60,
+                "terminal": {"program": "tmux", "tmux_pane": "%5"}
+            })
+            .to_string(),
+        );
+    });
+    let tmp = a.data().parent().unwrap().to_path_buf();
+    let claude = a.fakes().fakebin().join("claude");
+    for i in 0..folders.len() {
+        assert_eq!(
+            a.request(&json!({"op": "open_in_new_tab", "id": i, "sid": format!("h-{i}")})),
+            json!({"id": i, "ok": true, "method": "tmux"})
+        );
+    }
+    let (tmp, claude) = (tmp.display(), claude.display());
+    assert_eq!(
+        a.fakes().calls_of("tmux"),
+        [
+            format!("new-window -c {tmp}/C##Tools -- {claude} -r h-0"),
+            format!("new-window -c {tmp}/##(x) -- {claude} -r h-1"),
+        ]
+    );
+}
+
+/// RF-7b: tmux keeps a `#` run before `[` as it is, and splits commands at an
+/// argument that ends in `;`. Such a folder can't reach tmux literally, so the
+/// op answers `unsupported`, with `check` too, and runs nothing.
+#[test]
+fn open_in_new_tab_tmux_refuses_unsafe_folders() {
+    let folders = ["a#[b]", "x;"];
+    let a = AgentProc::start_with(Some(NOW), true, |f| {
+        let tmp = f.data().parent().unwrap().to_path_buf();
+        for (i, name) in folders.iter().enumerate() {
+            let dir = tmp.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            plant(
+                f,
+                &format!("sessions/h-{i}.json"),
+                &json!({
+                    "session_id": format!("h-{i}"),
+                    "cwd": dir,
+                    "state": "ended",
+                    "started_at": NOW - 7200
+                })
+                .to_string(),
+            );
+        }
+        plant(
+            f,
+            "sessions/n-1.json",
+            &json!({
+                "session_id": "n-1",
+                "cwd": "/home/u/n",
+                "state": "working",
+                "started_at": NOW - 60,
+                "terminal": {"program": "tmux", "tmux_pane": "%5"}
+            })
+            .to_string(),
+        );
+    });
+    for (i, name) in folders.iter().enumerate() {
+        for check in [true, false] {
+            assert_eq!(
+                a.request(&json!({
+                    "op": "open_in_new_tab",
+                    "id": i,
+                    "sid": format!("h-{i}"),
+                    "check": check
+                })),
+                json!({"id": i, "ok": false, "error": "unsupported"}),
+                "{name} check={check}"
+            );
+        }
+    }
+    assert!(a.fakes().calls_of("tmux").is_empty());
 }

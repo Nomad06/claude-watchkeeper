@@ -1,5 +1,6 @@
 //! A temp copy of the design fixture (`tests/fixtures/design`), a fake
-//! `claude` and a command that sees only that.
+//! `claude`, recording fakes for every other guarded tool and a command that
+//! sees only that.
 #![allow(dead_code)]
 
 use std::os::unix::fs::PermissionsExt;
@@ -50,6 +51,14 @@ pub fn fixture() -> Fixture {
     )
     .unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let others: Vec<&str> = GUARDED.into_iter().filter(|n| *n != "claude").collect();
+    write_fakes(
+        &dir.join("bin"),
+        &dir.join("calls"),
+        &dir.join("answers"),
+        &dir.join("sent.log"),
+        &others,
+    );
     let env = std::fs::read_to_string(dir.join("fixture.env")).unwrap();
     let now = env
         .lines()
@@ -69,25 +78,37 @@ impl Fixture {
         self.dir.join("wk")
     }
 
+    /// The binary with only the fixture's variables, after `guard` passes on
+    /// them (ruling R2-1).
     pub fn cmd(&self, args: &[&str]) -> Command {
+        let bin = self.dir.join("bin");
         let mut c = Command::new(env!("CARGO_BIN_EXE_watchkeeper"));
         c.args(args)
-            .env(
-                "PATH",
-                format!("{}:/usr/bin:/bin", self.dir.join("bin").display()),
-            )
+            .env_clear()
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
             .env("HOME", self.home())
             .env("WATCHKEEPER_DIR", self.data())
             .env("WATCHKEEPER_NOW", &self.now)
             .env("FAKE_AGENTS", self.dir.join("agents.json"))
             .env("TZ", "UTC")
             .env("WATCHKEEPER_SECRET_BACKEND", "file")
-            .env("WATCHKEEPER_CLAUDE", self.dir.join("bin/claude"))
-            .env_remove("WATCHKEEPER_STALE_MIN")
-            .env_remove("NO_COLOR")
-            .env_remove("CLICOLOR_FORCE")
-            .env_remove("COLORTERM");
+            .env("WATCHKEEPER_CLAUDE", bin.join("claude"));
+        let env: Vec<(String, String)> = c
+            .get_envs()
+            .filter_map(|(k, v)| Some((k.to_str()?.to_string(), v?.to_str()?.to_string())))
+            .collect();
+        guard(&bin, &env);
         c
+    }
+
+    /// Makes the fake `name` source `sh` after it records a call.
+    pub fn script(&self, name: &str, sh: &str) {
+        std::fs::write(self.dir.join("answers").join(format!("{name}.sh")), sh).unwrap();
+    }
+
+    /// The lines of `calls/{name}`: one per call of that fake.
+    pub fn calls_of(&self, name: &str) -> Vec<String> {
+        lines_of(&self.dir.join("calls").join(name))
     }
 }
 
@@ -186,7 +207,7 @@ impl Drop for KillOnDrop {
 /// `/tmp` root, the `Fakes` env (temp `HOME`, file secrets, fakes first on
 /// `PATH`, the fake `claude`), `check()` before every spawn, and killed and
 /// reaped on drop. Layout: `{tmp}/data` is the data folder; `fakebin`,
-/// `home`, `calls`, `sent.log` and `agent.err` sit beside it.
+/// `home`, `calls`, `answers`, `sent.log` and `agent.err` sit beside it.
 pub struct AgentProc {
     child: Option<std::process::Child>,
     fakes: Fakes,
@@ -355,8 +376,9 @@ impl Drop for AgentProc {
     }
 }
 
-/// Every tool a sender, the agent or the installer may start by bare name.
-pub const GUARDED: [&str; 7] = [
+/// Every tool a sender, the agent, the installer or a jump may start by bare
+/// name: the 7 from M2, then the terminal tools.
+pub const GUARDED: [&str; 15] = [
     "osascript",
     "notify-send",
     "curl",
@@ -364,12 +386,88 @@ pub const GUARDED: [&str; 7] = [
     "claude",
     "launchctl",
     "systemctl",
+    "tmux",
+    "wezterm",
+    "kitty",
+    "open",
+    "pbcopy",
+    "wl-copy",
+    "xclip",
+    "xsel",
 ];
+
+/// One recording fake per name in `bin`. Each appends its arguments to
+/// `calls/{name}` (a clipboard tool also appends its stdin to
+/// `calls/{name}.in`), then sources `answers/{name}.sh` when that exists: a test's own `sh`
+/// snippet, which can `echo`, `sleep` or `exit`. Then `osascript` logs to
+/// `sent_log` only a `display notification`, `notify-send` always; `curl`
+/// (its stdin also recorded) answers 200 and `claude` answers `agents` with
+/// the `agents.json` beside `bin`.
+pub fn write_fakes(bin: &Path, calls: &Path, answers: &Path, sent_log: &Path, names: &[&str]) {
+    for p in [bin, calls, answers, sent_log] {
+        let shown = p.to_str().unwrap();
+        assert!(!shown.contains('\''), "guard: a quote in {shown}");
+    }
+    for d in [bin, calls, answers] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let sent = sent_log.display();
+    for name in names {
+        let log = calls.join(name).display().to_string();
+        let mut s = format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >>'{log}'\n");
+        match *name {
+            "pbcopy" | "wl-copy" | "xclip" | "xsel" => s.push_str(&format!("cat >>'{log}.in'\n")),
+            "curl" => s.push_str(&format!("cat >>'{log}'\n")),
+            _ => {}
+        }
+        let answer = answers.join(format!("{name}.sh"));
+        s.push_str(&format!(
+            "if [ -f '{0}' ]; then . '{0}'; fi\n",
+            answer.display()
+        ));
+        match *name {
+            "osascript" => s.push_str(&format!(
+                "case \"$*\" in *'display notification'*) printf '%s\\n' \"$*\" >>'{sent}' ;; esac\n"
+            )),
+            "notify-send" => s.push_str(&format!("printf '%s\\n' \"$*\" >>'{sent}'\n")),
+            "curl" => s.push_str("printf 200\n"),
+            "claude" => s.push_str(&format!(
+                "case \"$1\" in\n  agents) cat '{}' ;;\n  -p) cat >/dev/null; printf 'Goal: g\\nDone: d\\nNext: n\\nBlocked: none\\n' ;;\nesac\n",
+                bin.parent().unwrap().join("agents.json").display()
+            )),
+            _ => {}
+        }
+        write_exec(&bin.join(name), &s);
+    }
+}
+
+/// The fail-closed check (ruling R2-1) on a command's environment: panics
+/// unless secrets use the file, every guarded name resolves inside `bin` on
+/// its `PATH` and `WATCHKEEPER_CLAUDE` is inside `bin`.
+fn guard(bin: &Path, env: &[(String, String)]) {
+    let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+    assert_eq!(get("WATCHKEEPER_SECRET_BACKEND"), Some("file"), "guard");
+    for name in GUARDED {
+        match lookup(name, get("PATH").unwrap_or("")) {
+            Some(p) if p.starts_with(bin) => {}
+            other => panic!(
+                "guard: {name} resolves to {}, not a fake",
+                other.map_or_else(|| "nothing".to_string(), |p| p.display().to_string())
+            ),
+        }
+    }
+    let claude = PathBuf::from(get("WATCHKEEPER_CLAUDE").unwrap_or(""));
+    assert!(
+        claude.starts_with(bin),
+        "guard: WATCHKEEPER_CLAUDE is not a fake"
+    );
+}
 
 /// The fail-closed test guard (ruling R2-1): recording fakes for every
 /// guarded tool, first on a `PATH` of their own, a temp `HOME`, file secrets.
-/// Layout under `tmp`: `data` (the data folder), `fakebin`, `home`, `calls`
-/// and `sent.log`, so nothing the fakes write sits inside the data folder.
+/// Layout under `tmp`: `data` (the data folder), `fakebin`, `home`, `calls`,
+/// `answers` and `sent.log`, so nothing the fakes write sits inside the data
+/// folder.
 pub struct Fakes {
     tmp: PathBuf,
 }
@@ -386,6 +484,12 @@ fn lookup(name: &str, path: &str) -> Option<PathBuf> {
         .find(|p| is_exec_file(p))
 }
 
+/// The lines of a file; none when it doesn't exist.
+fn lines_of(p: &Path) -> Vec<String> {
+    std::fs::read_to_string(p)
+        .map_or_else(|_| Vec::new(), |t| t.lines().map(String::from).collect())
+}
+
 fn write_exec(p: &Path, text: &str) {
     let _ = std::fs::remove_file(p);
     std::fs::write(p, text).unwrap();
@@ -397,27 +501,15 @@ impl Fakes {
         let f = Fakes {
             tmp: tmp.to_path_buf(),
         };
-        let shown = tmp.to_str().unwrap();
-        assert!(!shown.contains('\''), "guard: a quote in {shown}");
-        for d in [f.data(), f.fakebin(), f.home(), f.calls()] {
+        write_fakes(
+            &f.fakebin(),
+            &f.calls(),
+            &f.answers(),
+            &f.sent_log(),
+            &GUARDED,
+        );
+        for d in [f.data(), f.home()] {
             std::fs::create_dir_all(d).unwrap();
-        }
-        for name in GUARDED {
-            let calls = f.calls().join(name);
-            let mut s = format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >>'{}'\n", calls.display());
-            match name {
-                "osascript" | "notify-send" => s.push_str(&format!(
-                    "printf '%s\\n' \"$*\" >>'{}'\n",
-                    f.sent_log().display()
-                )),
-                "curl" => s.push_str(&format!("cat >>'{}'\nprintf 200\n", calls.display())),
-                "claude" => s.push_str(&format!(
-                    "case \"$1\" in\n  agents) cat '{}' ;;\n  -p) cat >/dev/null; printf 'Goal: g\\nDone: d\\nNext: n\\nBlocked: none\\n' ;;\nesac\n",
-                    f.tmp.join("agents.json").display()
-                )),
-                _ => {}
-            }
-            write_exec(&f.fakebin().join(name), &s);
         }
         let path = std::env::var("PATH").unwrap_or_default();
         let jq = lookup("jq", &path).unwrap_or_else(|| panic!("guard: jq not found"));
@@ -438,14 +530,30 @@ impl Fakes {
         self.tmp.join("home")
     }
 
-    /// `calls/{name}`: one line of arguments per call (and `curl`'s stdin).
+    /// `calls/{name}`: one line of arguments per call (and `curl`'s stdin);
+    /// `calls/{name}.in`: a clipboard tool's stdin.
     pub fn calls(&self) -> PathBuf {
         self.tmp.join("calls")
+    }
+
+    /// `answers/{name}.sh`: what the fake `name` does after recording a call.
+    pub fn answers(&self) -> PathBuf {
+        self.tmp.join("answers")
+    }
+
+    /// Makes the fake `name` source `sh` after it records a call.
+    pub fn script(&self, name: &str, sh: &str) {
+        std::fs::write(self.answers().join(format!("{name}.sh")), sh).unwrap();
     }
 
     /// One line per desktop notification.
     pub fn sent_log(&self) -> PathBuf {
         self.tmp.join("sent.log")
+    }
+
+    /// The lines of `calls/{name}`: one per call of that fake.
+    pub fn calls_of(&self, name: &str) -> Vec<String> {
+        lines_of(&self.calls().join(name))
     }
 
     /// How many desktop notifications the fakes have shown.
@@ -488,24 +596,7 @@ impl Fakes {
 
     /// Panics unless every guarded name resolves to a fake on `env()`'s `PATH`.
     pub fn check(&self) {
-        let env = self.env();
-        let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
-        assert_eq!(get("WATCHKEEPER_SECRET_BACKEND"), Some("file"), "guard");
-        let bin = self.fakebin();
-        for name in GUARDED {
-            match lookup(name, get("PATH").unwrap_or("")) {
-                Some(p) if p.starts_with(&bin) => {}
-                other => panic!(
-                    "guard: {name} resolves to {}, not a fake",
-                    other.map_or_else(|| "nothing".to_string(), |p| p.display().to_string())
-                ),
-            }
-        }
-        let claude = PathBuf::from(get("WATCHKEEPER_CLAUDE").unwrap_or(""));
-        assert!(
-            claude.starts_with(&bin),
-            "guard: WATCHKEEPER_CLAUDE is not a fake"
-        );
+        guard(&self.fakebin(), &self.env());
     }
 
     /// The binary with only `env()` and `TZ=UTC`, after `check()`.
@@ -525,6 +616,45 @@ fn fakes_guard_refuses_real_tools() {
     f.check();
     std::fs::remove_file(f.fakebin().join("osascript")).unwrap();
     f.check();
+}
+
+#[test]
+#[should_panic(expected = "guard: tmux")]
+fn fakes_guard_covers_terminal_tools() {
+    let t = tempdir();
+    let f = Fakes::new(t.path());
+    f.check();
+    std::fs::remove_file(f.fakebin().join("tmux")).unwrap();
+    f.check();
+}
+
+#[test]
+#[should_panic(expected = "guard: pbcopy")]
+fn fixture_guard_covers_terminal_tools() {
+    let fx = fixture();
+    fx.cmd(&["status"]);
+    std::fs::remove_file(fx.dir.join("bin/pbcopy")).unwrap();
+    fx.cmd(&["status"]);
+}
+
+#[test]
+fn osascript_fake_counts_only_notifications() {
+    let t = tempdir();
+    let f = Fakes::new(t.path());
+    // The fake by its full path: a bare `osascript` could be the real one.
+    let run = |script: &str| {
+        let st = Command::new(f.fakebin().join("osascript"))
+            .args(["-e", script])
+            .stdin(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(st.success());
+    };
+    run("tell application id \"x\" to activate");
+    assert_eq!(f.sends(), 0);
+    assert_eq!(f.calls_of("osascript").len(), 1);
+    run("display notification \"b\"");
+    assert_eq!(f.sends(), 1);
 }
 
 impl Fixture {

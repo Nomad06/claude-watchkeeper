@@ -24,6 +24,9 @@ pub struct Spec<'a> {
     pub stdin: Option<&'a [u8]>,
     pub cwd: Option<&'a Path>,
     pub env: &'a [(&'a str, &'a str)],
+    /// Send stdout to null and return `Ok(vec![])` at exit 0 without waiting
+    /// for a pipe to close (used by `open` and forking clipboard tools).
+    pub quiet: bool,
 }
 
 /// How senders start processes. Tests pass a recording one.
@@ -49,6 +52,7 @@ pub fn run(program: &str, args: &[&str], timeout: Duration) -> Result<Vec<u8>, R
             stdin: None,
             cwd: None,
             env: &[],
+            quiet: false,
         },
         timeout,
     )
@@ -64,7 +68,11 @@ pub fn run_spec(s: &Spec, timeout: Duration) -> Result<Vec<u8>, RunError> {
         } else {
             Stdio::null()
         })
-        .stdout(Stdio::piped())
+        .stdout(if s.quiet {
+            Stdio::null()
+        } else {
+            Stdio::piped()
+        })
         .stderr(Stdio::null())
         .process_group(0);
     if let Some(d) = s.cwd {
@@ -84,17 +92,22 @@ pub fn run_spec(s: &Spec, timeout: Duration) -> Result<Vec<u8>, RunError> {
             let _ = pipe.write_all(&bytes);
         });
     }
-    let out = child.stdout.take().ok_or(RunError::Failed)?;
-    let (tx, rx) = mpsc::channel();
-    // Never joined: a process outside the group may hold the pipe open.
-    std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let mut out = out;
-        let _ = (&mut out).take(MAX_OUT).read_to_end(&mut buf);
-        let _ = tx.send(buf);
-        // Keep draining so a chatty child is never stuck on a full pipe.
-        let _ = std::io::copy(&mut out, &mut std::io::sink());
-    });
+    let rx = if s.quiet {
+        None
+    } else {
+        let out = child.stdout.take().ok_or(RunError::Failed)?;
+        let (tx, rx) = mpsc::channel();
+        // Never joined: a process outside the group may hold the pipe open.
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let mut out = out;
+            let _ = (&mut out).take(MAX_OUT).read_to_end(&mut buf);
+            let _ = tx.send(buf);
+            // Keep draining so a chatty child is never stuck on a full pipe.
+            let _ = std::io::copy(&mut out, &mut std::io::sink());
+        });
+        Some(rx)
+    };
     let pid = child.id() as libc::pid_t;
     let deadline = Instant::now() + timeout;
     let status = loop {
@@ -116,9 +129,14 @@ pub fn run_spec(s: &Spec, timeout: Duration) -> Result<Vec<u8>, RunError> {
     if !status.success() {
         return Err(RunError::Failed);
     }
-    let left = deadline.saturating_duration_since(Instant::now());
-    rx.recv_timeout(left.max(GRACE))
-        .map_err(|_| RunError::TimedOut)
+    match rx {
+        None => Ok(Vec::new()),
+        Some(rx) => {
+            let left = deadline.saturating_duration_since(Instant::now());
+            rx.recv_timeout(left.max(GRACE))
+                .map_err(|_| RunError::TimedOut)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -198,6 +216,7 @@ mod tests {
                 stdin: Some(b"a"),
                 cwd: Some(dir.path()),
                 env: &[("X", "b")],
+                quiet: false,
             },
             T,
         )
@@ -206,5 +225,23 @@ mod tests {
             String::from_utf8(out).unwrap(),
             format!("ab{}\n", canon.display())
         );
+    }
+
+    #[test]
+    fn quiet_spec_does_not_wait_for_a_server() {
+        let t = Instant::now();
+        let r = run_spec(
+            &Spec {
+                program: "/bin/sh",
+                args: &["-c", "(sleep 3) & exit 0"],
+                stdin: None,
+                cwd: None,
+                env: &[],
+                quiet: true,
+            },
+            Duration::from_secs(2),
+        );
+        assert_eq!(r, Ok(vec![]));
+        assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
     }
 }

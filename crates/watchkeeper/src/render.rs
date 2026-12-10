@@ -158,21 +158,31 @@ pub fn status_lines(list: &List, now: i64, all: bool, p: Paint) -> Vec<String> {
     out
 }
 
-pub fn next_line(s: Option<&Session>, now: i64, p: Paint) -> String {
-    let Some(s) = s else {
-        return copy::NOTHING_NEEDS_YOU.to_string();
-    };
+pub fn session_line(s: &Session, now: i64, p: Paint, wait: bool) -> String {
     let mut line = format!("{} {}", style::ARROW, bold(p, &folder(s)));
     let mission = fmt::clean(&s.mission);
     if !mission.is_empty() {
         line.push_str(&format!(" · {mission}"));
     }
-    if let Some(t) = s.since {
-        let waited = format!("— waited {}", fmt::age(now - t));
-        line.push(' ');
-        line.push_str(&color(p, style::TEXT_DIM, &waited));
+    if wait {
+        if let Some(t) = s.since {
+            let waited = format!("— waited {}", fmt::age(now - t));
+            line.push(' ');
+            line.push_str(&color(p, style::TEXT_DIM, &waited));
+        }
     }
     line
+}
+
+pub fn next_line(s: Option<&Session>, now: i64, p: Paint) -> String {
+    match s {
+        Some(s) => session_line(s, now, p, true),
+        None => copy::NOTHING_NEEDS_YOU.to_string(),
+    }
+}
+
+pub fn jump_line(text: &str, p: Paint) -> String {
+    format!("  {}", color(p, style::TEXT_DIM, text))
 }
 
 /// What `status --tmux` and `status --prompt` print: counts only, from the

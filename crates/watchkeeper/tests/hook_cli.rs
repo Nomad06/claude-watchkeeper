@@ -20,6 +20,22 @@ fn tmp() -> Tmp {
     Tmp(p)
 }
 
+/// Set by the caller's own terminal (the list in `tests/guard.sh`): `run()`
+/// removes them, so a developer's terminal never shows up in a recorded file.
+const TERMINAL_VARS: [&str; 11] = [
+    "TMUX",
+    "TMUX_PANE",
+    "TERM_PROGRAM",
+    "ITERM_SESSION_ID",
+    "TERM_SESSION_ID",
+    "WEZTERM_PANE",
+    "WEZTERM_UNIX_SOCKET",
+    "KITTY_WINDOW_ID",
+    "KITTY_LISTEN_ON",
+    "WAYLAND_DISPLAY",
+    "DISPLAY",
+];
+
 fn run(dir: &Path, event: &str, stdin: &[u8], env: &[(&str, &str)]) -> (i32, String) {
     let mut c = Command::new(env!("CARGO_BIN_EXE_watchkeeper"));
     c.arg("hook").arg(event);
@@ -27,6 +43,9 @@ fn run(dir: &Path, event: &str, stdin: &[u8], env: &[(&str, &str)]) -> (i32, Str
         if k.starts_with("WATCHKEEPER_") || k == "CLAUDE_CODE_ENTRYPOINT" || k.starts_with("TMUX") {
             c.env_remove(k);
         }
+    }
+    for k in TERMINAL_VARS {
+        c.env_remove(k);
     }
     c.env("WATCHKEEPER_DIR", dir);
     c.env("HOME", dir);
@@ -528,6 +547,36 @@ fn tmux_label_times_out() {
         .unwrap_or("")
         .to_string();
     assert!(!label.starts_with("tmux"), "{label}");
+}
+
+#[test]
+fn session_start_records_sockets() {
+    let d = tmp();
+    let path = fake_bin(&d.0, "tmux", "echo work:3");
+    let env = [
+        ("PATH", path.as_str()),
+        ("TMUX", "/tmp/tmux-501/work,1,0"),
+        ("TMUX_PANE", "%3"),
+        ("KITTY_LISTEN_ON", "unix:/tmp/k"),
+    ];
+    // The tmux label has a 250 ms probe; on a loaded machine it can miss, so try again.
+    let mut t = serde_json::Value::Null;
+    for _ in 0..5 {
+        run(
+            &d.0,
+            "SessionStart",
+            &input("s-1", serde_json::json!({})),
+            &env,
+        );
+        t = session(&d.0, "s-1")["terminal"].clone();
+        if t.get("label").is_some() {
+            break;
+        }
+    }
+    assert_eq!(t["tmux_socket"], "/tmp/tmux-501/work");
+    assert_eq!(t["tmux_pane"], "%3");
+    assert_eq!(t["kitty_listen_on"], "unix:/tmp/k");
+    assert_eq!(t["label"], "tmux work:3");
 }
 
 #[test]
