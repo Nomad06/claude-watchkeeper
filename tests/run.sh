@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Self-contained tests for the hook and the menu-bar script.
+# Self-contained tests for the hook, sessions, logbook, dispatch, notifications, and agent.
 # No Claude Code, no network, made-up data only. Run:  tests/run.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -18,7 +18,6 @@ if [ -n "${WATCHKEEPER_BIN:-}" ] && { [ ! -f "$WATCHKEEPER_BIN" ] || [ ! -x "$WA
   echo "tests/run.sh: WATCHKEEPER_BIN is not an executable file: $WATCHKEEPER_BIN" >&2
   exit 1
 fi
-MENU=menubar/watchkeeper.30s.sh
 pass=0; fail=0
 
 check() {  # check NAME ACTUAL EXPECTED
@@ -105,120 +104,7 @@ check "session end clears the mute marker" "$([ -e "$WATCHKEEPER_DIR/state/muted
 WATCHKEEPER_CHILD=1 ev Stop '{}' "s-child" >/dev/null
 check "WATCHKEEPER_CHILD does nothing" "$([ -e "$WATCHKEEPER_DIR/sessions/s-child.json" ] && echo yes || echo no)" "no"
 
-# ---------------------------------------------------------------- menu bar
-H="$T/home"; mkdir -p "$H/.claude/sessions" "$H/.claude/projects/-home-u-api" "$T/bin"
-now=$(date +%s)
-cat >"$T/bin/claude" <<'EOF'
-#!/bin/bash
-[ "$1 $2" = "agents --json" ] || exit 1
-cat "$FAKE_AGENTS"
-EOF
-chmod +x "$T/bin/claude"
-cat >"$T/agents.json" <<'EOF'
-[{"pid":101,"cwd":"/home/u/web-app","kind":"interactive","sessionId":"m-1","name":"web-app-1a","status":"idle"},
- {"pid":102,"cwd":"/home/u/api","kind":"interactive","sessionId":"m-2","name":"api-2b","status":"busy"},
- {"pid":103,"cwd":"/home/u/docs","kind":"interactive","sessionId":"m-3","name":"docs-3c","status":"waiting"},
- {"id":"abcd1234","cwd":"/home/u/infra","kind":"background","sessionId":"m-4","name":"Nightly job","state":"blocked"},
- {"pid":105,"cwd":"/home/u/cli","kind":"interactive","sessionId":"m-5","name":"cli-5e","status":"idle"}]
-EOF
-jq -nc --argjson t $((now - 1200)) '{state: "done", mission: "fix login redirect", next: "open PR", turn_ended_at: $t}' \
-  >"$WATCHKEEPER_DIR/sessions/m-1.json"
-jq -nc --argjson t $((now - 120)) '{state: "working", mission: "long migration", turn_ended_at: $t}' \
-  >"$WATCHKEEPER_DIR/sessions/m-5.json"
-printf '%s\n' '{"type":"user","isMeta":true,"message":{"content":"<command-name>/clear</command-name>"}}' \
-  '{"type":"user","message":{"content":[{"type":"text","text":"Διόρθωσε το τεστ επανασύνδεσης στο api, αποτυγχάνει κάθε δεύτερη φορά που τρέχει"}]}}' \
-  >"$H/.claude/projects/-home-u-api/m-2.jsonl"
-
-menu() { HOME="$H" FAKE_AGENTS="$T/agents.json" WATCHKEEPER_CLAUDE="$T/bin/claude" "$MENU"; }
-out=$(menu)
-check "menu title counts" "$(head -1 <<<"$out")" "✋2 ✅1 ⚙️2 🕸1"
-contains "done session with age and mission" "$out" "✅ 20m  web-app · fix login redirect"
-contains "next step in submenu" "$out" "--next: open PR"
-contains "waiting session needs you" "$out" "✋ docs · docs-3c"
-contains "blocked background session" "$out" "⛔ infra · Nightly job"
-contains "attach command for background session" "$out" "claude attach abcd1234"
-contains "purpose from first prompt, cut on a character" "$out" "api · Διόρθωσε το τεστ επανασύνδεσης στο api, αποτυγχάνει κάθε δε…"
-check "needs-you sorted first" "$(sed -n 3p <<<"$out" | cut -c1-4)" "✋ do"
-
-printf 'stale_minutes="30"\n' >"$WATCHKEEPER_DIR/config"
-check "stale_minutes from config" "$(menu | head -1)" "✋2 ✅1 ⚙️2"
-printf 'stale_minutes=abc\n' >"$WATCHKEEPER_DIR/config"
-check "bad stale_minutes falls back to 15" "$(menu | head -1)" "✋2 ✅1 ⚙️2 🕸1"
-rm -f "$WATCHKEEPER_DIR/config"
-
-# Hostile values must never become SwiftBar options (bash=... runs a program on click)
-cat >"$T/evil.json" <<'EOF'
-[{"pid":201,"cwd":"/home/u/x | bash=/tmp/pwn terminal=false","kind":"interactive","sessionId":"m-9 bash=/tmp/pwn","name":"evil\n| bash=/tmp/pwn","status":"idle"},
- {"pid":202,"cwd":"/home/u/ok","kind":"interactive","sessionId":"m-8","name":"ok-8","status":"idle"}]
-EOF
-jq -nc '{state: "done", mission: "a\n| bash=/tmp/pwn", next: "b | bash=/tmp/pwn\u001b[31m", turn_ended_at: "1; rm -rf /"}' \
-  >"$WATCHKEEPER_DIR/sessions/m-8.json"
-out=$(HOME="$H" FAKE_AGENTS="$T/evil.json" WATCHKEEPER_CLAUDE="$T/bin/claude" "$MENU")
-check "no injected option after a real separator" "$(awk -F'|' 'NF > 1 { for (i = 2; i <= NF; i++) if ($i ~ /pwn/) n++ } END { print n + 0 }' <<<"$out")" "0"
-check "no line starts with an injected separator" "$(grep -c '^[[:space:]]*|' <<<"$out")" "0"
-check "unsafe session id gets no copy action" "$(grep -c 'param2=m-9' <<<"$out")" "0"
-check "safe session id keeps its copy action" "$(grep -c 'param2=m-8 ' <<<"$out")" "1"
-check "no raw escape characters" "$(printf '%s' "$out" | LC_ALL=C tr -d '\n\t' | LC_ALL=C grep -c "$(printf '\033')")" "0"
-
-printf '[]' >"$T/empty.json"
-check "no sessions" "$(HOME="$H" FAKE_AGENTS="$T/empty.json" WATCHKEEPER_CLAUDE="$T/bin/claude" "$MENU" | head -1)" "⚓"
-check "old Claude Code" "$(HOME="$H" WATCHKEEPER_CLAUDE=/usr/bin/false "$MENU" | head -1)" "⚓ !"
-
-# ---------------------------------------------------------------- sessions parity with the menu
-# `watchkeeper sessions --json` must tell the same story as the menu: the title
-# counts and one row per session (group, minutes, folder, mission). Deliberate
-# differences it does not compare:
-#   - the order inside a group (Decision 1: the menu keeps `claude agents` order);
-#   - the age of a ⏳ row (the menu shows one for a file that says working while
-#     the agent isn't busy, never for ⚙️; the JSON can't tell them apart), so the
-#     minutes of group 4 rows are blanked on both sides;
-#   - the file fallback when `claude` fails (Decision 3: the menu shows a problem);
-#   - WATCHKEEPER_NOW in the hook (the hook always uses the clock).
-if [ -z "${WATCHKEEPER_BIN:-}" ]; then
-  echo "skip: sessions parity needs WATCHKEEPER_BIN"
-else
-  # The menu title rebuilt from the JSON: ✋ group 1, ✅ 2, ⚙️ 4, 💤 3, 🕸 stale.
-  json_title() {
-    jq -r '. as $all | def n($g): $all | map(select(.group == $g)) | length;
-           [[n(1), "\u270b"], [n(2), "\u2705"], [n(4), "\u2699\ufe0f"], [n(3), "\ud83d\udca4"]]
-           | map(select(.[0] > 0) | "\(.[1])\(.[0])") as $parts
-           | ($all | map(select(.stale)) | length) as $stale
-           | ($parts + (if $stale > 0 then ["\ud83d\udd78\($stale)"] else [] end)) | join(" ") | if . == "" then "\u2693" else . end'
-  }
-  # The JSON as group|minutes|folder|mission, the mission as the menu prints it.
-  json_rows() {  # json_rows NOW
-    jq -r --argjson now "$1" 'def clean: gsub("[[:cntrl:]]"; " ") | gsub("[|]"; "∣");
-      .[] | [.group, (if .group == 4 or .since == null then "" else (($now - .since) / 60 | floor) end), (.folder | clean),
-             ((if .reason == "permission" then "permission? · " else "" end) + (.mission | clean))]
-      | map(tostring) | join("|")'
-  }
-  # The menu session lines (between the first two "---") as group|minutes|folder|mission.
-  menu_rows() {
-    awk 'NR <= 2 { next } /^---$/ { exit } { print }' | grep -v '^--' | jq -Rr '
-      . as $line | sub(" \\| font=Menlo size=12.*$"; "") as $body | $body[0:1] as $icon | ($body | sub("^[^ ]+ "; "")) as $rest
-      | (if ($rest | test("^[0-9]+h[0-9]{2}m  ")) then ($rest | capture("^(?<h>[0-9]+)h(?<m>[0-9]{2})m  (?<r>.*)$") | [((.h | tonumber) * 60 + (.m | tonumber)), .r])
-         elif ($rest | test("^[0-9]+m  ")) then ($rest | capture("^(?<m>[0-9]+)m  (?<r>.*)$") | [(.m | tonumber), .r])
-         else [null, $rest] end) as [$min, $r]
-      | (if $icon == "✋" or $icon == "⛔" then 1 elif $icon == "✅" then 2 elif $icon == "💤" then 3
-         elif $icon == "⚙" then 4 elif $icon == "⏳" then (if ($line | test("color=#c80")) then 3 else 4 end) else 4 end) as $group
-      | ($r | split(" · ")) as $parts
-      | [$group, (if $group == 4 or $min == null then "" else $min end), $parts[0], ($parts[1:] | join(" · "))] | map(tostring) | join("|")'
-  }
-  parity() {  # parity NAME HOME DATA CLAUDE AGENTS NOW EXPECTED_TITLE
-    local menu_out json_out
-    menu_out=$(HOME="$2" WATCHKEEPER_DIR="$3" WATCHKEEPER_CLAUDE="$4" FAKE_AGENTS="$5" WATCHKEEPER_NOW="$6" "$MENU")
-    json_out=$(HOME="$2" WATCHKEEPER_DIR="$3" WATCHKEEPER_CLAUDE="$4" FAKE_AGENTS="$5" WATCHKEEPER_NOW="$6" "$WATCHKEEPER_BIN" sessions --json)
-    check "$1: menu title" "$(head -1 <<<"$menu_out")" "$7"
-    check "$1: title from the JSON" "$(json_title <<<"$json_out")" "$(head -1 <<<"$menu_out")"
-    check "$1: same rows" "$(json_rows "$6" <<<"$json_out" | LC_ALL=C sort)" "$(menu_rows <<<"$menu_out" | LC_ALL=C sort)"
-    check "$1: rows are not empty" "$([ -n "$(menu_rows <<<"$menu_out")" ] && echo rows || echo none)" "rows"
-  }
-  rm -f "$WATCHKEEPER_DIR/config"
-  parity "parity (menu fixture)" "$H" "$WATCHKEEPER_DIR" "$T/bin/claude" "$T/agents.json" "$now" "✋2 ✅1 ⚙️2 🕸1"
-  cp -R tests/fixtures/design "$T/design"
-  NOW_D=$(sed -n 's/^WATCHKEEPER_NOW=//p' "$T/design/fixture.env")
-  parity "parity (design fixture)" "$T/design/home" "$T/design/wk" "$T/bin/claude" "$T/design/agents.json" "$NOW_D" "✋3 ✅2 ⚙️2 💤1 🕸4"
-fi
+mkdir -p "$T/home"
 
 # ---------------------------------------------------------------- notifications
 D=scripts/dispatch.sh; L=scripts/logbook.sh; W="$WATCHKEEPER_DIR"
@@ -238,7 +124,7 @@ echo desktop >>"$FAKE_OUT/sends"
 EOF
 cp "$T/fake/osascript" "$T/fake/notify-send"
 # The test guard's other fakes (tests/guard.sh): they record their arguments and exit 0.
-for name in security claude launchctl systemctl; do
+for name in security claude launchctl systemctl pkill defaults; do
   printf '#!/bin/bash\nprintf "%%s\\n" "$*" >>"$FAKE_OUT/%s.calls"\n' "$name" >"$T/fake/$name"
 done
 chmod +x "$T/fake/"*
@@ -279,6 +165,11 @@ guard_fails "real tools on PATH" "guard: osascript resolves to" "$(guard_try /us
 mv "$T/fake/tmux" "$T/tmux.aside"
 guard_fails "no tmux fake" "guard: tmux resolves to" "$(guard_try)"
 mv "$T/tmux.aside" "$T/fake/tmux"
+for name in pkill defaults; do   # the installer's SwiftBar cleanup reaches the real SwiftBar
+  mv "$T/fake/$name" "$T/$name.aside"
+  guard_fails "no $name fake" "guard: $name resolves to" "$(guard_try)"
+  mv "$T/$name.aside" "$T/fake/$name"
+done
 guard_fails "TMUX set" "guard: TMUX is set" "$(TMUX=/x,1,0 guard_try)"
 PATH="$T/fake:$PATH" guard_fakes "$T/fake"
 
@@ -744,32 +635,6 @@ run "$SETUP" --default >/dev/null
 check "--default: desktop, other settings kept" "$(cnf notify),$(cnf stale_minutes)" "desktop,20"
 rm -f "$W/config"
 
-# ---------------------------------------------------------------- menu: notifications and logbook
-mkdir -p "$H/.local/bin"
-for b in pbcopy open; do printf '#!/bin/bash\n{ [ $# -gt 0 ] && printf "%%s " "$@"; cat 2>/dev/null; } >"$FAKE_OUT/%s.out" </dev/stdin\n' "$b" >"$H/.local/bin/$b"; done
-chmod +x "$H/.local/bin/"*
-reset_out; out=$(menu)
-contains "menu: notifications default" "$out" "🔔 Notifications: Mac"
-contains "menu: test notification item" "$out" "param1=test-notify"
-contains "menu: settings open in a terminal" "$out" "param1=setup terminal=true"
-contains "menu: closed session in logbook" "$out" "--it's; rm -rf ~ · fix flaky test | bash="
-contains "menu: logbook resume action" "$out" "param1=copy-resume param2=l-1 "
-printf 'notify=desktop,slack\n' >"$W/config"; contains "menu: Mac + Slack" "$(menu)" "🔔 Notifications: Mac + Slack"
-printf 'notify=none\n' >"$W/config"; out=$(menu)
-contains "menu: notifications off" "$out" "🔔 Notifications: off"
-check "menu: no test item when off" "$(grep -c 'param1=test-notify' <<<"$out")" "0"
-rm -f "$W/config"
-HOME="$H" "$MENU" pause; out=$(menu)
-contains "menu: paused" "$out" "🔕 Notifications paused until"
-contains "menu: resume item" "$out" "param1=unpause"
-HOME="$H" "$MENU" unpause; contains "menu: resumed" "$(menu)" "🔔 Notifications: Mac"
-HOME="$H" "$MENU" copy-resume l-1
-check "menu: copies the resume command" "$(cat "$FAKE_OUT/pbcopy.out")" "cd '/home/u/it'\''s; rm -rf ~' && claude -r l-1"
-reset_out; HOME="$H" "$MENU" copy-resume '../x'
-check "menu: unsafe id copies nothing" "$([ -e "$FAKE_OUT/pbcopy.out" ] && echo copied || echo none)" "none"
-HOME="$H" "$MENU" log 'x; rm'
-check "menu: bad day opens nothing" "$([ -e "$FAKE_OUT/open.out" ] && echo opened || echo none)" "none"
-
 # ---------------------------------------------------------------- conf_set goes through the binary (ruling R2-29)
 # Whenever the binary is installed (a regular executable file, whatever its version, the same
 # rule as the hook's handover), bash writes go through it and take its config lock.
@@ -853,6 +718,34 @@ KEYS
 else
   echo "skip: config parity (needs WATCHKEEPER_BIN)"
 fi
+
+# ---------------------------------------------------------------- SwiftBar compatibility stub (M4)
+# Older installers wrote a SwiftBar launcher that runs menubar/watchkeeper.30s.sh from the plugin
+# source. It must keep printing a menu, with no jq and no other tool, and its old click actions
+# must do nothing.
+mkdir -p "$T/no-tools"
+out=$(env -i PATH="$T/no-tools" HOME="$T/no-home" /bin/bash menubar/watchkeeper.30s.sh 2>&1)
+check "SwiftBar stub runs with no tools on PATH" "$?" "0"
+check "SwiftBar stub prints a title, a separator and one line" "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" "3"
+check "SwiftBar stub title" "$(printf '%s\n' "$out" | sed -n 1p)" "⚓"
+# No agent installed (no LaunchAgent): the app needs it (RF-20).
+contains "SwiftBar stub, no agent: says to install the agent" "$out" "Watchkeeper.app needs the watchkeeper agent: run the installer again without --no-agent"
+# The words follow the Mac (RF-20): sw_vers only, no other tool.
+mkdir -p "$T/stub-tools" "$T/stub-home/Library/LaunchAgents"
+printf '#!/bin/sh\necho "${STUB_MACOS:-14.5}"\n' >"$T/stub-tools/sw_vers"
+chmod 755 "$T/stub-tools/sw_vers"
+: >"$T/stub-home/Library/LaunchAgents/io.github.nomad06.watchkeeper.plist"
+out=$(env -i PATH="$T/stub-tools" HOME="$T/stub-home" STUB_MACOS=12.7.4 /bin/bash menubar/watchkeeper.30s.sh 2>&1)
+check "SwiftBar stub, macOS 12: three lines" "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" "3"
+contains "SwiftBar stub, macOS 12: says the app needs macOS 13" "$out" "Watchkeeper.app needs macOS 13 or later. Notifications keep working."
+out=$(env -i PATH="$T/stub-tools" HOME="$T/no-home" STUB_MACOS=12.7.4 /bin/bash menubar/watchkeeper.30s.sh 2>&1)
+contains "SwiftBar stub, macOS 12 and no agent: macOS comes first" "$out" "needs macOS 13 or later"
+out=$(env -i PATH="$T/stub-tools" HOME="$T/stub-home" /bin/bash menubar/watchkeeper.30s.sh 2>&1)
+contains "SwiftBar stub, macOS 14 with the agent: run the installer again" "$out" "Watchkeeper is now Watchkeeper.app: run the installer again to get it"
+out=$(env -i PATH="$T/no-tools" HOME="$T/no-home" /bin/bash menubar/watchkeeper.30s.sh copy "x" 2>&1)
+check "SwiftBar stub click action exits 0" "$?" "0"
+check "SwiftBar stub click action prints nothing" "$out" ""
+check "SwiftBar stub wrote nothing" "$([ -e "$T/no-home" ] && echo wrote || echo none)" "none"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" = 0 ]

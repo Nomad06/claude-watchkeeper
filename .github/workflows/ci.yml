@@ -19,7 +19,7 @@ jobs:
 
       - name: ShellCheck
         if: runner.os == 'Linux'
-        run: shellcheck -S warning -x install.sh scripts/*.sh menubar/watchkeeper.30s.sh tests/run.sh tests/perf.sh tests/install.sh tests/simulate-day.sh tests/guard.sh
+        run: shellcheck -S warning -x install.sh scripts/*.sh menubar/watchkeeper.30s.sh macos/*.sh tests/run.sh tests/perf.sh tests/install.sh tests/simulate-day.sh tests/guard.sh
 
       - name: Versions agree
         run: |
@@ -81,6 +81,7 @@ jobs:
         if: runner.os == 'Linux'
         run: test -x /usr/bin/time || { sudo apt-get update -qq && sudo apt-get install -y time; }
 
+      - run: cargo xtask tokens --check
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
@@ -95,3 +96,14 @@ jobs:
 
       - name: Speed and memory budgets
         run: WATCHKEEPER_BIN="$PWD/target/release/watchkeeper" tests/perf.sh
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Swift tests and golden snapshots
+        run: swift test --package-path macos
+
+      - name: Build Watchkeeper.app bundle
+        run: bash macos/bundle.sh --out "$RUNNER_TEMP/bundle"

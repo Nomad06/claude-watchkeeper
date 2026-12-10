@@ -308,33 +308,48 @@ fn agent_check(p: &Probe) -> Option<Check> {
     })
 }
 
-/// (M2) On Linux, the binary and its systemd unit mean nothing needs jq.
+fn app_installed(p: &Probe) -> bool {
+    if !p.mac || p.home.as_os_str().is_empty() {
+        return false;
+    }
+    // `WATCHKEEPER_SYSTEM_APPS` stands in for /Applications in tests only,
+    // as in install.sh, so a test never looks at (or `pgrep`s for) the
+    // machine's own app.
+    let system = (p.env)("WATCHKEEPER_SYSTEM_APPS")
+        .filter(|d| !d.is_empty())
+        .unwrap_or_else(|| "/Applications".into());
+    let apps = [
+        Path::new(&system).join("Watchkeeper.app"),
+        p.home.join("Applications/Watchkeeper.app"),
+    ];
+    apps.iter().any(|a| (p.exists)(a))
+}
+
+/// (M4) On Linux when binary + systemd unit exist, or on macOS when binary + launchd plist + Watchkeeper.app exist, nothing needs jq.
 fn jq_needed(p: &Probe) -> bool {
-    p.mac || !installed(p) || !service_file(p).is_some_and(|f| (p.exists)(&f))
+    !installed(p)
+        || !service_file(p).is_some_and(|f| (p.exists)(&f))
+        || (p.mac && !app_installed(p))
 }
 
 fn menu_bar_check(p: &Probe) -> Option<Check> {
-    let apps = [
-        PathBuf::from("/Applications/SwiftBar.app"),
-        p.home.join("Applications/SwiftBar.app"),
-    ];
-    if !p.mac || p.home.as_os_str().is_empty() || !apps.iter().any(|a| (p.exists)(a)) {
+    if !app_installed(p) {
         return None;
     }
-    let running = (p.run)("/usr/bin/pgrep", &["-x", "SwiftBar"]).is_ok();
+    let running = (p.run)("/usr/bin/pgrep", &["-x", "Watchkeeper"]).is_ok();
     Some(if running {
         check(
             "menu_bar",
             Level::Ok,
             copy::DOCTOR_MENU_BAR,
-            copy::DOCTOR_SWIFTBAR_RUNNING,
+            copy::DOCTOR_WATCHKEEPER_APP_RUNNING,
         )
     } else {
         check(
             "menu_bar",
             Level::Warn,
             copy::DOCTOR_MENU_BAR,
-            copy::DOCTOR_SWIFTBAR_NOT_RUNNING,
+            copy::DOCTOR_WATCHKEEPER_APP_NOT_RUNNING,
         )
     })
 }
@@ -487,7 +502,7 @@ mod tests {
                 env: vec![("WATCHKEEPER_SECRET_BACKEND", "file".into())],
                 existing: vec![
                     PathBuf::from("/usr/bin/jq"),
-                    PathBuf::from("/Applications/SwiftBar.app"),
+                    PathBuf::from("/Applications/Watchkeeper.app"),
                 ],
                 executables: Vec::new(),
                 home_unset: false,
@@ -649,7 +664,7 @@ mod tests {
             ("jq", "/usr/bin/jq"),
             ("plugin watchkeeper 1.2.3", "3 hooks"),
             ("watchkeeper 1.2.3", "hooks run in bash"),
-            ("menu bar", "SwiftBar is running"),
+            ("menu bar", "Watchkeeper.app is running"),
             ("Mac notifications", "on"),
             ("Slack link", "in a secret file"),
         ];
@@ -743,14 +758,14 @@ mod tests {
     }
 
     #[test]
-    fn swiftbar_check_only_when_installed() {
+    fn menu_bar_check_only_when_installed() {
         let mut w = World::new();
-        w.existing.retain(|p| !p.ends_with("SwiftBar.app"));
+        w.existing.retain(|p| !p.ends_with("Watchkeeper.app"));
         let c = w.go(Ok(Vec::new()), &no_list(), "");
         assert!(!ids(&c).contains(&"menu_bar"));
         // Installed in the home folder, not running.
         w.existing
-            .push(w.dir.path().join("home/Applications/SwiftBar.app"));
+            .push(w.dir.path().join("home/Applications/Watchkeeper.app"));
         w.run_ok = false;
         let c = w.go(Ok(Vec::new()), &no_list(), "");
         let x = find(&c, "menu_bar");
@@ -758,9 +773,26 @@ mod tests {
         assert_eq!(x.title, "menu bar");
         assert_eq!(
             x.detail,
-            "SwiftBar is not running. Open it from Applications."
+            "Watchkeeper.app is not running. Open it from Applications."
         );
-        assert_eq!(*w.calls.borrow(), ["/usr/bin/pgrep -x SwiftBar"]);
+        assert_eq!(*w.calls.borrow(), ["/usr/bin/pgrep -x Watchkeeper"]);
+    }
+
+    #[test]
+    fn system_apps_override_replaces_slash_applications() {
+        // World::new() has /Applications/Watchkeeper.app. With the override
+        // pointing elsewhere, that copy no longer counts and pgrep never runs.
+        let mut w = World::new();
+        let sys = w.dir.path().join("system-apps");
+        w.env
+            .push(("WATCHKEEPER_SYSTEM_APPS", sys.display().to_string()));
+        let c = w.go(Ok(Vec::new()), &no_list(), "");
+        assert!(!ids(&c).contains(&"menu_bar"));
+        assert!(w.calls.borrow().iter().all(|c| !c.contains("pgrep")));
+        // The app in the override folder counts.
+        w.existing.push(sys.join("Watchkeeper.app"));
+        let c = w.go(Ok(Vec::new()), &no_list(), "");
+        assert!(ids(&c).contains(&"menu_bar"));
     }
 
     #[test]
@@ -859,7 +891,8 @@ mod tests {
     fn unset_home_fails_cleanly() {
         let mut w = World::new();
         w.home_unset = true;
-        w.existing.push(PathBuf::from("Applications/SwiftBar.app"));
+        w.existing
+            .push(PathBuf::from("Applications/Watchkeeper.app"));
         let c = w.go(Ok(Vec::new()), &no_list(), "");
         assert_eq!(find(&c, "plugin").level, Level::Error);
         assert!(!ids(&c).contains(&"menu_bar"));
@@ -1000,11 +1033,14 @@ mod tests {
         w.executables.clear();
         let c = w.go(Ok(Vec::new()), &no_list(), "");
         assert!(ids(&c).contains(&"jq"));
-        // macOS always checks jq.
+        // macOS skips jq only when binary, launchd plist, and Watchkeeper.app all exist.
         let mut m = World::new();
         m.install_binary();
         m.existing.push(m.service_file(true));
         m.existing.push(m.service_file(false));
+        let c = m.go(Ok(Vec::new()), &no_list(), "");
+        assert!(!ids(&c).contains(&"jq"));
+        m.existing.retain(|p| !p.ends_with("Watchkeeper.app"));
         let c = m.go(Ok(Vec::new()), &no_list(), "");
         assert!(ids(&c).contains(&"jq"));
     }

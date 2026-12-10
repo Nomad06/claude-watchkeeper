@@ -1,6 +1,6 @@
 name: release
 
-# Dry run: builds the four binaries and SHA256SUMS as workflow artifacts.
+# Dry run: builds the four binaries, Watchkeeper.app.zip, and SHA256SUMS as workflow artifacts.
 # It publishes nothing (no tag, no release, read-only token).
 on: [pull_request, workflow_dispatch]
 
@@ -90,8 +90,25 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  macos_app:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build Watchkeeper.app.zip
+        run: bash macos/bundle.sh --zip --out dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Watchkeeper.app.zip
+          path: dist/Watchkeeper.app.zip
+          if-no-files-found: error
+          retention-days: 7
+
   sums:
-    needs: build
+    needs: [build, macos_app]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -100,18 +117,18 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          pattern: watchkeeper-*
+          pattern: "*"
           path: dist
           merge-multiple: true
 
-      - name: Exactly four binaries
+      - name: Exactly five release assets
         run: |
           count=$(find dist -type f | wc -l | tr -d ' ')
           echo "$count files"
-          test "$count" -eq 4
+          test "$count" -eq 5
 
       - name: SHA256SUMS
-        run: (cd dist && sha256sum watchkeeper-* > SHA256SUMS && sha256sum -c SHA256SUMS)
+        run: (cd dist && sha256sum watchkeeper-* Watchkeeper.app.zip > SHA256SUMS && sha256sum -c SHA256SUMS)
 
       - name: Installer installs the real binary
         run: WATCHKEEPER_RELEASE_DIR="$PWD/dist" bash tests/install.sh

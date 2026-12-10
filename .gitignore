@@ -1,4 +1,7 @@
 .DS_Store
 *.tmp
 *.log
+*.actual.png
 /target
+/macos/.build
+/macos/.swiftpm

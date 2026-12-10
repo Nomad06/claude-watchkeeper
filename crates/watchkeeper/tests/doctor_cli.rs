@@ -36,7 +36,7 @@ fn doctor_json_shape() {
     assert_eq!(keys, ["checked_at", "checks"]);
     assert_eq!(v["checked_at"], f.now.parse::<i64>().unwrap());
     let checks = v["checks"].as_array().unwrap();
-    // `menu_bar` appears only where SwiftBar is installed.
+    // `menu_bar` appears only where Watchkeeper.app is installed.
     let ids: Vec<&str> = checks
         .iter()
         .map(|c| c["id"].as_str().unwrap())
