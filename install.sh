@@ -9,13 +9,14 @@
 #   --no-agent     don't run the watchkeeper agent as a login service; pings use the bash timers,
 #                  and no Watchkeeper.app menu bar app is installed (it needs the agent)
 #   --uninstall    remove watchkeeper (keeps saved session data unless --purge)
-#   --purge        with --uninstall: also delete saved session data and the logbook
+#   --purge        with --uninstall: also delete saved session data, events, and logbook
 #   --notifications  only change how you get notified (Mac, Slack, off)
 #
 # What it changes:
 #   - Claude Code: adds the "claude-watchkeeper" plugin source and the "watchkeeper" plugin
-#   - ~/.claude/watchkeeper/: session status files, the logbook, settings, plus a private copy of jq if needed
-#     (skipped on Linux with agent, or macOS with agent + Watchkeeper.app / --no-menubar)
+#   - ~/.claude/watchkeeper/: session status files, events, the logbook, settings, plus a private copy of jq if needed
+#     (skipped when the agent runs and the data folder's path fits its socket, on Linux or with
+#     Watchkeeper.app on macOS; a Mac with --no-menubar or --no-agent gets jq)
 #   - ~/.claude/watchkeeper/bin/watchkeeper: the watchkeeper command (downloaded, checked against its SHA-256),
 #     linked from ~/.local/bin/watchkeeper unless you already have a file of that name there
 #   - the watchkeeper agent, a login service that sends the pings:
@@ -43,7 +44,7 @@ SWIFTBAR_ID="${WATCHKEEPER_SWIFTBAR_ID:-com.ameba.SwiftBar}"   # legacy cleanup 
 STUB="watchkeeper.30s.sh"
 STUB_MARK="installed-by: claude-watchkeeper"
 JQ_VERSION="1.7.1"
-WK_VERSION="0.2.0"
+WK_VERSION="1.0.0"
 RELEASE_URL="${WATCHKEEPER_RELEASE_URL:-https://github.com/$REPO/releases/download/v$WK_VERSION}"   # override only for tests
 INSTALL_URL="https://raw.githubusercontent.com/$REPO/main/install.sh"
 LAUNCHD_LABEL="io.github.nomad06.watchkeeper"
@@ -568,9 +569,9 @@ do_uninstall() {
   ok "watchkeeper command removed"
   if [ "$PURGE" = 1 ]; then
     rm -rf "${WK_HOME:?}"
-    ok "Saved session data and logbook deleted"
+    ok "Saved session data, events, and logbook deleted"
   elif [ -d "$WK_HOME" ]; then
-    ok "Saved session data and logbook kept in $WK_HOME (add --purge to delete them)"
+    ok "Saved session data, events, and logbook kept in $WK_HOME (add --purge to delete them)"
   fi
   printf '\n  Done. Sessions that are open right now stop reporting after a restart.\n\n'
 }

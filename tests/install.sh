@@ -111,9 +111,11 @@ export PATH="$T/fakebin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 # ---------------------------------------------------------------- the test guard (ruling R2-1)
 # Every tool that could reach launchd, systemd, notifications, the Keychain, Claude Code, the
-# network, a terminal or the clipboard must be a fake in $T/fakebin, and so must uname. Fails
-# closed: nothing runs otherwise.
-guard_uname() {
+# network, a terminal, the clipboard, the user's SwiftBar settings (defaults) or their running
+# apps (pkill, pgrep) must be a fake in $T/fakebin (tests/guard.sh's list), and so must uname.
+# Fails closed: nothing runs otherwise. guard() below repeats it in os_case and right before
+# every installer or hook run, so a fake swapped or removed mid-case stops the run.
+guard_local_fakes() {
   local found
   found=$(command -v uname 2>/dev/null || true)
   case "$found" in
@@ -123,7 +125,7 @@ guard_uname() {
 }
 terminal_fakes "$T/fakebin" "$T/calls"
 guard_fakes "$T/fakebin"
-guard_uname
+guard_local_fakes
 
 # ---------------------------------------------------------------- release files
 WK_VERSION=$(sed -n 's/^WK_VERSION="\(.*\)"/\1/p' install.sh)
@@ -171,7 +173,15 @@ else
   REAL=0
   mkdir -p "$REL"
   for a in "$(asset_for Darwin)" "$(asset_for Linux)"; do
-    printf '#!/bin/sh\nif [ "${1:-}" = --version ]; then echo "watchkeeper %s"; fi\n' "$WK_VERSION" > "$REL/$a"
+    cat > "$REL/$a" <<XBIN
+#!/bin/sh
+if [ "\${1:-}" = --version ]; then echo "watchkeeper $WK_VERSION"; exit 0; fi
+if [ "\${1:-}" = config ] && [ "\${2:-}" = set ]; then
+  wk="\${WATCHKEEPER_DIR:-\$HOME/.claude/watchkeeper}"
+  mkdir -p "\$wk"
+  printf '%s=%s\n' "\${3:?}" "\${4:?}" >> "\$wk/config"
+fi
+XBIN
     chmod 755 "$REL/$a"
   done
   make_fake_app_zip "$REL"
@@ -197,9 +207,27 @@ contains() {  # contains NAME HAYSTACK NEEDLE
 WK="$WATCHKEEPER_DIR"
 LINK="$HOME/.local/bin/watchkeeper"
 OUT=""; RC=0
-guard() {  # abort unless every path we delete lives under the temporary folder
+guard() {  # abort unless every path we delete lives under the temporary folder, and the fakes are still first
   case "$HOME" in "$T"/home) ;; *) echo "tests/install.sh: HOME escaped the temporary folder" >&2; exit 1 ;; esac
   case "$WATCHKEEPER_DIR" in "$T"/home/*) ;; *) echo "tests/install.sh: WATCHKEEPER_DIR escaped" >&2; exit 1 ;; esac
+  guard_fakes "$T/fakebin"
+  guard_local_fakes
+}
+guard_with_path() {  # guard_with_path DIRS: guard, then every guarded tool again with DIRS first on PATH,
+  local name found  # as the run has them; a link to a fake (own_claude) counts as the fake
+  guard
+  for name in $GUARDED_TOOLS uname; do
+    found=$(PATH="$1:$PATH"; command -v "$name" 2>/dev/null || true)
+    case "$found" in
+      "$T/fakebin"/*) ;;
+      *)
+        case "$(readlink "$found" 2>/dev/null)" in
+          "$T/fakebin/$name") ;;
+          *) echo "guard: $name resolves to ${found:-nothing}, not a fake" >&2; exit 1 ;;
+        esac
+        ;;
+    esac
+  done
 }
 fresh() {  # an empty HOME whose config already has a notify setting, so no questions are asked
   guard
@@ -210,6 +238,7 @@ fresh() {  # an empty HOME whose config already has a notify setting, so no ques
 run_install() {  # run_install RELEASE_DIR [ARGS...]: installer output in $OUT, exit code in $RC
   local rel="$1"
   shift
+  guard
   OUT=$(WATCHKEEPER_RELEASE_URL="file://$rel" bash "$REPO_DIR/install.sh" --yes --no-menubar "$@" </dev/null 2>&1)
   RC=$?
 }
@@ -220,6 +249,7 @@ plant() {  # plant VERSION: a fake binary that reports VERSION, and our link to 
   ln -sfn "$WK/bin/watchkeeper" "$LINK"
 }
 start_hook() {  # SessionStart through the hook shim
+  guard
   printf '{"session_id":"s-1","cwd":"/tmp/demo-project","transcript_path":"/dev/null","hook_event_name":"SessionStart"}' \
     | CLAUDE_CODE_ENTRYPOINT=cli bash "$REPO_DIR/scripts/watchkeeper.sh" SessionStart >/dev/null 2>&1
 }
@@ -229,6 +259,7 @@ os_case() {  # os_case N OS: case N runs with `uname -s` saying OS; REAL=1 skips
     printf 'skip: case %s needs %s\n' "$1" "$2"
     return 1
   fi
+  guard
   export FAKE_UNAME_S="$2"
   return 0
 }
@@ -254,6 +285,7 @@ run_at() {  # run_at DATA_DIR RELEASE_DIR [ARGS...]: run_install with the data f
   shift 2
   mkdir -p "$wk"
   if [ ! -f "$wk/config" ]; then printf 'notify=desktop\n' > "$wk/config"; fi   # no questions
+  guard
   OUT=$(WATCHKEEPER_DIR="$wk" WATCHKEEPER_RELEASE_URL="file://$rel" bash "$REPO_DIR/install.sh" --yes --no-menubar "$@" </dev/null 2>&1)
   RC=$?
 }
@@ -274,6 +306,7 @@ yes_if() { if "$@" >/dev/null 2>&1; then echo yes; else echo no; fi; }
 run_path() {  # run_path DIRS [ARGS...]: run_install with DIRS first on PATH
   local dirs="$1"
   shift
+  guard_with_path "$dirs"
   OUT=$(PATH="$dirs:$PATH" WATCHKEEPER_RELEASE_URL="file://$REL" bash "$REPO_DIR/install.sh" --yes --no-menubar "$@" </dev/null 2>&1)
   RC=$?
 }
@@ -386,6 +419,7 @@ mkdir -p "$T/failbin"
 printf '#!/bin/sh\nexit 1\n' > "$T/failbin/mv"
 chmod 755 "$T/failbin/mv"
 mkdir -p "$T/tmpd"
+guard_with_path "$T/failbin"
 OUT=$(TMPDIR="$T/tmpd" PATH="$T/failbin:$PATH" WATCHKEEPER_RELEASE_URL="file://$REL" bash "$REPO_DIR/install.sh" --yes --no-menubar </dev/null 2>&1)
 RC=$?
 check "step fails: exit code" "$RC" "0"
@@ -398,10 +432,19 @@ check "step fails: no download folder left" "$(find "$T/tmpd" -mindepth 1 | wc -
 # ---------------------------------------------------------------- 8 --uninstall --purge
 os_case 8 "$HOST_OS"
 fresh
+mkdir -p "$WK/events" "$WK/sessions" "$WK/logbook" "$WK/secrets"
+printf '{"at":1}\n' > "$WK/events/2025-12-04.jsonl"
+printf '{"session_id":"s1"}\n' > "$WK/sessions/s1.json"
+printf '# log\n' > "$WK/logbook/2025-12-04.md"
+for s in slack-webhook slack-bot-token slack-app-token slack-channel; do
+  printf 'secret\n' > "$WK/secrets/$s"
+done
 run_install "$REL"
 run_install "$REL" --uninstall --purge
 check "purge: exit code" "$RC" "0"
 check "purge: data folder gone" "$(has "$WK")" "no"
+check "purge: events gone" "$(has "$WK/events")" "no"
+check "purge: secrets gone" "$(has "$WK/secrets")" "no"
 check "purge: link gone" "$(has "$LINK")" "no"
 
 # ---------------------------------------------------------------- 10 macOS: the agent runs as a LaunchAgent
@@ -651,6 +694,7 @@ XEOF5
     shift 2
     mkdir -p "$wk"
     if [ ! -f "$wk/config" ]; then printf 'notify=desktop\n' > "$wk/config"; fi
+    guard
     OUT=$(WATCHKEEPER_NO_LAUNCH=1 WATCHKEEPER_DIR="$wk" WATCHKEEPER_RELEASE_URL="file://$rel" bash "$REPO_DIR/install.sh" --yes "$@" </dev/null 2>&1)
     RC=$?
   }
@@ -766,13 +810,86 @@ XEOF5
   run_install "$REL" --uninstall
   check "macOS uninstall, older app: not started" "$(has "$T/calls/watchkeeper-app")" "no"
   check "macOS uninstall, older app: removed" "$(has "$OLD_APP")" "no"
-  fake defaults 0   # back to the plain recording fake (the guard needs one)
+  fake defaults 0   # back to the plain recording fake: never the real defaults (the user's SwiftBar settings)
 fi
 
-# ---------------------------------------------------------------- 25 macOS: the SwiftBar prompt (I7, round 1)
+# ---------------------------------------------------------------- 25 fresh Mac: /bin/bash, curl, claude only (no jq, no SwiftBar, no prior config)
+if os_case 25 Darwin; then
+  guard
+  rm -rf "${T:?}/home"
+  mkdir -p "$HOME" "$T/nojq"
+  reset_calls
+  D25="$S/d25"
+  rm -f "$T/fakebin/jq"
+  guard
+  OUT=$(WATCHKEEPER_NO_LAUNCH=1 WATCHKEEPER_DIR="$D25" WATCHKEEPER_RELEASE_URL="file://$REL" WATCHKEEPER_JQ_DIRS="$T/nojq" /bin/bash "$REPO_DIR/install.sh" --yes </dev/null 2>&1)
+  RC=$?
+  ln -s "$real_jq" "$T/fakebin/jq"
+  check "fresh Mac /bin/bash: exit code" "$RC" "0"
+  check "fresh Mac /bin/bash: binary version" "$("$D25/bin/watchkeeper" --version 2>/dev/null)" "watchkeeper $WK_VERSION"
+  check "fresh Mac /bin/bash: link created" "$(has "$LINK")" "yes"
+  check "fresh Mac /bin/bash: Watchkeeper.app installed" "$(has "$HOME/Applications/Watchkeeper.app/Contents/MacOS/Watchkeeper")" "yes"
+  check "fresh Mac /bin/bash: plist there" "$(has "$PLIST")" "yes"
+  # No jq means no bash timers: the agent must come back by itself after a crash or kill.
+  contains "fresh Mac /bin/bash: KeepAlive restarts the agent after a failure" "$(cat "$PLIST" 2>/dev/null)" "<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>"
+  contains "fresh Mac /bin/bash: the agent starts at login" "$(cat "$PLIST" 2>/dev/null)" "<key>RunAtLoad</key><true/>"
+  if [ "$HOST_OS" = Darwin ]; then
+    check "fresh Mac /bin/bash: plutil accepts plist" "$(yes_if plutil -lint -s "$PLIST")" "yes"
+  fi
+  check "fresh Mac /bin/bash: no jq downloaded" "$(has "$D25/bin/jq")" "no"
+  check "fresh Mac /bin/bash: no external net" "$(has "$T/net.log")" "no"
+  contains "fresh Mac /bin/bash: skips jq" "$OUT" "jq is not needed"
+  contains "fresh Mac /bin/bash: writes default notify" "$(cat "$D25/config" 2>/dev/null)" "notify=desktop"
+fi
+
+# ---------------------------------------------------------------- 26 plain --uninstall removes the tokens and notify= (file backend, every host)
+# IMPLEMENTATION §4 M10: uninstall removes the tokens even without --purge, and only them.
+SECRET_NAMES="slack-webhook slack-bot-token slack-app-token slack-channel"
+os_case 26 "$HOST_OS"
+fresh
+run_install "$REL"
+mkdir -p "$WK/secrets" "$WK/sessions" "$WK/events" "$WK/logbook"
+for s in $SECRET_NAMES; do
+  (umask 077; printf 'secret\n' > "$WK/secrets/$s")
+done
+printf '{"session_id":"s1"}\n' > "$WK/sessions/s1.json"
+printf '{"at":1}\n' > "$WK/events/2025-12-04.jsonl"
+printf '# log\n' > "$WK/logbook/2025-12-04.md"
+printf 'notify=desktop,slack\nnotify_after=5\n' > "$WK/config"
+run_install "$REL" --uninstall
+check "plain uninstall, file tokens: exit code" "$RC" "0"
+for s in $SECRET_NAMES; do
+  check "plain uninstall, file tokens: $s gone" "$(has "$WK/secrets/$s")" "no"
+done
+check "plain uninstall: notify= line gone, other settings kept" "$(cat "$WK/config" 2>/dev/null)" "notify_after=5"
+check "plain uninstall: sessions kept" "$(has "$WK/sessions/s1.json")" "yes"
+check "plain uninstall: events kept" "$(has "$WK/events/2025-12-04.jsonl")" "yes"
+check "plain uninstall: logbook kept" "$(has "$WK/logbook/2025-12-04.md")" "yes"
+
+# ---------------------------------------------------------------- 27 macOS plain --uninstall deletes the Keychain tokens
+# Only this one run uses the Keychain backend; `security` is the fake in $T/fakebin (checked first).
+if os_case 27 Darwin; then
+  fresh
+  run_install "$REL"
+  printf 'notify=desktop,slack\nnotify_after=5\n' > "$WK/config"
+  rm -f "$T/calls/security"
+  guard
+  OUT=$(WATCHKEEPER_SECRET_BACKEND=keychain WATCHKEEPER_RELEASE_URL="file://$REL" bash "$REPO_DIR/install.sh" --yes --no-menubar --uninstall </dev/null 2>&1)
+  RC=$?
+  check "plain uninstall, Keychain: exit code" "$RC" "0"
+  for s in $SECRET_NAMES; do
+    contains "plain uninstall, Keychain: $s deleted" "$(calls security)" "delete-generic-password -s claude-watchkeeper -a $s"
+  done
+  contains "plain uninstall, Keychain: says so" "$OUT" "Slack link removed from the Keychain"
+  check "plain uninstall, Keychain: notify= line gone, other settings kept" "$(cat "$WK/config" 2>/dev/null)" "notify_after=5"
+  rm -f "$T/calls/security"
+fi
+
+# ---------------------------------------------------------------- 28 macOS: the SwiftBar prompt (I7, round 1)
 # The functions run from a copy of install.sh without its last line (`main "$@"`), on a
-# pseudo-terminal from `script`, with the fakes first on PATH (pkill, defaults, open).
-if [ "$HOST_OS" = Darwin ] && command -v script >/dev/null 2>&1 && os_case 25 Darwin; then
+# pseudo-terminal from `script`, with the fakes first on PATH (pkill, defaults, open). sb_setup
+# runs the guard in this shell before each run (a guard inside $(...) would only end the subshell).
+if [ "$HOST_OS" = Darwin ] && command -v script >/dev/null 2>&1 && os_case 28 Darwin; then
   check "install.sh ends with main" "$(tail -n 1 "$REPO_DIR/install.sh")" 'main "$@"'
   sed '$d' "$REPO_DIR/install.sh" > "$T/install-lib.sh"
   pty_answer() {  # pty_answer ANSWER: cleanup_swiftbar_stub on a terminal, ANSWER typed at [y/N]
@@ -794,7 +911,8 @@ if [ "\$1" = read ] && [ "\$3" = PluginDirectory ]; then echo "$SB_PLUG"; exit 0
 exit 0
 XEOF7
   chmod 755 "$T/fakebin/defaults"
-  sb_setup() {  # sb_setup [stub]: SwiftBar.app in ~/Applications, the Watchkeeper stub if asked
+  sb_setup() {  # sb_setup [stub]: SwiftBar.app in ~/Applications, the Watchkeeper stub if asked;
+    guard       # the guard first, so it runs in this shell before each run below
     rm -rf "$SB_PLUG" "$SB_APP" "$WATCHKEEPER_TRASH_DIR" "$T/calls/pkill"
     mkdir -p "$SB_PLUG" "$SB_APP"
     if [ "${1:-}" = stub ]; then printf '#!/bin/bash\n# installed-by: claude-watchkeeper\n' > "$SB_PLUG/watchkeeper.30s.sh"; fi
@@ -840,9 +958,24 @@ contains "guard fails closed: real tools on PATH, the reason" "$err" "guard: osa
 err=$( (WATCHKEEPER_SECRET_BACKEND=; guard_fakes "$T/fakebin") 2>&1 )
 check "guard fails closed: Keychain backend" "$?" "1"
 contains "guard fails closed: Keychain backend, the reason" "$err" "guard: WATCHKEEPER_SECRET_BACKEND is not file"
-err=$( (PATH=/usr/bin:/bin; guard_uname) 2>&1 )
+err=$( (PATH=/usr/bin:/bin; guard_local_fakes) 2>&1 )
 check "guard fails closed: real uname" "$?" "1"
 contains "guard fails closed: real uname, the reason" "$err" "guard: uname resolves to"
+# A fake gone mid-case: guard(), which os_case and every run call, stops before anything runs.
+for name in defaults pkill pgrep launchctl; do
+  mv "$T/fakebin/$name" "$T/$name.aside"
+  err=$( (guard) 2>&1 )
+  check "guard fails closed: no $name fake" "$?" "1"
+  contains "guard fails closed: no $name fake, the reason" "$err" "guard: $name resolves to"
+  mv "$T/$name.aside" "$T/fakebin/$name"
+done
+mkdir -p "$T/evil"
+cp "$T/fakebin/pkill" "$T/evil/pkill"   # a run's own PATH folder that shadows a fake
+err=$( (guard_with_path "$T/evil") 2>&1 )
+check "guard fails closed: a run's PATH shadows a fake" "$?" "1"
+contains "guard fails closed: a run's PATH shadows a fake, the reason" "$err" "guard: pkill resolves to $T/evil/pkill"
+rm -rf "${T:?}/evil"
+check "every case ended with the fake defaults" "$(command -v defaults)" "$T/fakebin/defaults"
 
 printf '%s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

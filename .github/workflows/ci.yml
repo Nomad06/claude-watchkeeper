@@ -23,16 +23,26 @@ jobs:
 
       - name: Versions agree
         run: |
+          # Every version equals .claude-plugin/plugin.json (the macos job checks the built Info.plist).
           cargo_version() { sed -n 's/^version = "\(.*\)"/\1/p' "$1" | head -n 1; }
-          a=$(cargo_version crates/watchkeeper/Cargo.toml)
-          b=$(cargo_version crates/wk-core/Cargo.toml)
-          c=$(jq -r .version .claude-plugin/plugin.json)
-          d=$(sed -n 's/^WK_VERSION="\(.*\)"/\1/p' install.sh)
-          echo "watchkeeper $a, wk-core $b, plugin $c, install.sh $d"
-          test -n "$a"
-          test "$a" = "$b"
-          test "$a" = "$c"
-          test "$a" = "$d"
+          want=$(jq -r .version .claude-plugin/plugin.json)
+          echo "plugin.json $want"
+          test -n "$want"
+          test "$want" != null
+          bad=0
+          for c in watchkeeper wk-core wk-tui xtask; do
+            v=$(cargo_version "crates/$c/Cargo.toml")
+            echo "crates/$c $v"
+            [ "$v" = "$want" ] || { echo "::error::crates/$c/Cargo.toml is $v, plugin.json is $want"; bad=1; }
+          done
+          v=$(sed -n 's/^WK_VERSION="\(.*\)"/\1/p' install.sh)
+          echo "install.sh $v"
+          [ "$v" = "$want" ] || { echo "::error::install.sh WK_VERSION is $v, plugin.json is $want"; bad=1; }
+          # macos/bundle.sh reads crates/watchkeeper/Cargo.toml and has no version of its own.
+          if grep -nE '^VERSION="[^"]+"' macos/bundle.sh; then
+            echo "::error::macos/bundle.sh hard-codes a version; it must read crates/watchkeeper/Cargo.toml"; bad=1
+          fi
+          test "$bad" = 0
 
       - name: Manifests are valid JSON
         run: for f in .claude-plugin/*.json hooks/hooks.json; do jq empty "$f"; done
@@ -107,3 +117,14 @@ jobs:
 
       - name: Build Watchkeeper.app bundle
         run: bash macos/bundle.sh --out "$RUNNER_TEMP/bundle"
+
+      - name: Info.plist version equals plugin.json
+        run: |
+          plist="$RUNNER_TEMP/bundle/Watchkeeper.app/Contents/Info.plist"
+          want=$(sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' .claude-plugin/plugin.json | head -n 1)
+          short=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")
+          build=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")
+          echo "plugin.json $want, CFBundleShortVersionString $short, CFBundleVersion $build"
+          test -n "$want"
+          test "$short" = "$want"
+          test "$build" = "$want"
