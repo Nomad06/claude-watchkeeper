@@ -994,6 +994,24 @@ pub fn parse_logbook_range(v: &Value) -> Vec<LogbookDayItem> {
         .unwrap_or_default()
 }
 
+/// The channel rows the agent's snapshot would send, read from the config;
+/// `mac` is the platform (the desktop row's name depends on it).
+fn offline_channels(cfg: &Config, mac: bool) -> Vec<ChannelItem> {
+    let chs = steps::channels(cfg);
+    vec![
+        ChannelItem {
+            id: "desktop".into(),
+            label: wk_core::copy::desktop_label(mac).into(),
+            on: chs.contains(&steps::Channel::Desktop),
+        },
+        ChannelItem {
+            id: "slack".into(),
+            label: "Slack".into(),
+            on: chs.contains(&steps::Channel::Slack),
+        },
+    ]
+}
+
 /// Direct-file loader used both when no agent runs and in offline fixture tests.
 pub fn load_from_files_with(
     root: &Path,
@@ -1015,19 +1033,7 @@ pub fn load_from_files_with(
         .ok()
         .and_then(|s| s.trim().parse::<i64>().ok())
         .filter(|&until| until > now);
-    let chs = steps::channels(&cfg);
-    let channels = vec![
-        ChannelItem {
-            id: "desktop".into(),
-            label: "Mac".into(),
-            on: chs.contains(&steps::Channel::Desktop),
-        },
-        ChannelItem {
-            id: "slack".into(),
-            label: "Slack".into(),
-            on: chs.contains(&steps::Channel::Slack),
-        },
-    ];
+    let channels = offline_channels(&cfg, cfg!(target_os = "macos"));
     let daily_max = cfg
         .get("notify_daily_max")
         .and_then(|v| v.parse::<u64>().ok())
@@ -1256,6 +1262,18 @@ pub fn load_logbook_from_files(
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    /// m-2: with the agent stopped, the desktop row is named like the
+    /// agent names it: "Mac" on macOS, "Desktop" elsewhere.
+    #[test]
+    fn offline_desktop_row_is_named_for_the_platform() {
+        let t = crate::testutil::TempRoot::new();
+        let cfg = Config::load(t.path());
+        let label = |mac| offline_channels(&cfg, mac)[0].label.clone();
+        assert_eq!(label(true), "Mac");
+        assert_eq!(label(false), "Desktop");
+        assert_eq!(offline_channels(&cfg, false)[1].label, "Slack");
+    }
 
     #[test]
     fn jump_comes_from_the_agents_capabilities() {
