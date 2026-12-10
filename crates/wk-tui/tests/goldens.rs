@@ -2233,6 +2233,147 @@ fn slack_preview_follows_the_composer() {
     assert!(!text.contains("Next: approve"), "{text}");
 }
 
+/// M8: in app mode the preview is what the Slack app composer posts: the
+/// header, the next step and the terminal tab line, in plain words; with
+/// `notify_detail=minimal` the header line only (RF-27, RF-27b).
+#[test]
+fn app_mode_preview_shows_what_the_slack_app_sends() {
+    let mut st = design_state();
+    st.tab = Tab::Signals;
+    let text = screen_text(&st, 164, 34);
+    assert!(!text.contains("In iTerm2 · tab 3"), "webhook:\n{text}");
+
+    st.data.signals.slack_mode = "app".into();
+    st.data.sessions[0].mission = "fix <auth> & tests".into();
+    let text = screen_text(&st, 164, 34);
+    assert!(
+        text.contains(" docs · fix <auth> & tests — needs you, waiting 10m"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Next: approve the new endpoint table"),
+        "{text}"
+    );
+    assert!(text.contains("In iTerm2 · tab 3"), "{text}");
+    assert!(!text.contains("*docs*") && !text.contains("&lt;"), "{text}");
+
+    st.apply_source(SourceEvent::Settings(settings_with(&[(
+        "notify_detail",
+        "minimal",
+    )])));
+    let text = screen_text(&st, 164, 34);
+    assert!(text.contains(" docs — needs you, waiting 10m"), "{text}");
+    assert!(!text.contains("Next: approve"), "{text}");
+    assert!(!text.contains("In iTerm2 · tab 3"), "{text}");
+}
+
+/// M8: with only a permission prompt waiting, app mode says what it posts
+/// for one: the command wait and that prompts are answered on the computer.
+#[test]
+fn app_mode_preview_for_a_permission_prompt() {
+    let mut st = design_state();
+    st.tab = Tab::Signals;
+    st.data.signals.slack_mode = "app".into();
+    st.data
+        .sessions
+        .retain(|s| !(s.state == StateKind::NeedsYou && s.reason != "permission"));
+    let text = screen_text(&st, 164, 34);
+    assert!(
+        text.contains(" billing · upgrade Stripe SDK — wants to run a command, waiting 10m"),
+        "{text}"
+    );
+    assert!(
+        text.contains(wk_core::copy::SLACK_APP_PERMISSION_CONTEXT),
+        "{text}"
+    );
+    assert!(!text.contains("Next: Bash"), "{text}");
+}
+
+/// M8: the Slack row says what is kept: the webhook link, or the app's
+/// tokens in app mode.
+#[test]
+fn signals_slack_row_names_the_app_tokens_in_app_mode() {
+    let mut st = design_state();
+    st.tab = Tab::Signals;
+    let text = screen_text(&st, 164, 34);
+    assert!(text.contains("✓ link kept in Keychain"), "{text}");
+    st.data.signals.slack_mode = "app".into();
+    let text = screen_text(&st, 164, 34);
+    assert!(text.contains("✓ app tokens kept in Keychain"), "{text}");
+    assert!(!text.contains("link kept"), "{text}");
+    st.data.signals.slack_stored_in = Some("file".into());
+    let text = screen_text(&st, 164, 34);
+    assert!(
+        text.contains("✓ app tokens kept in a secret file"),
+        "{text}"
+    );
+}
+
+/// settings.md: 07 shows every key in its group, M8's `slack_mode` under
+/// signals and `digest` under logbook among them, marked when changed.
+#[test]
+fn settings_show_every_key_in_its_group() {
+    let mut st = design_state();
+    st.tab = Tab::Settings;
+    st.settings = settings_with(&[("slack_mode", "app"), ("digest", "18:00")]);
+    st.settings_selected = 0;
+    let text = screen_text(&st, 164, 60);
+    let lines: Vec<&str> = text.lines().collect();
+    let cell = |l: &str| l.split('│').nth(1).unwrap_or("").to_string();
+    let header = |g: &str| {
+        lines
+            .iter()
+            .position(|l| cell(l).trim() == g)
+            .unwrap_or_else(|| panic!("no {g} group:\n{text}"))
+    };
+    let groups = [
+        ("watch", header("watch")),
+        ("signals", header("signals")),
+        ("logbook", header("logbook")),
+    ];
+    assert!(
+        groups[0].1 < groups[1].1 && groups[1].1 < groups[2].1,
+        "{text}"
+    );
+    // A key longer than its 18 columns ends in an ellipsis.
+    let shows =
+        |w: &str, key: &str| w == key || w.strip_suffix('…').is_some_and(|p| key.starts_with(p));
+    for s in wk_core::settings::ALL {
+        let row = lines
+            .iter()
+            .position(|l| cell(l).split_whitespace().any(|w| shows(w, s.key)))
+            .unwrap_or_else(|| panic!("{} not shown:\n{text}", s.key));
+        let g = groups.iter().rposition(|g| g.1 < row).unwrap();
+        assert_eq!(
+            groups[g].0, s.group,
+            "{} in the wrong group:\n{text}",
+            s.key
+        );
+    }
+    let row = |key: &str| {
+        cell(
+            lines
+                .iter()
+                .find(|l| cell(l).contains(&format!(" {key} ")))
+                .unwrap(),
+        )
+    };
+    assert!(row("slack_mode").contains(" app "), "{text}");
+    assert!(row("digest").contains(" 18:00 "), "{text}");
+    for key in ["slack_mode", "digest"] {
+        assert!(row(key).trim_start().starts_with('•'), "{key}:\n{text}");
+    }
+
+    // At 80×24 the list scrolls to the selected row.
+    st.settings_selected = st.settings.iter().position(|s| s.key == "digest").unwrap();
+    let text = screen_text(&st, 80, 24);
+    assert!(
+        text.lines()
+            .any(|l| l.contains("digest") && l.contains("18:00")),
+        "{text}"
+    );
+}
+
 /// M9: an entry without a start time shows only its end, never `??:??`.
 #[test]
 fn a_logbook_entry_without_a_start_invents_none() {

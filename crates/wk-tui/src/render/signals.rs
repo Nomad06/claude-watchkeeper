@@ -190,6 +190,12 @@ fn channel_lines(state: &AppState, mode: ColorMode) -> Vec<Line<'static>> {
             };
             let (target, status): (String, Vec<Span<'static>>) = if c.id == "slack" {
                 let target = sig.slack_channel.clone().unwrap_or_default();
+                // M8: app mode keeps the app's tokens, not a webhook link.
+                let kept = if sig.slack_mode == "app" {
+                    "app tokens"
+                } else {
+                    "link"
+                };
                 let status = if sig.slack_connected {
                     match sig.slack_stored_in.as_deref() {
                         Some("keychain") => Some(wk_core::copy::DOCTOR_SLACK_IN_KEYCHAIN),
@@ -199,7 +205,7 @@ fn channel_lines(state: &AppState, mode: ColorMode) -> Vec<Line<'static>> {
                     .map(|w| {
                         vec![
                             Span::styled(tokens::glyph::SENT, s(tokens::color::DONE)),
-                            Span::styled(format!(" link kept {w}"), s(tokens::color::TEXT_DIM)),
+                            Span::styled(format!(" {kept} kept {w}"), s(tokens::color::TEXT_DIM)),
                         ]
                     })
                     .unwrap_or_default()
@@ -377,7 +383,18 @@ fn limit_lines(state: &AppState, cw: usize, mode: ColorMode) -> Vec<Line<'static
 /// What Slack would get, then the privacy line.
 fn preview_lines(state: &AppState, mode: ColorMode) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
-    if let Some(w) = preview_words(state) {
+    let file = preview_file(state);
+    if let Some(file) = file
+        .as_ref()
+        .filter(|_| state.data.signals.slack_mode == "app")
+    {
+        lines.extend(
+            app_preview(file, state.now, state.notify_minimal())
+                .into_iter()
+                .map(|t| Line::from(Span::styled(t, sty(tokens::color::TEXT, None, mode)))),
+        );
+    } else if let Some(file) = &file {
+        let w = wk_core::notify::words(file, state.now, state.notify_minimal());
         let mission = w
             .slack_mission
             .as_ref()
@@ -404,11 +421,44 @@ fn preview_lines(state: &AppState, mode: ColorMode) -> Vec<Line<'static>> {
     lines
 }
 
-/// What Slack would get for the first ping, from the agent's own composer
-/// (`notify::words`, with `notify_detail`): for the session that needs you
+/// The Slack app's first ping (`slack_app::first_ping_payload`, the agent's
+/// composer in app mode) as plain lines: the header and next step, then the
+/// context line. The Mute button is left out: it goes only while Socket Mode
+/// is connected, which the terminal app can't see.
+fn app_preview(
+    file: &serde_json::Map<String, serde_json::Value>,
+    now: i64,
+    minimal: bool,
+) -> Vec<String> {
+    let payload = wk_core::slack_app::first_ping_payload("", None, file, now, minimal);
+    let blocks = payload["blocks"].as_array().cloned().unwrap_or_default();
+    let mut lines = Vec::new();
+    for (i, b) in blocks.iter().enumerate() {
+        let text = match b["type"].as_str() {
+            Some("section") => b["text"]["text"].as_str(),
+            Some("context") => b["elements"][0]["text"].as_str(),
+            _ => None,
+        };
+        let Some(text) = text else { continue };
+        // Slack's markup: the folder in bold, and `&`, `<`, `>` escaped.
+        let text = if i == 0 {
+            text.replacen('*', "", 2)
+        } else {
+            text.to_string()
+        };
+        let text = text
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&");
+        lines.extend(text.lines().map(str::to_string));
+    }
+    lines
+}
+
+/// The session file the preview is composed from: the session that needs you
 /// (one waiting on a question before a permission prompt, as the Mac app
-/// picks it), else the neutral words. `None` with no steps configured.
-fn preview_words(state: &AppState) -> Option<wk_core::notify::Words> {
+/// picks it), else neutral words. `None` with no steps configured.
+fn preview_file(state: &AppState) -> Option<serde_json::Map<String, serde_json::Value>> {
     use wk_core::copy;
     let first = *state.ping_minutes().first()?;
     let waiting: Vec<&SessionItem> = state
@@ -426,19 +476,19 @@ fn preview_words(state: &AppState) -> Option<wk_core::notify::Words> {
             let cwd = if s.cwd.is_empty() { &s.folder } else { &s.cwd };
             // The list shows "—" for a session without a mission.
             let mission = Some(s.mission.as_str()).filter(|m| !m.is_empty() && *m != "—");
+            // `reason` and the tab label matter only to the Slack app's words.
             serde_json::json!({"cwd": cwd, "state": "needs-you", "mission": mission,
-                "next": s.next})
+                "next": s.next, "reason": s.reason,
+                "terminal": {"label": s.terminal_label}})
         }
         None => serde_json::json!({"cwd": copy::PREVIEW_FOLDER, "state": "needs-you",
             "mission": copy::PREVIEW_MISSION, "next": copy::PREVIEW_NEXT}),
     };
     file["updated_at"] = (state.now - (first * 60) as i64).into();
-    let file = file.as_object()?;
-    Some(wk_core::notify::words(
-        file,
-        state.now,
-        state.notify_minimal(),
-    ))
+    match file {
+        serde_json::Value::Object(m) => Some(m),
+        _ => None,
+    }
 }
 
 /// The when-to-ping track (`tui/06`): one dot per configured step, placed by
