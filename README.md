@@ -115,6 +115,14 @@ The agent (M2) reads these three and the folder `rules` file. The bash timers (`
 
 Something looks wrong? Run `watchkeeper doctor`.
 
+## Terminal app & commands
+
+Run `watchkeeper` with no arguments inside a terminal to open the full-screen terminal interface (`1 Watch`, `2 Logbook`, `3 Signals`, `4 Settings`), fed live by `agent.sock` or directly from `~/.claude/watchkeeper/` when no agent runs:
+
+- **Responsive layout:** full table (`≥ 120` cols), compact waiting-first layout (`80–119` cols), and single-line narrow layout (`< 80` cols).
+- **Session screen:** the current exchange of the transcript, with the tools each reply called and what came back, and each reply's status footer; `k` shows earlier turns, one at a time. The side boxes show the session, its state history, the pings still due and how to pick it up later.
+- **Navigation (read-only in M6):** `1`–`4` switch tabs, `↑`/`↓` (or `j`/`k`) move selection or scroll transcripts, `o`/`Enter` open session detail (`Esc` back), `/` filters sessions, `g` switches Watch grouping (`state`/`folder`), `←`/`→` switch Logbook days, and `q` quits. Respects `NO_COLOR` and falls back to `ansi256` when `COLORTERM` isn't truecolor.
+
 What `watchkeeper jump` and `next` do depends on the terminal where the session started:
 
 | Terminal | `jump` / `next` |

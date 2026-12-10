@@ -844,6 +844,11 @@ fn transcript_tail_reads_not_stores() {
                     "text": "beta answer words\n⟦mission: m⟧ ⟦state: needs-you⟧"}]}}),
             json!({"type": "user", "message": {"content": [{"type": "tool_result",
                 "tool_use_id": "t1", "content": "ok"}]}}),
+            json!({"type": "assistant", "timestamp": "2025-12-04T11:02:00.000Z",
+                "message": {"id": "m2", "content": [{"type": "tool_use", "id": "t2",
+                    "name": "Bash", "input": {"command": "npm test"}}]}}),
+            json!({"type": "user", "message": {"content": [{"type": "tool_result",
+                "tool_use_id": "t2", "content": "gamma output words\n12 passed"}]}}),
         ];
         let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
         std::fs::write(&t, text).unwrap();
@@ -862,6 +867,20 @@ fn transcript_tail_reads_not_stores() {
         a.request(&json!({"op": "transcript_tail", "id": 2, "sid": "s-1", "turns": 1}))["turns"],
         json!([{"role": "assistant", "text": "beta answer words", "at": NOW - 1860}])
     );
+    // `detail: true` (the terminal app): tool-only turns, results and footers.
+    assert_eq!(
+        a.request(
+            &json!({"op": "transcript_tail", "id": 4, "sid": "s-1", "turns": 10,
+            "detail": true})
+        )["turns"],
+        json!([
+            {"role": "user", "text": "alpha question words", "at": NOW - 1920},
+            {"role": "assistant", "text": "beta answer words", "at": NOW - 1860,
+                "footer": "⟦mission: m⟧ ⟦state: needs-you⟧"},
+            {"role": "assistant", "text": "", "at": NOW - 1800,
+                "tools": [{"name": "Bash", "input": "npm test", "note": "12 passed"}]}
+        ])
+    );
     for (i, n) in [0, 51].into_iter().enumerate() {
         assert_eq!(
             a.request(&json!({"op": "transcript_tail", "id": i, "sid": "s-1", "turns": n}))
@@ -877,7 +896,9 @@ fn transcript_tail_reads_not_stores() {
         let Ok(b) = std::fs::read(&p) else { continue };
         let text = String::from_utf8_lossy(&b);
         assert!(
-            !text.contains("alpha question") && !text.contains("beta answer"),
+            !text.contains("alpha question")
+                && !text.contains("beta answer")
+                && !text.contains("gamma output"),
             "{} holds transcript text",
             p.display()
         );
@@ -1317,12 +1338,17 @@ struct SubConn {
 
 impl SubConn {
     fn subscribe(root: &Path) -> Self {
+        Self::subscribe_with(root, &json!({"op": "subscribe", "id": 1}))
+    }
+
+    /// Subscribes with the request `req` and reads up to its `problems` line.
+    fn subscribe_with(root: &Path, req: &Value) -> Self {
         let s = UnixStream::connect(wk_core::client::sock_path(root)).unwrap();
         let mut me = Self {
             w: s.try_clone().unwrap(),
             r: BufReader::new(s),
         };
-        writeln!(me.w, r#"{{"op":"subscribe","id":1}}"#).unwrap();
+        writeln!(me.w, "{req}").unwrap();
         let _ = me.read_until(Duration::from_secs(3), |v| {
             v.get("event") == Some(&json!("problems"))
         });
@@ -1421,6 +1447,101 @@ fn native_post_notification_ack_and_fallback() {
     let res2 = a.request(&json!({"op": "demo_notify", "id": 14, "type": "finished"}));
     assert_eq!(res2["ok"], true);
     assert_eq!(a.fakes().calls_of("osascript").len(), 2);
+}
+
+/// RF-25: a session whose first ping falls due at `NOW`, then a `changed`.
+#[cfg(target_os = "macos")]
+fn ping_due_now(a: &AgentProc, sid: &str) {
+    let s = json!({"session_id": sid, "cwd": format!("/home/u/{sid}"), "state": "needs-you",
+        "reason": "question", "mission": "check the footer", "updated_at": NOW - 600,
+        "turn_ended_at": NOW - 600, "started_at": NOW - 900, "transcript_path": "/nonexistent"});
+    plant(a.fakes(), &format!("sessions/{sid}.json"), &s.to_string());
+    assert_eq!(a.request(&json!({"op": "changed", "id": 2}))["ok"], true);
+}
+
+/// How long until the fake `osascript` first runs, within 5 s.
+#[cfg(target_os = "macos")]
+fn until_osascript(a: &AgentProc, from: Instant) -> Duration {
+    let end = from + Duration::from_secs(5);
+    while a.fakes().calls_of("osascript").is_empty() {
+        assert!(Instant::now() < end, "no AppleScript banner");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    from.elapsed()
+}
+
+/// RF-25: a subscriber that shows no banners (`banners: false`, the terminal
+/// app) gets no post, so with no other subscriber a due ping goes to
+/// AppleScript at once instead of after the 2 s ack wait.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_subscriber_without_banners_costs_no_ack_wait() {
+    // A 6 s ack wait: without the fix the banner comes after 6 s, so the
+    // 3 s bound below fails it while leaving a loaded machine room.
+    let a = AgentProc::start_with(Some(NOW), true, |f| {
+        f.set_env("WATCHKEEPER_ACK_TIMEOUT_MS", "6000")
+    });
+    let mut tui = SubConn::subscribe_with(
+        &a.data(),
+        &json!({"op": "subscribe", "id": 1, "banners": false}),
+    );
+    // The subscribe is settled once a later request is answered.
+    assert_eq!(a.request(&json!({"op": "ack", "id": 0}))["ok"], true);
+    let t0 = Instant::now();
+    ping_due_now(&a, "s-site");
+    let took = until_osascript(&a, t0);
+    assert!(
+        took < Duration::from_millis(3000),
+        "the AppleScript banner waited {took:?} (the ack wait is 6 s here)"
+    );
+    assert_eq!(a.fakes().calls_of("osascript").len(), 1);
+    assert_eq!(
+        tui.read_until(Duration::from_millis(300), |v| {
+            v.get("event") == Some(&json!("post_notification"))
+        }),
+        None,
+        "a subscriber without banners gets no post"
+    );
+}
+
+/// RF-25: a subscriber that leaves `banners` out (an app from before the
+/// field) still gets the post and the ack wait, so it never sees an
+/// AppleScript double; a `banners: false` one beside it gets no post.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_subscriber_that_leaves_banners_out_still_gets_the_wait() {
+    let a = AgentProc::start(Some(NOW));
+    let mut tui = SubConn::subscribe_with(
+        &a.data(),
+        &json!({"op": "subscribe", "id": 1, "banners": false}),
+    );
+    let mut app = SubConn::subscribe(&a.data());
+    assert_eq!(a.request(&json!({"op": "ack", "id": 0}))["ok"], true);
+    ping_due_now(&a, "s-site");
+    let post = app
+        .read_until(Duration::from_secs(5), |v| {
+            v.get("event") == Some(&json!("post_notification"))
+        })
+        .expect("the app gets the post");
+    let posted = Instant::now();
+    assert_eq!(post["post_notification"]["id"], "wk.s-site");
+    assert!(
+        a.fakes().calls_of("osascript").is_empty(),
+        "no AppleScript while the ack is awaited"
+    );
+    // No ack: the fallback comes only once the 2 s wait is over.
+    let took = until_osascript(&a, posted);
+    assert!(
+        took >= Duration::from_secs(1),
+        "the AppleScript banner came {took:?} after the post, without the ack wait"
+    );
+    assert_eq!(
+        tui.read_until(Duration::from_millis(300), |v| {
+            v.get("event") == Some(&json!("post_notification"))
+        }),
+        None,
+        "a subscriber without banners gets no post"
+    );
 }
 
 /// A transcript whose last assistant turn waits on a `Bash` permission prompt.

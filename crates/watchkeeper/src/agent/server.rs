@@ -534,7 +534,11 @@ impl Listener {
             }
             "refresh" => Op::Refresh,
             "snapshot" => Op::Snapshot,
-            "subscribe" => Op::Subscribe,
+            // `banners: false` (RF-25): a client that shows no banners, like
+            // the terminal app. Left out, or any other value: it may show them.
+            "subscribe" => Op::Subscribe {
+                banners: req.get("banners") != Some(&Value::Bool(false)),
+            },
             name if super::ops::is_op(name) => Op::Call(req),
             _ => {
                 c.reply(&json!({"id": id, "ok": false, "error": "unknown_op"}));
@@ -542,7 +546,7 @@ impl Listener {
             }
         };
         c.awaiting += 1;
-        c.subscriber |= matches!(op, Op::Subscribe);
+        c.subscriber |= matches!(op, Op::Subscribe { .. });
         let conn = c.id;
         let _ = self.to_loop.send(Msg::Request { conn, id, op });
     }

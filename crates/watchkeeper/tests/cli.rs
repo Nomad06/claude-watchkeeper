@@ -62,10 +62,23 @@ fn plugin_dir_prints_or_fails() {
 }
 
 #[test]
+fn no_args_without_tty_exits_1() {
+    let o = bin().output().unwrap();
+    assert_eq!(o.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("interactive terminal required"),
+        "stderr={:?}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(o.stdout.is_empty());
+}
+
+#[test]
 fn bad_invocations_exit_1() {
     for args in [
-        &[][..],
         &["bogus"][..],
+        &["tui", "--bogus"][..],
+        &["tui", "--render-once", "0x0"][..],
         &["sessions", "--bogus"][..],
         &["status", "--bogus"][..],
         &["status", "--prompt=fish"][..],

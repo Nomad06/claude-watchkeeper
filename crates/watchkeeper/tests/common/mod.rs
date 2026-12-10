@@ -591,9 +591,25 @@ impl Fakes {
         write_exec(&self.fakebin().join("jq"), "#!/bin/sh\nexit 127\n");
     }
 
+    /// Opt-in: one more `WATCHKEEPER_*` variable in `env()`, for a test that
+    /// tunes the agent (kept in a file, so every later `env()` sees it).
+    pub fn set_env(&self, key: &str, value: &str) {
+        use std::io::Write;
+        assert!(
+            key.starts_with("WATCHKEEPER_"),
+            "only WATCHKEEPER_* variables"
+        );
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.tmp.join("extra.env"))
+            .unwrap();
+        writeln!(f, "{key}={value}").unwrap();
+    }
+
     pub fn env(&self) -> Vec<(String, String)> {
         let s = |p: PathBuf| p.to_str().unwrap().to_string();
-        vec![
+        let mut env: Vec<(String, String)> = vec![
             ("WATCHKEEPER_DIR".into(), s(self.data())),
             (
                 "PATH".into(),
@@ -609,7 +625,16 @@ impl Fakes {
                 "WATCHKEEPER_SYSTEM_APPS".into(),
                 s(self.tmp.join("system-apps")),
             ),
-        ]
+        ];
+        if let Ok(extra) = std::fs::read_to_string(self.tmp.join("extra.env")) {
+            env.extend(
+                extra
+                    .lines()
+                    .filter_map(|l| l.split_once('='))
+                    .map(|(k, v)| (k.to_string(), v.to_string())),
+            );
+        }
+        env
     }
 
     /// Panics unless every guarded name resolves to a fake on `env()`'s `PATH`.
@@ -679,6 +704,7 @@ fn osascript_fake_counts_only_notifications() {
     let run = |script: &str| {
         let st = Command::new(f.fakebin().join("osascript"))
             .args(["-e", script])
+            .env_clear()
             .stdin(std::process::Stdio::null())
             .status()
             .unwrap();

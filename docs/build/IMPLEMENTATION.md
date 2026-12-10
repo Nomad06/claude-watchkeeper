@@ -87,7 +87,7 @@ The last column says when an op is served: `yes` means M2, and anything else nam
 | `changed` | `sid`, `event` | `{ok}` (the hook; wakes the tick) | yes |
 | `refresh` | — | `{ok}`: one `claude agents` poll, at most every 5 s; answered after its result is merged into the list (at once when throttled) | yes |
 | `snapshot` | — | `{ok, sessions, signals, problems, truncated?}` | yes |
-| `subscribe` | — | `{ok}`, then lines `{event: "sessions"\|"signals"\|"problems", <kind>: …}`, and `truncated` on a cut `sessions` line; `post_notification`/`withdraw_notification` from M5 | yes |
+| `subscribe` | `banners?` | `{ok}`, then lines `{event: "sessions"\|"signals"\|"problems", <kind>: …}`, and `truncated` on a cut `sessions` line; `post_notification`/`withdraw_notification` from M5. `banners: false` (M6, the terminal app): the client shows no banners, so it gets no `post_notification`/`withdraw_notification` and no ack is waited for on its account; left out, the client counts as one that shows banners | yes |
 | `jump` | `sid` | `{ok, method}`, with `method` one of `tmux`, `iterm2`, `terminal`, `wezterm`, `kitty`; or `method: "fallback"` with `app` (a name or `null`), `front` (bool), `command` (the attach command or `null`) and `copied` (bool). Errors: `not_found`, `unsupported`, `gone`, `denied`, `detached`, `failed` (§6) | M3 |
 | `open_in_new_tab` | `sid`, `check?` | `{ok, method}`, with `method` one of `tmux`, `wezterm`, `kitty`. Errors: `not_found`, `unsupported`, `running`, `failed` (§6). `check: true` runs nothing and gives the answer a real call would give | M3 |
 | `attach_command` | `sid` | `{command}`: `claude attach {short}` from the last poll, else `not_found` | yes |
@@ -109,7 +109,7 @@ The last column says when an op is served: `yes` means M2, and anything else nam
 | `logbook_search` | `q`, `days` | `{entries, truncated?}`: newest first, at most 100 | yes |
 | `logbook_path` | `date` | `{path, exists}` | yes |
 | `history` | `sid` | `{segments: [{state, from, to}], truncated?}`; the last `to` is `null` | yes |
-| `transcript_tail` | `sid`, `turns` (1–50, default 10) | `{turns: [{role, text, at}], truncated?}`; read, never stored | yes |
+| `transcript_tail` | `sid`, `turns` (1–50, default 10), `detail?` | `{turns: [{role, text, at}], truncated?}`; read, never stored. With `detail: true` (M6, the terminal app's session screen), an assistant message that only called tools is a turn too, and a turn may add `footer` (its last footer line, as written) and `tools: [{name, input, path?, error?, matches?, files?, added?, removed?, note?}]` | yes |
 | `data_stats` | — | `{folders: [{name, files, bytes}], total_bytes}` | yes |
 | `ack` | `notification_id` (the banner's `wk.…` id; the request's own `id` stays the transport's) | `{ok}`, or `{ok, late: true}` when the agent had already used the AppleScript fallback: the app then withdraws its banner | yes; no effect until M5 |
 | `demo_notify` | `type`: a banner kind `watchkeeper agent --demo` takes, or `all` | `{ok}`, then the demo banners go out like real ones, built from fixed sample words | yes (M5) |

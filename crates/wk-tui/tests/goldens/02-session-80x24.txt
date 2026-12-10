@@ -1,0 +1,24 @@
+watchkeeper  ▲2 ■1 ✓2 ○1 ●2 ~4             Mac+Slack  14:32
+────────────────────────────────────────────────────────────────────────────────
+‹ Watch  /  docs · update API reference   ▲ NEEDS YOU · asked a question 12m ago
+
+┌ transcript ───────────────── last 5 turns of 10 ┐ ┌ session ─────────────────┐
+│ ··· 5 earlier turns · k to scroll up            │ │ folder    ~/code/docs    │
+│                                                 │ │ session   7c2e91f0-4b1d… │
+│ 13:58  claude  ● Read  openapi.yaml             │ │ terminal  iTerm2 · tab 3 │
+│                ● Read  docs/reference/billing.… │ │ started   13:58 · 34m…   │
+│ 14:04          ● Grep  "/v2/…  23 matches       │ │ footer    ✓ in every…    │
+│ 14:06          ● Edit  docs/…  +84 −31          │ └──────────────────────────┘
+│ 14:12          ● Bash  npm r…  ✓ built in 9.2s  │
+│ 14:20  claude  I've regenerated the endpoint    │ ┌ pick it up later ────────┐
+│                table from openapi.yaml. Two     │ │ attach   claude attach   │
+│                endpoints changed shape,         │ │          7c2e            │
+│                /v2/invoices and /v2/refunds.    │ │ resume   cd ~/code/docs  │
+│                Should I mark the old ones       │ │          && claude -r    │
+│                deprecated, or remove them from  │ │          7c2e91f0…       │
+│                the reference?                   │ │ logbook  entry when it…  │
+│                ⟦mission: update API reference⟧  │ └──────────────────────────┘
+│                ⟦state: needs-you⟧ ⟦next:        │
+│                approve the new endpoint table⟧  │
+└─────────────────────────────────────────────────┘
+  esc  back   ↑↓  scroll   l  logbook

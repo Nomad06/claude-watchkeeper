@@ -1,0 +1,18 @@
+ wk ▲ 2 ■ 1 ✓ 2
+▶▲ 12m docs — update API reference
+ ▲ 3m billing — upgrade Stripe SDK
+ ■ 41m infra — nightly backup job
+ ✓ 1h 5m site — pricing page copy
+ ✓ 20m web-app — fix login redirect
+ ○ 48m data-pipeline — null date parsing
+ ● 6m api — flaky reconnect test
+ ● 2m mobile — offline sync queue
+
+
+
+
+
+
+
+
+  o  open   q  quit

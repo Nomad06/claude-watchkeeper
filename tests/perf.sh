@@ -29,6 +29,7 @@ MAX_SIZE=8388608     # 8 MiB
 MAX_BIG_RSS=50331648 # 48 MiB, for a ~10 MB last_assistant_message
 MAX_IDLE_RSS=10485760 # 10 MiB
 MAX_IDLE_CPU=0.02    # seconds of CPU over 10 s
+MAX_TUI_RSS=20971520 # 20 MiB at 164x34
 IDLE_NOW=1764850000
 
 die() { printf 'perf: FAIL %s\n' "$1" >&2; exit 1; }
@@ -353,6 +354,13 @@ printf 'perf: agent idle RSS %s B, CPU %s s over 10 s\n' "$idle_rss" "$idle_cpu"
 [ "$idle_rss" -gt "$MAX_IDLE_RSS" ] && { echo "perf: FAIL agent idle RSS over budget ($MAX_IDLE_RSS B)"; bad=1; }
 over "$idle_cpu" "$MAX_IDLE_CPU" && { echo "perf: FAIL agent idle CPU over budget ($MAX_IDLE_CPU s)"; bad=1; }
 stop_agent
+
+# TUI 164x34 one-shot frame RSS budget (<= 20 MiB).
+RSS_RUNS_SAVE=$RSS_RUNS
+RSS_RUNS=5
+PERF_RUNS=5 measure "TUI 164x34" /dev/null "$BIN" tui --render-once 164x34
+RSS_RUNS=$RSS_RUNS_SAVE
+check "TUI 164x34" "" "$MAX_TUI_RSS"
 
 [ "$bad" = 0 ] || exit 1
 echo "perf: ok"

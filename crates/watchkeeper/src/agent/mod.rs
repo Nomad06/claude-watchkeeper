@@ -159,7 +159,10 @@ pub(crate) fn next_midnight(now: i64) -> i64 {
 pub(crate) enum Op {
     Refresh,
     Snapshot,
-    Subscribe,
+    /// `banners`: false when the client shows no banners (RF-25).
+    Subscribe {
+        banners: bool,
+    },
     /// Any other §3 op (`ops::is_op`), with the whole request.
     Call(Map<String, Value>),
 }
@@ -243,6 +246,9 @@ pub(crate) struct AgentState {
     seen: Option<Vec<(String, i64, String)>>,
     prev_waiting: HashSet<String>,
     subscribers: Vec<u64>,
+    /// Subscribers that asked for no banners (`banners: false`, RF-25): they
+    /// get no `post_notification` and no ack is waited for on their account.
+    no_banners: HashSet<u64>,
     /// The line last pushed for each of `EVENTS`.
     pushed: [String; 3],
     refreshes: Vec<Waiting>,
@@ -284,6 +290,7 @@ pub(crate) fn serve_loop(root: PathBuf, listener: std::os::unix::net::UnixListen
             seen: None,
             prev_waiting: HashSet::new(),
             subscribers: Vec::new(),
+            no_banners: HashSet::new(),
             pushed: Default::default(),
             refreshes: Vec::new(),
         })
@@ -415,7 +422,14 @@ impl AgentState {
                             self.last_snapshot = Some(Instant::now());
                             snapshots.push(w);
                         }
-                        Op::Subscribe => joins.push(w),
+                        Op::Subscribe { banners } => {
+                            if banners {
+                                self.no_banners.remove(&w.conn);
+                            } else {
+                                self.no_banners.insert(w.conn);
+                            }
+                            joins.push(w);
+                        }
                         Op::Refresh => self.refresh(w, &mut answer_now),
                         Op::Call(req) => calls.push((w.conn, req)),
                     }
@@ -463,7 +477,10 @@ impl AgentState {
         }
         // A subscribe and the close of its connection can share a pass.
         settle_subscribers(&mut self.subscribers, &joined, &closed);
-        self.native.set_subscribers(&self.subscribers);
+        let subs = &self.subscribers;
+        self.no_banners.retain(|c| subs.contains(c));
+        self.native
+            .set_subscribers(&banner_subscribers(subs, &self.no_banners));
         if self.poll_due().is_some_and(|due| due <= Instant::now()) {
             self.ask_poll();
         }
@@ -732,6 +749,15 @@ fn list_from(
     }
     wk_core::jump::fill(&mut list, host);
     list
+}
+
+/// The subscribers that may show banners: the native deliverer posts only
+/// to them and waits for an ack only while there is one (RF-25).
+fn banner_subscribers(subs: &[u64], no_banners: &HashSet<u64>) -> Vec<u64> {
+    subs.iter()
+        .copied()
+        .filter(|c| !no_banners.contains(c))
+        .collect()
 }
 
 /// One pass's subscriber changes: the new subscribers first, then the
