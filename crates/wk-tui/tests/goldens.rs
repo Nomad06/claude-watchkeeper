@@ -1792,7 +1792,13 @@ fn narrow_draws_no_overlay() {
 fn the_logbook_row_counts_days() {
     let mut st = design_state();
     st.tab = Tab::Settings;
-    st.data_stats.folders[1].files = 99;
+    // The logbook folder's files (by name: the fixture's order may change).
+    st.data_stats
+        .folders
+        .iter_mut()
+        .find(|f| f.name == "logbook")
+        .unwrap()
+        .files = 99;
     st.data_stats.days_logged = 23;
     let text = buffer_to_string(&render_to_buffer(&st, 164, 34, ColorMode::NoColor));
     assert!(text.contains("23 days"), "{text}");
