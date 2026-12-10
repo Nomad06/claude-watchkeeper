@@ -223,6 +223,9 @@ pub struct SignalsItem {
     pub slack_mode: String,
     pub slack_connected: bool,
     pub slack_channel: Option<String>,
+    /// Where the Slack link is kept: `keychain` or `file` (§3); `None` when
+    /// not connected or not said.
+    pub slack_stored_in: Option<String>,
     pub last_test_at: Option<i64>,
     pub scheduled: Vec<ScheduledItem>,
     pub sent: Vec<SentItem>,
@@ -260,6 +263,9 @@ pub struct DataFolderItem {
 pub struct DataStatsItem {
     pub folders: Vec<DataFolderItem>,
     pub total_bytes: u64,
+    /// The days the logbook holds (`logbook::days`), counted here: the
+    /// agent's `data_stats` counts files.
+    pub days_logged: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -743,6 +749,7 @@ pub fn parse_signals(v: &Value) -> SignalsItem {
             .and_then(Value::as_bool)
             .unwrap_or(false),
         slack_channel: clean_opt(v.pointer("/slack/channel_name")),
+        slack_stored_in: clean_opt(v.pointer("/slack/stored_in")),
         last_test_at: v.get("last_test_at").and_then(Value::as_i64),
         scheduled,
         sent,
@@ -824,6 +831,7 @@ pub fn parse_data_stats(v: &Value) -> DataStatsItem {
     DataStatsItem {
         folders,
         total_bytes: v.get("total_bytes").and_then(Value::as_u64).unwrap_or(0),
+        days_logged: 0,
     }
 }
 
@@ -1122,50 +1130,9 @@ pub fn load_settings_from_files(root: &Path) -> Vec<SettingItem> {
         .collect()
 }
 
+/// What the agent's `data_stats` answers, read here (the same code).
 pub fn load_data_stats_from_files(root: &Path) -> DataStatsItem {
-    let mut folders = Vec::new();
-    let mut total_bytes = 0u64;
-    for name in ["sessions", "logbook", "events", "state"] {
-        let dir = root.join(name);
-        let (files, bytes) = count_dir_usage(&dir);
-        total_bytes += bytes;
-        folders.push(DataFolderItem {
-            name: name.to_string(),
-            files,
-            bytes,
-        });
-    }
-    DataStatsItem {
-        folders,
-        total_bytes,
-    }
-}
-
-fn count_dir_usage(dir: &Path) -> (u64, u64) {
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return (0, 0);
-    };
-    let mut files = 0u64;
-    let mut bytes = 0u64;
-    let mut stack = vec![dir.to_path_buf()];
-    drop(rd);
-    while let Some(d) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&d) else {
-            continue;
-        };
-        for e in rd.flatten() {
-            let Ok(meta) = e.path().symlink_metadata() else {
-                continue;
-            };
-            if meta.is_dir() {
-                stack.push(e.path());
-            } else {
-                files += 1;
-                bytes += meta.len();
-            }
-        }
-    }
-    (files, bytes)
+    parse_data_stats(&Value::Object(wk_core::usage::data_stats(root)))
 }
 
 pub fn load_from_files(root: &Path, now: i64) -> AppData {
@@ -1248,23 +1215,26 @@ pub fn load_turns_from_files(root: &Path, sid: &str, n: usize) -> Vec<Transcript
         .unwrap_or_default()
 }
 
+/// `logbook_days` and `logbook_after`, else their registry defaults.
+pub fn logbook_numbers(cfg: &Config) -> (u64, u64) {
+    let num = |key: &str| {
+        let default = settings::find(key)
+            .and_then(|s| s.default.parse().ok())
+            .unwrap_or(0);
+        Some(cfg.num(key, default))
+            .filter(|&v| v > 0)
+            .unwrap_or(default)
+    };
+    (num("logbook_days"), num("logbook_after"))
+}
+
 pub fn load_logbook_from_files(
     root: &Path,
     date: &str,
     now: i64,
     tz_offset_secs: Option<i32>,
 ) -> (Vec<LogbookEntryItem>, Vec<LogbookDayItem>, String, u64, u64) {
-    let cfg = Config::load(root);
-    let days_kept = cfg
-        .get("logbook_days")
-        .and_then(|v| v.parse::<u64>().ok())
-        .filter(|&v| v > 0)
-        .unwrap_or(30);
-    let after_min = cfg
-        .get("logbook_after")
-        .and_then(|v| v.parse::<u64>().ok())
-        .filter(|&v| v > 0)
-        .unwrap_or(60);
+    let (days_kept, after_min) = logbook_numbers(&Config::load(root));
     let raw_entries = Value::Array(logbook::entries(root, date));
     let entries = parse_logbook_entries(&raw_entries);
     let today = format_ymd(now, tz_offset_secs);
@@ -1345,6 +1315,32 @@ mod tests {
         assert_eq!(data.sessions[0].folder, "docs");
         assert_eq!(data.sessions[0].state, StateKind::NeedsYou);
         assert!(data.sessions[0].question.is_some());
+    }
+
+    /// I12: `slack.stored_in` (§3) is read, not guessed from the OS.
+    #[test]
+    fn signals_keep_where_the_slack_link_is() {
+        let v = serde_json::json!({"slack": {"mode": "webhook", "connected": true,
+            "stored_in": "file", "channel_name": null}});
+        assert_eq!(parse_signals(&v).slack_stored_in.as_deref(), Some("file"));
+        let v = serde_json::json!({"slack": {"connected": false, "stored_in": null}});
+        assert_eq!(parse_signals(&v).slack_stored_in, None);
+    }
+
+    /// I11: with the agent stopped, the Settings data box reads the same
+    /// numbers, in the same order, as the agent's `data_stats` answer.
+    #[test]
+    fn offline_data_stats_are_the_agents_answer() {
+        let t = crate::testutil::TempRoot::new();
+        t.put("sessions/a.json", "{}");
+        t.put("events/2026-12-04.jsonl", "{}\n");
+        t.put("logbook/data/2026-12-04/a.json", "{}");
+        t.put("logbook/2026-12-04.md", "# x\n");
+        let agent = Value::Object(wk_core::usage::data_stats(t.path()));
+        assert_eq!(
+            load_data_stats_from_files(t.path()),
+            parse_data_stats(&agent)
+        );
     }
 
     #[test]

@@ -100,7 +100,7 @@ pub(crate) fn local(at: i64) -> Tm {
 }
 
 pub(crate) fn day(at: i64) -> String {
-    localtime::ymd(&local(at))
+    localtime::local_day(at)
 }
 
 pub(crate) fn compact_day(at: i64) -> String {

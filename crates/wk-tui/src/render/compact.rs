@@ -38,7 +38,7 @@ pub fn render_compact(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
                 // tui/02's keys in words that fit 80 columns; `↑↓` still
                 // scrolls, as the transcript's hint says.
                 super::render_key_bar_with_toast(
-                    &super::visible_keys(
+                    &super::bar_keys(
                         state,
                         &[
                             ("esc", "back", false),
@@ -58,7 +58,7 @@ pub fn render_compact(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
                 render_compact_watch(state, chunks[2], buf, mode);
                 // `tui/08`'s chip row; `r reply` waits for M9.
                 render_chip_row(
-                    &super::visible_keys(
+                    &super::bar_keys(
                         state,
                         &[
                             ("↵", "jump", true),
@@ -79,7 +79,7 @@ pub fn render_compact(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
             render_compact_logbook(state, chunks[2], buf, mode);
             // tui/05's keys that fit 80 columns.
             super::render_key_bar_with_toast(
-                &super::visible_keys(
+                &super::bar_keys(
                     state,
                     &[
                         ("←→", "day", false),
@@ -99,7 +99,7 @@ pub fn render_compact(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
         Tab::Signals => {
             super::signals::render_full(state, chunks[2], buf, mode);
             super::render_key_bar_with_toast(
-                &super::visible_keys(
+                &super::bar_keys(
                     state,
                     &[
                         ("tab", "box", false),
@@ -118,13 +118,16 @@ pub fn render_compact(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
         Tab::Settings => {
             super::settings::render_full(state, chunks[2], buf, mode);
             super::render_key_bar_with_toast(
-                &[
-                    ("↑↓", "row", false),
-                    ("↵", "edit", true),
-                    ("d", "default", false),
-                    ("r", "recheck", false),
-                    ("q", "quit", false),
-                ],
+                &super::bar_keys(
+                    state,
+                    &[
+                        ("↑↓", "row", false),
+                        ("↵", "edit", true),
+                        ("d", "default", false),
+                        ("r", "recheck", false),
+                        ("q", "quit", false),
+                    ],
+                ),
                 state.toast.as_ref(),
                 chunks[3],
                 buf,
@@ -423,14 +426,26 @@ fn render_compact_watch(state: &AppState, area: Rect, buf: &mut Buffer, mode: Co
 
 fn render_compact_logbook(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
     let entries = state.filtered_logbook();
-    let title = format_day_title(&state.logbook_date, &state.today_date);
+    // The search while it is typed or set, else the day.
+    let title = if state.mode == crate::state::InputMode::Filter {
+        format!("/{}_", state.logbook_filter)
+    } else if state.logbook_found.is_some() {
+        format!("/{}", state.logbook_filter)
+    } else {
+        format_day_title(&state.logbook_date, &state.today_date)
+    };
     let mut lines = vec![Line::from(Span::styled(
         format!(" {title} · {} entries", entries.len()),
         sty(tokens::color::ACCENT, None, mode).add_modifier(Modifier::BOLD),
     ))];
+    let empty = if state.logbook_found.is_some() {
+        format!(" Nothing found in the last {} days", state.logbook_days)
+    } else {
+        " No logbook entries for this day".to_string()
+    };
     if entries.is_empty() {
         lines.push(Line::from(Span::styled(
-            " No logbook entries for this day",
+            empty,
             sty(tokens::color::TEXT_DIM, None, mode),
         )));
     } else {
@@ -526,8 +541,7 @@ pub fn render_narrow(state: &AppState, area: Rect, buf: &mut Buffer, mode: Color
     // Only the Watch list fits here, so no `o open` (rule 3), and `↵ jump`
     // only when `↵` would jump: Watch tab, no session open, a session that
     // can jump.
-    let jumps = state.tab == Tab::Watch && state.open_sid.is_none() && state.can_jump_selected();
-    let keys: &[(&str, &str, bool)] = if jumps {
+    let keys: &[(&str, &str, bool)] = if state.narrow_can_jump() {
         &[("↵", "jump", true), ("q", "quit", false)]
     } else {
         &[("q", "quit", false)]
