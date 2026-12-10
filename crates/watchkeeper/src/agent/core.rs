@@ -1,0 +1,897 @@
+//! One tick of the agent: read the files, plan, take each step in the ledger,
+//! log the skips, plan again. Sending and writing are the caller's (`effects`).
+
+use serde_json::{Map, Value};
+use std::collections::{HashMap, HashSet};
+use std::io::{Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+use wk_core::api::{ChannelRow, Sent, Signals, Slack};
+use wk_core::config::Config;
+use wk_core::ledger::{self, Key, Record};
+use wk_core::localtime::{self, Tm};
+use wk_core::proc::{self, Runner};
+use wk_core::schedule::{self, Action, Inputs, Plan, Trigger, Watch};
+use wk_core::steps::{self, Channel};
+use wk_core::{events, logbook, notify, paths, rules};
+
+/// The scheduler ignores stamps older than this (`schedule::plan`).
+const WEEK: i64 = 604_800;
+/// The most bytes read from one session file.
+const MAX_FILE: u64 = 1 << 20;
+
+/// What a tick leaves to `effects::perform`: a step taken, not yet done.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Effect {
+    Ping {
+        sid: String,
+        stamp: i64,
+        key: Key,
+        level: u32,
+        minutes: u64,
+        trigger: Trigger,
+        channels: Vec<Channel>,
+    },
+    Logbook {
+        sid: String,
+        stamp: i64,
+        ended: bool,
+    },
+}
+
+pub struct Tick {
+    /// The plan after this tick's steps were taken: what comes next.
+    pub plan: Plan,
+    /// The steps this tick took, to perform now.
+    pub effects: Vec<Effect>,
+    /// The session files read: the service's poll decides on them.
+    pub watches: Vec<Watch>,
+}
+
+pub struct Core {
+    pub root: PathBuf,
+    /// `(sid, stamp, level)` already logged as `ping_scheduled`.
+    announced: HashSet<(String, i64, u32)>,
+    /// The local day housekeeping last ran.
+    housekept: Option<String>,
+}
+
+/// Local time; UTC when the C library can't convert.
+pub(crate) fn local(at: i64) -> Tm {
+    localtime::local(at).unwrap_or_else(|| localtime::utc(at))
+}
+
+pub(crate) fn day(at: i64) -> String {
+    localtime::ymd(&local(at))
+}
+
+pub(crate) fn compact_day(at: i64) -> String {
+    localtime::ymd_compact(&local(at))
+}
+
+fn is_day(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 10
+        && b.iter().enumerate().all(|(i, c)| {
+            if i == 4 || i == 7 {
+                *c == b'-'
+            } else {
+                c.is_ascii_digit()
+            }
+        })
+}
+
+/// Digits only, else `None`.
+pub(crate) fn read_epoch(p: &Path) -> Option<i64> {
+    let text = std::fs::read_to_string(p).ok()?;
+    let t = text.trim();
+    if t.is_empty() || !t.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    t.parse().ok()
+}
+
+/// `state/agent_since`: written with `now` at the first tick, then kept. A
+/// missing, empty or unreadable file is written again with `now` (ruling
+/// R2-23), so that tick drops older stamps like a first start, and the agent
+/// pings from then on. Always a temp file and a rename: never an empty file.
+fn agent_since(root: &Path, now: i64) -> i64 {
+    let p = root.join("state/agent_since");
+    if let Some(at) = read_epoch(&p) {
+        return at;
+    }
+    let state = root.join("state");
+    let _ = std::fs::create_dir_all(&state);
+    let tmp = state.join(format!(".agent_since.{}", std::process::id()));
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o644)
+        .open(&tmp)
+        .and_then(|mut f| f.write_all(format!("{now}\n").as_bytes()))
+        .and_then(|()| std::fs::rename(&tmp, &p));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    now
+}
+
+pub(crate) fn sent_path(root: &Path, now: i64) -> PathBuf {
+    root.join(format!("state/sent-{}", compact_day(now)))
+}
+
+/// Lines in today's `state/sent-YYYYMMDD`, as `wc -l` counts them.
+pub(crate) fn sent_today(root: &Path, now: i64) -> u64 {
+    std::fs::read(sent_path(root, now))
+        .map_or(0, |b| b.iter().filter(|c| **c == b'\n').count() as u64)
+}
+
+/// The session files the scheduler can use: ids `dispatch.sh` accepts, and an
+/// `updated_at` it can read.
+pub(crate) fn read_watches(root: &Path) -> Vec<Watch> {
+    let Ok(rd) = std::fs::read_dir(root.join("sessions")) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for e in rd.flatten() {
+        let name = e.file_name();
+        let Some(sid) = name.to_str().and_then(|n| n.strip_suffix(".json")) else {
+            continue;
+        };
+        if !logbook::safe_id(sid) {
+            continue;
+        }
+        if let Some(w) = read_session(&e.path()).and_then(|m| Watch::from_file(sid, &m)) {
+            out.push(w);
+        }
+    }
+    out.sort_by(|a, b| a.sid.cmp(&b.sid));
+    out
+}
+
+pub(crate) fn read_session(p: &Path) -> Option<Map<String, Value>> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(p)
+        .ok()?
+        .take(MAX_FILE)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    match serde_json::from_slice(&bytes) {
+        Ok(Value::Object(m)) => Some(m),
+        _ => None,
+    }
+}
+
+/// What the agent's own events say was taken (ruling R2-3), and which steps
+/// were already announced.
+#[derive(Default)]
+struct Seen {
+    records: HashMap<(String, i64), Vec<Record>>,
+    announced: Vec<(String, i64, u32)>,
+}
+
+impl Seen {
+    /// Adds a record unless its key is already there (the first one stands).
+    fn push(&mut self, sid: &str, stamp: i64, r: Record) {
+        let v = self.records.entry((sid.to_string(), stamp)).or_default();
+        if !v.iter().any(|x| x.key == r.key) {
+            v.push(r);
+        }
+    }
+
+    fn add(&mut self, e: &Value) -> Option<()> {
+        let kind = e.get("kind")?.as_str()?;
+        let sid = e.get("sid")?.as_str()?;
+        let stamp = e.get("stamp")?.as_i64()?;
+        let at = e.get("at")?.as_i64()?;
+        let level = || u32::try_from(e.get("level")?.as_u64()?).ok();
+        let catch_up = e.get("catch_up") == Some(&Value::Bool(true));
+        let step = |n| {
+            if catch_up {
+                Key::CatchUp(n)
+            } else {
+                Key::Step(n)
+            }
+        };
+        let (key, outcome) = match kind {
+            "ping_scheduled" => {
+                self.announced.push((sid.to_string(), stamp, level()?));
+                return Some(());
+            }
+            "ping_sent" => {
+                let chs: Vec<&str> = e
+                    .get("channels")?
+                    .as_array()?
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect();
+                (step(level()?), format!("sent:{}", chs.join("+")))
+            }
+            "ping_skipped" => (step(level()?), e.get("why")?.as_str()?.to_string()),
+            "logbook" if e.get("reason").and_then(Value::as_str) == Some("ended") => {
+                (Key::Ended, "done".to_string())
+            }
+            "logbook" => (Key::Logbook, "done".to_string()),
+            _ => return None,
+        };
+        self.push(
+            sid,
+            stamp,
+            Record {
+                key,
+                at,
+                outcome: Some(outcome),
+            },
+        );
+        Some(())
+    }
+}
+
+/// The `events/YYYY-MM-DD.jsonl` files from `from` through `to`, oldest first.
+fn event_files(root: &Path, from: &str, to: &str) -> Vec<PathBuf> {
+    let Ok(rd) = std::fs::read_dir(root.join("events")) else {
+        return Vec::new();
+    };
+    let mut v: Vec<PathBuf> = rd
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_str()
+                .and_then(|n| n.strip_suffix(".jsonl"))
+                .is_some_and(|d| is_day(d) && d >= from && d <= to)
+        })
+        .map(|e| e.path())
+        .collect();
+    v.sort();
+    v
+}
+
+fn lines(p: &Path) -> Vec<Value> {
+    std::fs::read_to_string(p)
+        .map(|t| {
+            t.lines()
+                .filter_map(|l| serde_json::from_str(l).ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Reads every daily events file from the oldest stamp the scheduler keeps
+/// through today (at most 8, given the 7-day cutoff).
+fn read_seen(root: &Path, now: i64, watches: &[Watch], since: i64) -> Seen {
+    let mut seen = Seen::default();
+    let oldest = watches
+        .iter()
+        .filter(|w| !w.sdk && w.stamp >= since && now.saturating_sub(w.stamp) <= WEEK)
+        .map(|w| w.stamp)
+        .min();
+    if let Some(oldest) = oldest {
+        for p in event_files(root, &day(oldest), &day(now)) {
+            for e in lines(&p) {
+                seen.add(&e);
+            }
+        }
+    }
+    seen
+}
+
+/// The ledger's records of `(sid, stamp)` and the events', the ledger's
+/// winning for a key both hold. Read again on every call.
+fn records(root: &Path, now: i64, seen: &Seen, sid: &str, stamp: i64) -> Vec<Record> {
+    let mut v = ledger::records(root, sid, stamp, now);
+    if let Some(ev) = seen.records.get(&(sid.to_string(), stamp)) {
+        for r in ev {
+            if !v.iter().any(|x| x.key == r.key) {
+                v.push(r.clone());
+            }
+        }
+    }
+    v
+}
+
+/// The latest step taken for `(sid, stamp)`, from the ledger and the agent's
+/// own events (ruling R2-3); 0 when none is.
+pub(crate) fn taken_level(root: &Path, now: i64, sid: &str, stamp: i64) -> u32 {
+    let mut seen = Seen::default();
+    for p in event_files(root, &day(stamp), &day(now)) {
+        for e in lines(&p) {
+            seen.add(&e);
+        }
+    }
+    records(root, now, &seen, sid, stamp)
+        .iter()
+        .filter_map(|r| match r.key {
+            Key::Step(n) => Some(n),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// At service start, holding the lock (Decision 2): removes the agent's own
+/// claims that never settled (content `{at}` alone) for live sessions, so the
+/// first tick takes those steps again. `dispatch.sh`'s (`{at} bash`) and
+/// settled claims stay. Returns how many went.
+pub(crate) fn drop_unsettled(root: &Path, now: i64) -> usize {
+    let mut n = 0;
+    for w in read_watches(root) {
+        for r in ledger::records(root, &w.sid, w.stamp, now) {
+            if r.outcome.is_some() {
+                continue;
+            }
+            let p = ledger::path(root, &w.sid, w.stamp, r.key);
+            let alone = std::fs::read_to_string(&p).is_ok_and(|t| {
+                let t = t.trim();
+                !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit())
+            });
+            if alone && std::fs::remove_file(&p).is_ok() {
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+/// Takes a step. A ledger that can't be written fails open, as in
+/// `dispatch.sh` (rule 6): the events still keep the step from repeating.
+fn take(root: &Path, sid: &str, stamp: i64, key: Key, now: i64) -> bool {
+    match ledger::claim(root, sid, stamp, key, now) {
+        Ok(taken) => taken,
+        Err(_) => !ledger::path(root, sid, stamp, key).exists(),
+    }
+}
+
+pub(crate) fn ping_fields(sid: &str, folder: &str, stamp: i64, level: u32) -> Map<String, Value> {
+    let mut f = Map::new();
+    f.insert("sid".into(), sid.into());
+    f.insert("folder".into(), folder.into());
+    f.insert("stamp".into(), stamp.into());
+    f.insert("level".into(), level.into());
+    f
+}
+
+impl Core {
+    pub fn new(root: PathBuf) -> Core {
+        Core {
+            root,
+            announced: HashSet::new(),
+            housekept: None,
+        }
+    }
+
+    pub fn tick(&mut self, now: i64) -> Tick {
+        let root = self.root.clone();
+        let root = root.as_path();
+        // 1. the inputs
+        let since = agent_since(root, now);
+        let disabled = root.join("disabled").exists();
+        let cfg = Config::load(root);
+        let folder_rules = rules::load(root);
+        let paused_until = read_epoch(&root.join("state/pause_until"));
+        let sent = sent_today(root, now);
+        let watches = read_watches(root);
+        // 2. what was taken: the ledger and the events
+        let mut seen = read_seen(root, now, &watches, since);
+        let muted = |sid: &str| paths::mute_path(root, sid).exists();
+        let local_fn = |at: i64| local(at);
+        let plan_now = |seen: &Seen| {
+            let recs = |sid: &str, stamp: i64| records(root, now, seen, sid, stamp);
+            schedule::plan(
+                &Inputs {
+                    now,
+                    cfg: &cfg,
+                    rules: &folder_rules,
+                    disabled,
+                    paused_until,
+                    sent_today: sent,
+                    agent_since: since,
+                    local: &local_fn,
+                    muted: &muted,
+                    records: &recs,
+                },
+                &watches,
+            )
+        };
+        // 3. the plan
+        let first = plan_now(&seen);
+        let folder = |sid: &str| {
+            watches
+                .iter()
+                .find(|w| w.sid == sid)
+                .map_or("session", |w| w.folder.as_str())
+        };
+        // 4-6. take each step; log the skips; the rest is for `effects`
+        let mut effects = Vec::new();
+        for a in first.actions {
+            let (sid, stamp, key) = match &a {
+                Action::Ping {
+                    sid, stamp, key, ..
+                }
+                | Action::Skip {
+                    sid, stamp, key, ..
+                } => (sid.clone(), *stamp, *key),
+                Action::Logbook { sid, stamp, ended } => (
+                    sid.clone(),
+                    *stamp,
+                    if *ended { Key::Ended } else { Key::Logbook },
+                ),
+            };
+            if !take(root, &sid, stamp, key, now) {
+                continue;
+            }
+            let mut outcome = None;
+            match a {
+                Action::Skip { level, why, .. } => {
+                    let _ = ledger::settle(root, &sid, stamp, key, now, why.word());
+                    let mut f = ping_fields(&sid, folder(&sid), stamp, level);
+                    f.insert("why".into(), why.word().into());
+                    if matches!(key, Key::CatchUp(_)) {
+                        f.insert("catch_up".into(), true.into());
+                    }
+                    let _ = events::append(root, now, "ping_skipped", f);
+                    outcome = Some(why.word().to_string());
+                }
+                Action::Ping {
+                    sid,
+                    stamp,
+                    key,
+                    level,
+                    minutes,
+                    trigger,
+                    channels,
+                } => effects.push(Effect::Ping {
+                    sid,
+                    stamp,
+                    key,
+                    level,
+                    minutes,
+                    trigger,
+                    channels,
+                }),
+                Action::Logbook { sid, stamp, ended } => {
+                    effects.push(Effect::Logbook { sid, stamp, ended })
+                }
+            }
+            // The ledger holds it too; this covers a ledger that couldn't be written.
+            seen.push(
+                &sid,
+                stamp,
+                Record {
+                    key,
+                    at: now,
+                    outcome,
+                },
+            );
+        }
+        // 7. plan again: what comes after the steps just taken (ruling R2-8)
+        let plan = plan_now(&seen);
+        self.announce(&plan, &watches, &seen, now);
+        // 8. housekeeping, once per local day
+        let today = day(now);
+        if self.housekept.as_deref() != Some(today.as_str()) {
+            housekeep(root, now, &cfg, &watches);
+            self.housekept = Some(today);
+        }
+        Tick {
+            plan,
+            effects,
+            watches,
+        }
+    }
+
+    /// Logs `ping_scheduled` once per `(sid, stamp, level)`, across restarts.
+    fn announce(&mut self, plan: &Plan, watches: &[Watch], seen: &Seen, now: i64) {
+        self.announced.extend(seen.announced.iter().cloned());
+        self.announced
+            .retain(|(sid, stamp, _)| watches.iter().any(|w| &w.sid == sid && w.stamp == *stamp));
+        for (sid, chain) in &plan.chains {
+            let (Some((level, due)), Some(w)) =
+                (chain.next, watches.iter().find(|w| &w.sid == sid))
+            else {
+                continue;
+            };
+            if !self.announced.insert((sid.clone(), w.stamp, level)) {
+                continue;
+            }
+            let chs: Vec<Value> = chain
+                .steps
+                .iter()
+                .find(|s| s.level == level)
+                .map(|s| s.channels.iter().map(|c| c.word().into()).collect())
+                .unwrap_or_default();
+            let mut f = ping_fields(sid, &w.folder, w.stamp, level);
+            f.insert("due".into(), due.into());
+            f.insert("channels".into(), chs.into());
+            let _ = events::append(&self.root, now, "ping_scheduled", f);
+        }
+    }
+}
+
+/// Old events, logbook days, daily counts and dead ledger files.
+fn housekeep(root: &Path, now: i64, cfg: &Config, watches: &[Watch]) {
+    let days = cfg.num("logbook_days", 30);
+    // The events dedup reads up to 8 days back (Decision 2).
+    events::prune(root, now, days.max(8));
+    logbook::prune(root, now, days);
+    let cutoff = compact_day(now.saturating_sub(3 * 86400));
+    if let Ok(rd) = std::fs::read_dir(root.join("state")) {
+        for e in rd.flatten() {
+            let name = e.file_name();
+            let Some(date) = name.to_str().and_then(|n| n.strip_prefix("sent-")) else {
+                continue;
+            };
+            if date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit()) && date < cutoff.as_str()
+            {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+    let live = |sid: &str, stamp: i64| watches.iter().any(|w| w.sid == sid && w.stamp == stamp);
+    ledger::prune(root, &live, std::time::SystemTime::now());
+}
+
+/// `signals` for `now`, after this tick's effects. The Slack link is checked,
+/// never read.
+pub fn signals(root: &Path, now: i64, cfg: &Config, plan: &Plan) -> Signals {
+    let env = |k: &str| std::env::var(k).ok();
+    let mac = cfg!(target_os = "macos");
+    let run = proc::real_runner();
+    signals_with(
+        root,
+        now,
+        cfg,
+        plan,
+        mac,
+        notify::use_keychain(mac, &env),
+        &run,
+    )
+}
+
+pub(crate) fn signals_with(
+    root: &Path,
+    now: i64,
+    cfg: &Config,
+    plan: &Plan,
+    mac: bool,
+    keychain: bool,
+    run: Runner,
+) -> Signals {
+    let on = steps::channels(cfg);
+    let connected = notify::slack_linked(run, root, keychain);
+    Signals {
+        paused_until: read_epoch(&root.join("state/pause_until")).filter(|p| *p > now),
+        quiet_until: plan.quiet_until,
+        sent_today: sent_today(root, now),
+        daily_max: cfg.num("notify_daily_max", 20),
+        channels: vec![
+            ChannelRow {
+                id: "desktop",
+                label: if mac { "Mac" } else { "Desktop" },
+                on: on.contains(&Channel::Desktop),
+            },
+            ChannelRow {
+                id: "slack",
+                label: "Slack",
+                on: on.contains(&Channel::Slack),
+            },
+        ],
+        slack: Slack {
+            mode: "webhook",
+            connected,
+            stored_in: connected.then_some(if keychain { "keychain" } else { "file" }),
+            channel_name: None,
+        },
+        last_test_at: last_test_at(root),
+        scheduled: plan.scheduled.clone(),
+        sent: sent_rows(&lines(&root.join(format!("events/{}.jsonl", day(now))))),
+        quiet_catchup: plan.catchups.clone(),
+    }
+}
+
+fn text(e: &Value, k: &str) -> Option<String> {
+    e.get(k).and_then(Value::as_str).map(str::to_string)
+}
+
+/// Today's `ping_sent` and `test_sent` rows. `answered_at` is the first hook
+/// `state` event for that sid at or after the ping with another state.
+fn sent_rows(today: &[Value]) -> Vec<Sent> {
+    let at = |e: &Value| e.get("at").and_then(Value::as_i64);
+    let mut out = Vec::new();
+    for e in today {
+        let Some(when) = at(e) else {
+            continue;
+        };
+        match e.get("kind").and_then(Value::as_str) {
+            Some("ping_sent") => {
+                let sid = text(e, "sid");
+                let state = text(e, "state");
+                let answered_at = today
+                    .iter()
+                    .filter(|s| s.get("kind").and_then(Value::as_str) == Some("state"))
+                    .filter(|s| text(s, "sid") == sid && text(s, "state") != state)
+                    .filter_map(at)
+                    .find(|t| *t >= when);
+                out.push(Sent {
+                    at: when,
+                    sid,
+                    folder: text(e, "folder"),
+                    state,
+                    wait: e.get("wait").and_then(Value::as_i64),
+                    channels: e
+                        .get("channels")
+                        .and_then(Value::as_array)
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(Value::as_str)
+                                .map(String::from)
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                    answered_at,
+                    is_test: false,
+                });
+            }
+            Some("test_sent") if e.get("ok") == Some(&Value::Bool(true)) => out.push(Sent {
+                at: when,
+                sid: None,
+                folder: None,
+                state: None,
+                wait: None,
+                channels: text(e, "channel").into_iter().collect(),
+                answered_at: None,
+                is_test: true,
+            }),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The newest `test_sent`, from the newest events file that has one.
+fn last_test_at(root: &Path) -> Option<i64> {
+    let mut files = event_files(root, "0000-00-00", "9999-99-99");
+    files.reverse();
+    files.iter().find_map(|p| {
+        lines(p)
+            .iter()
+            .filter(|e| e.get("kind").and_then(Value::as_str) == Some("test_sent"))
+            .filter_map(|e| e.get("at").and_then(Value::as_i64))
+            .max()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("wk-agent-core-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn rec(key: Key, at: i64, outcome: &str) -> Record {
+        Record {
+            key,
+            at,
+            outcome: Some(outcome.into()),
+        }
+    }
+
+    #[test]
+    fn events_count_as_taken_steps() {
+        let mut s = Seen::default();
+        for e in [
+            json!({"at": 10, "kind": "ping_sent", "sid": "a", "stamp": 5, "level": 1, "channels": ["desktop", "slack"]}),
+            json!({"at": 11, "kind": "ping_skipped", "sid": "a", "stamp": 5, "level": 2, "why": "quiet_hours"}),
+            json!({"at": 12, "kind": "ping_sent", "sid": "a", "stamp": 5, "level": 2, "catch_up": true, "channels": ["desktop"]}),
+            json!({"at": 13, "kind": "logbook", "sid": "a", "stamp": 5, "reason": "idle"}),
+            json!({"at": 14, "kind": "logbook", "sid": "a", "stamp": 5, "reason": "ended"}),
+            json!({"at": 15, "kind": "ping_scheduled", "sid": "a", "stamp": 5, "level": 3}),
+            json!({"at": 16, "kind": "ping_sent", "sid": "a", "stamp": 5, "level": 1, "channels": ["slack"]}),
+            json!({"at": 17, "kind": "state", "sid": "a", "state": "working"}),
+            json!({"at": 18, "kind": "ping_sent", "sid": "b", "level": 1}),
+        ] {
+            s.add(&e);
+        }
+        assert_eq!(
+            s.records[&("a".to_string(), 5)],
+            [
+                rec(Key::Step(1), 10, "sent:desktop+slack"),
+                rec(Key::Step(2), 11, "quiet_hours"),
+                rec(Key::CatchUp(2), 12, "sent:desktop"),
+                rec(Key::Logbook, 13, "done"),
+                rec(Key::Ended, 14, "done"),
+            ]
+        );
+        assert_eq!(s.announced, [("a".to_string(), 5, 3)]);
+        assert_eq!(s.records.len(), 1);
+    }
+
+    #[test]
+    fn the_ledger_wins_over_the_events() {
+        let d = tmp("wins");
+        let mut s = Seen::default();
+        s.push("a", 5, rec(Key::Step(1), 10, "sent:desktop"));
+        s.push("a", 5, rec(Key::Step(2), 20, "muted"));
+        ledger::claim(&d, "a", 5, Key::Step(1), 9).unwrap();
+        ledger::settle(&d, "a", 5, Key::Step(1), 9, "bash").unwrap();
+        let got = records(&d, 99, &s, "a", 5);
+        assert_eq!(
+            got,
+            [rec(Key::Step(1), 9, "bash"), rec(Key::Step(2), 20, "muted")]
+        );
+        assert!(records(&d, 99, &s, "a", 6).is_empty());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn only_the_days_from_the_oldest_stamp() {
+        let d = tmp("days");
+        std::fs::create_dir_all(d.join("events")).unwrap();
+        for name in [
+            "2025-12-04.jsonl",
+            "2025-12-05.jsonl",
+            "2025-12-08.jsonl",
+            "2025-12-09.jsonl",
+            "notes.jsonl",
+        ] {
+            std::fs::write(d.join("events").join(name), "{}\n").unwrap();
+        }
+        let names: Vec<String> = event_files(&d, "2025-12-05", "2025-12-08")
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["2025-12-05.jsonl", "2025-12-08.jsonl"]);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn sent_rows_with_answers_and_tests() {
+        let today = [
+            json!({"at": 100, "kind": "ping_sent", "sid": "a", "folder": "docs", "stamp": 1, "level": 1,
+                   "state": "needs-you", "wait": 600, "channels": ["desktop"]}),
+            json!({"at": 90, "kind": "state", "sid": "a", "state": "working"}),
+            json!({"at": 150, "kind": "state", "sid": "b", "state": "working"}),
+            json!({"at": 160, "kind": "state", "sid": "a", "state": "needs-you"}),
+            json!({"at": 170, "kind": "state", "sid": "a", "state": "working"}),
+            json!({"at": 200, "kind": "test_sent", "channel": "slack", "ok": true}),
+            json!({"at": 210, "kind": "test_sent", "channel": "desktop", "ok": false}),
+        ];
+        let rows = sent_rows(&today);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].answered_at, Some(170));
+        assert_eq!(rows[0].channels, ["desktop"]);
+        assert_eq!((rows[0].wait, rows[0].is_test), (Some(600), false));
+        assert_eq!(
+            (
+                rows[1].sid.clone(),
+                rows[1].channels.clone(),
+                rows[1].is_test
+            ),
+            (None, vec!["slack".to_string()], true)
+        );
+    }
+
+    #[test]
+    fn keychain_link_checked_with_security_only() {
+        let d = tmp("keychain");
+        let calls = std::cell::RefCell::new(Vec::new());
+        let run = |s: &proc::Spec, _t: std::time::Duration| -> Result<Vec<u8>, proc::RunError> {
+            calls
+                .borrow_mut()
+                .push((s.program.to_string(), s.args.join(" ")));
+            Ok(Vec::new())
+        };
+        let s = signals_with(
+            &d,
+            0,
+            &Config::parse("notify=slack\n"),
+            &Plan::default(),
+            true,
+            true,
+            &run,
+        );
+        assert_eq!(
+            (s.slack.connected, s.slack.stored_in),
+            (true, Some("keychain"))
+        );
+        assert_eq!(
+            *calls.borrow(),
+            [(
+                "security".to_string(),
+                "find-generic-password -s claude-watchkeeper -a slack-webhook".to_string()
+            )]
+        );
+        assert_eq!(s.channels[0].label, "Mac");
+        assert_eq!((s.channels[0].on, s.channels[1].on), (false, true));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn agent_since_is_written_once() {
+        let d = tmp("since");
+        assert_eq!(agent_since(&d, 50), 50);
+        assert_eq!(agent_since(&d, 70), 50);
+        // Damaged (ruling R2-23): written again with `now`, then kept.
+        let read = || std::fs::read_to_string(d.join("state/agent_since")).unwrap();
+        std::fs::write(d.join("state/agent_since"), "junk\n").unwrap();
+        assert_eq!(agent_since(&d, 90), 90);
+        assert_eq!(read(), "90\n");
+        assert_eq!(agent_since(&d, 110), 90);
+        std::fs::write(d.join("state/agent_since"), "").unwrap();
+        assert_eq!(agent_since(&d, 130), 130);
+        assert_eq!(read(), "130\n");
+        let names: Vec<_> = std::fs::read_dir(d.join("state"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(names, ["agent_since"], "no temp file left behind");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn only_unsettled_claims_of_live_sessions_go() {
+        let d = tmp("unsettled");
+        std::fs::create_dir_all(d.join("sessions")).unwrap();
+        std::fs::write(
+            d.join("sessions/s-1.json"),
+            json!({"session_id": "s-1", "state": "needs-you", "updated_at": 500}).to_string(),
+        )
+        .unwrap();
+        let pings = d.join("state/pings");
+        std::fs::create_dir_all(&pings).unwrap();
+        for (name, text) in [
+            ("s-1@500@n1", "495\n"),
+            ("s-1@500@q1", "495"),
+            ("s-1@500@n2", "495 bash\n"),
+            ("s-1@500@l", "495 done\n"),
+            ("s-1@500@e", "junk\n"),
+            ("s-1@400@n1", "395\n"),
+            ("s-2@500@n1", "495\n"),
+        ] {
+            std::fs::write(pings.join(name), text).unwrap();
+        }
+        assert_eq!(drop_unsettled(&d, 600), 2);
+        let mut left: Vec<String> = std::fs::read_dir(&pings)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(
+            left,
+            [
+                "s-1@400@n1",
+                "s-1@500@e",
+                "s-1@500@l",
+                "s-1@500@n2",
+                "s-2@500@n1"
+            ]
+        );
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn old_daily_counts_go_by_name() {
+        let d = tmp("sent");
+        std::fs::create_dir_all(d.join("state")).unwrap();
+        // 2025-12-08 12:00 UTC (the zone of the test process may differ: use its day).
+        let now = 1_765_195_200;
+        let back = |n: i64| format!("sent-{}", compact_day(now - n * 86400));
+        for n in [0, 3, 4, 9] {
+            std::fs::write(d.join("state").join(back(n)), "1\n").unwrap();
+        }
+        std::fs::write(d.join("state/sent-x"), "1\n").unwrap();
+        housekeep(&d, now, &Config::default(), &[]);
+        for (n, kept) in [(0, true), (3, true), (4, false), (9, false)] {
+            assert_eq!(d.join("state").join(back(n)).exists(), kept, "{n}");
+        }
+        assert!(d.join("state/sent-x").exists());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}

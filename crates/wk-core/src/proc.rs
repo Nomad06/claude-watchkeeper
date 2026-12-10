@@ -1,6 +1,7 @@
 //! Bounded child processes: a timeout, a capped capture, no stray grandchildren.
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -15,21 +16,74 @@ pub enum RunError {
     TimedOut,
 }
 
+/// One child process to run: program (found through `PATH` when bare), arguments,
+/// optional stdin bytes, working folder and extra environment.
+pub struct Spec<'a> {
+    pub program: &'a str,
+    pub args: &'a [&'a str],
+    pub stdin: Option<&'a [u8]>,
+    pub cwd: Option<&'a Path>,
+    pub env: &'a [(&'a str, &'a str)],
+}
+
+/// How senders start processes. Tests pass a recording one.
+pub type Runner<'a> = &'a dyn Fn(&Spec, Duration) -> Result<Vec<u8>, RunError>;
+
+/// The runner that starts real processes. Unit tests must inject their own:
+/// here it panics, so no test can reach a real notification, Keychain or network call.
+pub fn real_runner() -> fn(&Spec, Duration) -> Result<Vec<u8>, RunError> {
+    #[cfg(test)]
+    panic!("tests must inject a Runner");
+    #[cfg(not(test))]
+    run_spec
+}
+
 /// Runs `program` with stdin and stderr on null and returns its stdout (at most
 /// 4 MiB). Only exit 0 is `Ok`. The child leads its own process group; on
 /// timeout the whole group is killed.
 pub fn run(program: &str, args: &[&str], timeout: Duration) -> Result<Vec<u8>, RunError> {
-    let mut child = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
+    run_spec(
+        &Spec {
+            program,
+            args,
+            stdin: None,
+            cwd: None,
+            env: &[],
+        },
+        timeout,
+    )
+}
+
+/// `run` with stdin bytes, a working folder and extra environment. The stdin
+/// bytes are written on a helper thread, then the pipe is closed.
+pub fn run_spec(s: &Spec, timeout: Duration) -> Result<Vec<u8>, RunError> {
+    let mut cmd = Command::new(s.program);
+    cmd.args(s.args)
+        .stdin(if s.stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()
-        .map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => RunError::NotFound,
-            _ => RunError::Failed,
-        })?;
+        .process_group(0);
+    if let Some(d) = s.cwd {
+        cmd.current_dir(d);
+    }
+    for (k, v) in s.env {
+        cmd.env(k, v);
+    }
+    let mut child = cmd.spawn().map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => RunError::NotFound,
+        _ => RunError::Failed,
+    })?;
+    if let (Some(bytes), Some(mut pipe)) = (s.stdin, child.stdin.take()) {
+        let bytes = bytes.to_vec();
+        // Dropping the pipe closes it; a child that never reads is killed on timeout.
+        std::thread::spawn(move || {
+            let _ = pipe.write_all(&bytes);
+        });
+    }
     let out = child.stdout.take().ok_or(RunError::Failed)?;
     let (tx, rx) = mpsc::channel();
     // Never joined: a process outside the group may hold the pipe open.
@@ -118,5 +172,39 @@ mod tests {
             t.elapsed()
         );
         assert!(matches!(r, Ok(_) | Err(RunError::TimedOut)), "{r:?}");
+    }
+
+    #[test]
+    #[should_panic(expected = "tests must inject a Runner")]
+    fn real_runner_refused_in_unit_tests() {
+        let run = real_runner();
+        let cx = crate::notify::SendCtx {
+            run: &run,
+            root: Path::new("/nonexistent"),
+            mac: true,
+            keychain: false,
+        };
+        crate::notify::desktop(&cx, "t", "b");
+    }
+
+    #[test]
+    fn run_spec_feeds_stdin_env_cwd() {
+        let dir = crate::testutil::tempdir();
+        let canon = std::fs::canonicalize(dir.path()).unwrap();
+        let out = run_spec(
+            &Spec {
+                program: "/bin/sh",
+                args: &["-c", "cat; printf %s \"$X\"; pwd -P"],
+                stdin: Some(b"a"),
+                cwd: Some(dir.path()),
+                env: &[("X", "b")],
+            },
+            T,
+        )
+        .unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            format!("ab{}\n", canon.display())
+        );
     }
 }

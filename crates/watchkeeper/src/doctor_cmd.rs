@@ -6,11 +6,50 @@ use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::Duration;
+use wk_core::agents::Agent;
+use wk_core::client;
+use wk_core::config::Config;
 use wk_core::doctor::{self, Check, Level, Probe};
+use wk_core::problems::Problem;
 use wk_core::proc;
+use wk_core::sessions::List;
 use wk_core::style::{BLOCKED, DONE, NEEDS_YOU, TEXT_DIM};
 
 const TIMEOUT: Duration = Duration::from_secs(2);
+const AGENT_BUDGET: Duration = Duration::from_millis(200);
+/// The plugin source's name in Claude Code's `known_marketplaces.json`.
+const MARKETPLACE: &str = "claude-watchkeeper";
+
+/// `watchkeeper plugin-dir` (hidden; the installer's way without jq): prints
+/// the folder Claude Code keeps the plugin source in, when it has
+/// `scripts/setup.sh`. Exits 1 otherwise, printing nothing.
+pub fn plugin_dir(args: &[String]) -> i32 {
+    if !args.is_empty() {
+        eprintln!("usage: watchkeeper plugin-dir");
+        return 1;
+    }
+    let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) else {
+        return 1;
+    };
+    let known = Path::new(&home).join(".claude/plugins/known_marketplaces.json");
+    let loc = std::fs::read(known)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .and_then(|v| {
+            v.get(MARKETPLACE)?
+                .get("installLocation")?
+                .as_str()
+                .map(String::from)
+        })
+        .filter(|d| !d.is_empty() && Path::new(d).join("scripts/setup.sh").is_file());
+    match loc {
+        Some(d) => {
+            println!("{d}");
+            0
+        }
+        None => 1,
+    }
+}
 
 /// An ok check is one line; any other is a `!` line, the detail and the fix.
 fn lines(c: &Check, p: Paint) -> Vec<String> {
@@ -37,16 +76,14 @@ fn lines(c: &Check, p: Paint) -> Vec<String> {
     out
 }
 
-pub fn run(args: &[String]) -> i32 {
-    let json = match args {
-        [] => false,
-        [a] if a == "--json" => true,
-        _ => {
-            eprintln!("usage: watchkeeper doctor [--json]");
-            return 1;
-        }
-    };
-    let loaded = load_list(false);
+/// The checks with this machine's probe; `agent` gives the running agent's version.
+pub fn checks_here(
+    root: &Path,
+    agents: &Result<Vec<Agent>, Problem>,
+    list: &List,
+    cfg: &Config,
+    agent: &dyn Fn() -> Option<String>,
+) -> Vec<Check> {
     let env = |k: &str| std::env::var(k).ok();
     let run = |prog: &str, args: &[&str]| proc::run(prog, args, TIMEOUT);
     let exists = |p: &Path| p.exists();
@@ -60,12 +97,38 @@ pub fn run(args: &[String]) -> i32 {
         run: &run,
         exists: &exists,
         executable: &executable,
+        agent,
         mac: cfg!(target_os = "macos"),
-        root: &loaded.root,
+        root,
         home: &home,
         version: env!("CARGO_PKG_VERSION"),
     };
-    let checks = doctor::checks(&probe, &loaded.agents, &loaded.list, &loaded.cfg);
+    doctor::checks(&probe, agents, list, cfg)
+}
+
+pub fn run(args: &[String]) -> i32 {
+    let json = match args {
+        [] => false,
+        [a] if a == "--json" => true,
+        _ => {
+            eprintln!("usage: watchkeeper doctor [--json]");
+            return 1;
+        }
+    };
+    let loaded = load_list(false);
+    // The agent answers `version` within 200 ms, or it counts as not running.
+    let agent = || {
+        let req = serde_json::json!({"op": "version", "id": 0});
+        let v = client::request(&loaded.root, &req, AGENT_BUDGET)?;
+        v.get("version").and_then(|v| v.as_str()).map(String::from)
+    };
+    let checks = checks_here(
+        &loaded.root,
+        &loaded.agents,
+        &loaded.list,
+        &loaded.cfg,
+        &agent,
+    );
     let mut out = std::io::stdout().lock();
     if json {
         let v = serde_json::json!({

@@ -20,7 +20,7 @@ impl Drop for Fixture {
     }
 }
 
-fn copy_dir(from: &Path, to: &Path) {
+pub fn copy_dir(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for e in std::fs::read_dir(from).unwrap() {
         let e = e.unwrap();
@@ -131,6 +131,400 @@ impl Fixture {
     pub fn claude_fails(&self) {
         std::fs::write(self.dir.join("bin/claude"), "#!/bin/bash\nexit 1\n").unwrap();
     }
+}
+
+/// A folder under the system temp folder, removed on drop.
+pub struct TempDir(PathBuf);
+
+impl TempDir {
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+pub fn tempdir() -> TempDir {
+    let dir = std::env::temp_dir().join(format!(
+        "wk-t-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    TempDir(dir)
+}
+
+/// A folder under `/tmp` (`/tmp/wkt-{pid}-{n}`), removed on drop: short
+/// enough that `{tmp}/data/agent.sock` fits a socket address.
+pub fn short_tempdir() -> TempDir {
+    let dir = PathBuf::from(format!(
+        "/tmp/wkt-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    TempDir(dir)
+}
+
+/// A child process killed (SIGKILL) and reaped on drop.
+pub struct KillOnDrop(pub std::process::Child);
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// `watchkeeper agent` under the fail-closed guard (ruling R2-1): a short
+/// `/tmp` root, the `Fakes` env (temp `HOME`, file secrets, fakes first on
+/// `PATH`, the fake `claude`), `check()` before every spawn, and killed and
+/// reaped on drop. Layout: `{tmp}/data` is the data folder; `fakebin`,
+/// `home`, `calls`, `sent.log` and `agent.err` sit beside it.
+pub struct AgentProc {
+    child: Option<std::process::Child>,
+    fakes: Fakes,
+    _tmp: TempDir,
+}
+
+impl AgentProc {
+    /// An agent on a new short root, with `state/agent_since` at `0`.
+    pub fn start(now: Option<i64>) -> AgentProc {
+        AgentProc::start_with(now, true, |_| {})
+    }
+
+    /// The same without `state/agent_since` (a first start).
+    pub fn start_fresh(now: Option<i64>) -> AgentProc {
+        AgentProc::start_with(now, false, |_| {})
+    }
+
+    /// `prepare` runs on the fakes before the agent starts: plant files,
+    /// set the agent list, break a fake.
+    pub fn start_with(now: Option<i64>, since: bool, prepare: impl FnOnce(&Fakes)) -> AgentProc {
+        let t = short_tempdir();
+        let tmp = t.path().to_path_buf();
+        AgentProc::start_in(t, &tmp, now, since, prepare)
+    }
+
+    /// The same with the fakes under `tmp`, a folder inside `owner`.
+    pub fn start_in(
+        owner: TempDir,
+        tmp: &Path,
+        now: Option<i64>,
+        since: bool,
+        prepare: impl FnOnce(&Fakes),
+    ) -> AgentProc {
+        let fakes = Fakes::new(tmp);
+        if since {
+            let state = fakes.data().join("state");
+            std::fs::create_dir_all(&state).unwrap();
+            std::fs::write(state.join("agent_since"), "0\n").unwrap();
+        }
+        prepare(&fakes);
+        let mut a = AgentProc {
+            child: None,
+            fakes,
+            _tmp: owner,
+        };
+        a.spawn(now);
+        a
+    }
+
+    fn spawn(&mut self, now: Option<i64>) {
+        self.fakes.check();
+        let n = wk_core::client::sock_path(&self.fakes.data())
+            .as_os_str()
+            .len();
+        assert!(
+            n <= wk_core::client::SOCK_MAX,
+            "socket path too long: {n} bytes"
+        );
+        let err = self.err_path();
+        let mut c = self.fakes.cmd(&["agent"]);
+        if let Some(t) = now {
+            c.env("WATCHKEEPER_NOW", t.to_string());
+        }
+        c.stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::fs::File::create(&err).unwrap());
+        self.child = Some(c.spawn().unwrap());
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let version = serde_json::json!({"op": "version", "id": 0});
+        loop {
+            let reply = wk_core::client::request(
+                &self.fakes.data(),
+                &version,
+                std::time::Duration::from_millis(200),
+            );
+            if reply.is_some_and(|r| r["pid"] == self.pid()) {
+                return;
+            }
+            let exited = self.child.as_mut().unwrap().try_wait().unwrap();
+            if let Some(st) = exited {
+                self.child = None;
+                panic!(
+                    "agent exited ({st}): {}",
+                    std::fs::read_to_string(&err).unwrap_or_default()
+                );
+            }
+            assert!(
+                std::time::Instant::now() < end,
+                "agent did not answer version"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    fn err_path(&self) -> PathBuf {
+        self.fakes.data().parent().unwrap().join("agent.err")
+    }
+
+    pub fn fakes(&self) -> &Fakes {
+        &self.fakes
+    }
+
+    pub fn data(&self) -> PathBuf {
+        self.fakes.data()
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.child.as_ref().map_or(0, |c| c.id())
+    }
+
+    /// One request and its reply line, within 10 s; panics without a reply.
+    pub fn request(&self, req: &serde_json::Value) -> serde_json::Value {
+        wk_core::client::request(&self.data(), req, std::time::Duration::from_secs(10))
+            .unwrap_or_else(|| panic!("no reply to {req}"))
+    }
+
+    /// SIGKILL, then reap.
+    pub fn kill9(&mut self) {
+        if let Some(mut c) = self.child.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+
+    /// A new agent on the same folders (any running one is killed first).
+    pub fn restart(&mut self, now: Option<i64>) {
+        self.kill9();
+        self.spawn(now);
+    }
+
+    /// Another `watchkeeper agent` on the same folders, after `check()`,
+    /// killed if it runs past `limit`: its exit code (`None` when killed),
+    /// its stderr and how long it ran.
+    pub fn another(
+        &self,
+        limit: std::time::Duration,
+    ) -> (Option<i32>, String, std::time::Duration) {
+        let mut c = self.fakes.cmd(&["agent"]);
+        c.stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped());
+        let t = std::time::Instant::now();
+        let mut k = KillOnDrop(c.spawn().unwrap());
+        let code = loop {
+            if let Some(st) = k.0.try_wait().unwrap() {
+                break st.code();
+            }
+            if t.elapsed() > limit {
+                break None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        let took = t.elapsed();
+        let mut err = String::new();
+        if code.is_some() {
+            use std::io::Read;
+            let _ = k.0.stderr.take().unwrap().read_to_string(&mut err);
+        }
+        (code, err, took)
+    }
+}
+
+impl Drop for AgentProc {
+    fn drop(&mut self) {
+        self.kill9();
+    }
+}
+
+/// Every tool a sender, the agent or the installer may start by bare name.
+pub const GUARDED: [&str; 7] = [
+    "osascript",
+    "notify-send",
+    "curl",
+    "security",
+    "claude",
+    "launchctl",
+    "systemctl",
+];
+
+/// The fail-closed test guard (ruling R2-1): recording fakes for every
+/// guarded tool, first on a `PATH` of their own, a temp `HOME`, file secrets.
+/// Layout under `tmp`: `data` (the data folder), `fakebin`, `home`, `calls`
+/// and `sent.log`, so nothing the fakes write sits inside the data folder.
+pub struct Fakes {
+    tmp: PathBuf,
+}
+
+fn is_exec_file(p: &Path) -> bool {
+    std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+/// The first executable `name` in `path`, the way `PATH` lookup finds it.
+fn lookup(name: &str, path: &str) -> Option<PathBuf> {
+    std::env::split_paths(path)
+        .filter(|d| !d.as_os_str().is_empty())
+        .map(|d| d.join(name))
+        .find(|p| is_exec_file(p))
+}
+
+fn write_exec(p: &Path, text: &str) {
+    let _ = std::fs::remove_file(p);
+    std::fs::write(p, text).unwrap();
+    std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+impl Fakes {
+    pub fn new(tmp: &Path) -> Fakes {
+        let f = Fakes {
+            tmp: tmp.to_path_buf(),
+        };
+        let shown = tmp.to_str().unwrap();
+        assert!(!shown.contains('\''), "guard: a quote in {shown}");
+        for d in [f.data(), f.fakebin(), f.home(), f.calls()] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        for name in GUARDED {
+            let calls = f.calls().join(name);
+            let mut s = format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >>'{}'\n", calls.display());
+            match name {
+                "osascript" | "notify-send" => s.push_str(&format!(
+                    "printf '%s\\n' \"$*\" >>'{}'\n",
+                    f.sent_log().display()
+                )),
+                "curl" => s.push_str(&format!("cat >>'{}'\nprintf 200\n", calls.display())),
+                "claude" => s.push_str(&format!(
+                    "case \"$1\" in\n  agents) cat '{}' ;;\n  -p) cat >/dev/null; printf 'Goal: g\\nDone: d\\nNext: n\\nBlocked: none\\n' ;;\nesac\n",
+                    f.tmp.join("agents.json").display()
+                )),
+                _ => {}
+            }
+            write_exec(&f.fakebin().join(name), &s);
+        }
+        let path = std::env::var("PATH").unwrap_or_default();
+        let jq = lookup("jq", &path).unwrap_or_else(|| panic!("guard: jq not found"));
+        std::os::unix::fs::symlink(jq, f.fakebin().join("jq")).unwrap();
+        f.set_agents(&serde_json::json!([]));
+        f
+    }
+
+    pub fn data(&self) -> PathBuf {
+        self.tmp.join("data")
+    }
+
+    pub fn fakebin(&self) -> PathBuf {
+        self.tmp.join("fakebin")
+    }
+
+    pub fn home(&self) -> PathBuf {
+        self.tmp.join("home")
+    }
+
+    /// `calls/{name}`: one line of arguments per call (and `curl`'s stdin).
+    pub fn calls(&self) -> PathBuf {
+        self.tmp.join("calls")
+    }
+
+    /// One line per desktop notification.
+    pub fn sent_log(&self) -> PathBuf {
+        self.tmp.join("sent.log")
+    }
+
+    /// How many desktop notifications the fakes have shown.
+    pub fn sends(&self) -> usize {
+        std::fs::read_to_string(self.sent_log()).map_or(0, |t| t.lines().count())
+    }
+
+    /// How many times the fake `claude agents --json` ran (not `claude -p`).
+    pub fn polls(&self) -> usize {
+        std::fs::read_to_string(self.calls().join("claude"))
+            .map_or(0, |t| t.lines().filter(|l| *l == "agents --json").count())
+    }
+
+    /// What the fake `claude agents` prints.
+    pub fn set_agents(&self, v: &serde_json::Value) {
+        std::fs::write(self.tmp.join("agents.json"), v.to_string()).unwrap();
+    }
+
+    /// Opt-in: `jq` exits 127, as if it were missing.
+    pub fn break_jq(&self) {
+        write_exec(&self.fakebin().join("jq"), "#!/bin/sh\nexit 127\n");
+    }
+
+    pub fn env(&self) -> Vec<(String, String)> {
+        let s = |p: PathBuf| p.to_str().unwrap().to_string();
+        vec![
+            ("WATCHKEEPER_DIR".into(), s(self.data())),
+            (
+                "PATH".into(),
+                format!("{}:/usr/bin:/bin", self.fakebin().display()),
+            ),
+            ("HOME".into(), s(self.home())),
+            ("WATCHKEEPER_SECRET_BACKEND".into(), "file".into()),
+            (
+                "WATCHKEEPER_CLAUDE".into(),
+                s(self.fakebin().join("claude")),
+            ),
+        ]
+    }
+
+    /// Panics unless every guarded name resolves to a fake on `env()`'s `PATH`.
+    pub fn check(&self) {
+        let env = self.env();
+        let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+        assert_eq!(get("WATCHKEEPER_SECRET_BACKEND"), Some("file"), "guard");
+        let bin = self.fakebin();
+        for name in GUARDED {
+            match lookup(name, get("PATH").unwrap_or("")) {
+                Some(p) if p.starts_with(&bin) => {}
+                other => panic!(
+                    "guard: {name} resolves to {}, not a fake",
+                    other.map_or_else(|| "nothing".to_string(), |p| p.display().to_string())
+                ),
+            }
+        }
+        let claude = PathBuf::from(get("WATCHKEEPER_CLAUDE").unwrap_or(""));
+        assert!(
+            claude.starts_with(&bin),
+            "guard: WATCHKEEPER_CLAUDE is not a fake"
+        );
+    }
+
+    /// The binary with only `env()` and `TZ=UTC`, after `check()`.
+    pub fn cmd(&self, args: &[&str]) -> Command {
+        self.check();
+        let mut c = Command::new(env!("CARGO_BIN_EXE_watchkeeper"));
+        c.args(args).env_clear().envs(self.env()).env("TZ", "UTC");
+        c
+    }
+}
+
+#[test]
+#[should_panic(expected = "guard: osascript")]
+fn fakes_guard_refuses_real_tools() {
+    let t = tempdir();
+    let f = Fakes::new(t.path());
+    f.check();
+    std::fs::remove_file(f.fakebin().join("osascript")).unwrap();
+    f.check();
 }
 
 impl Fixture {

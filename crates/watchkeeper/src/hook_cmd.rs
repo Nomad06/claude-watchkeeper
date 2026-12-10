@@ -1,13 +1,21 @@
 //! `watchkeeper hook <Event>`: port of `scripts/watchkeeper.sh`. Never fails the caller.
 
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 use wk_core::proc::{self, RunError};
-use wk_core::{config::Config, events, hook, paths, terminal};
+use wk_core::{client, config::Config, events, hook, paths, terminal};
 
-const PROBE: std::time::Duration = std::time::Duration::from_millis(250);
+const PROBE: Duration = Duration::from_millis(250);
+/// The outer bound on the handoff to the agent: connect, write and read
+/// together. The hook waits `POKE_WAIT`, which is shorter, so the timer
+/// leeway macOS gives a newly started process stays inside it.
+pub const POKE_BUDGET: Duration = Duration::from_millis(50);
+/// How long the hook waits for the agent's answer (ruling R2-31).
+pub const POKE_WAIT: Duration = Duration::from_millis(35);
+const _: () = assert!(POKE_WAIT.as_millis() < POKE_BUDGET.as_millis());
 const MAX_STDIN: u64 = 16 << 20;
 const FOOTER_RULE: &str = include_str!("footer_rule.txt");
 const BLOCK: &str = "{\"decision\":\"block\",\"reason\":\"Add the session status footer line (⟦mission: …⟧ ⟦state: …⟧ ⟦next: …⟧) and nothing else.\"}\n";
@@ -180,6 +188,15 @@ fn run_inner(event: &str) -> Option<()> {
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
     let mut new = hook::apply(&old, &input, event, now);
+    let entry = env_nonempty("CLAUDE_CODE_ENTRYPOINT").unwrap_or_else(|| "cli".into());
+    let forced = env_nonempty("WATCHKEEPER_FORCE").is_some();
+    let sdk = entry.starts_with("sdk");
+    // `apply` starts from the old file, so the mark is set or removed here.
+    if sdk && !forced {
+        new.insert("sdk".into(), Value::Bool(true));
+    } else {
+        new.remove("sdk");
+    }
     if event == "SessionStart" {
         let t = terminal_value();
         if !t.is_empty() {
@@ -212,13 +229,11 @@ fn run_inner(event: &str) -> Option<()> {
         let _ = std::fs::remove_file(paths::mute_path(&root, &sid));
     }
 
-    let entry = env_nonempty("CLAUDE_CODE_ENTRYPOINT").unwrap_or_else(|| "cli".into());
-    let forced = env_nonempty("WATCHKEEPER_FORCE").is_some();
-    let sdk = entry.starts_with("sdk");
-
+    // A change goes to the running agent; without an `ok` from it in time,
+    // `dispatch.sh` sets its timers as before.
     if matches!(event, "Stop" | "Notification" | "SessionEnd") && (!sdk || forced) {
         let old_json = serde_json::to_string(&old).ok()?;
-        if new_json != old_json {
+        if new_json != old_json && !poke(&root, &sid, event) {
             if let Some(scripts) = env_nonempty("WATCHKEEPER_SCRIPTS") {
                 let _ = Command::new("/bin/bash")
                     .arg(Path::new(&scripts).join("dispatch.sh"))
@@ -236,7 +251,9 @@ fn run_inner(event: &str) -> Option<()> {
         "SessionStart" => {
             let _ = std::fs::remove_file(root.join("disabled"));
             prune_old(&dir);
-            events::prune(&root, now, Config::load(&root).num("logbook_days", 30));
+            // The agent's dedup reads events up to 8 days back.
+            let keep = Config::load(&root).num("logbook_days", 30).max(8);
+            events::prune(&root, now, keep);
             if !sdk || forced {
                 out.push_str(FOOTER_RULE);
             }
@@ -273,12 +290,20 @@ fn run_inner(event: &str) -> Option<()> {
     Some(())
 }
 
+/// Hands the change to the agent: true only when it answers `ok: true`
+/// within `POKE_WAIT`. Anything else (no agent, a dead socket, a hung
+/// agent, another answer) leaves the change to `dispatch.sh`.
+fn poke(root: &Path, sid: &str, event: &str) -> bool {
+    let req = json!({"op": "changed", "id": 1, "sid": sid, "event": event});
+    client::request(root, &req, POKE_WAIT).is_some_and(|r| r.get("ok") == Some(&Value::Bool(true)))
+}
+
 /// Bash `find -name '*.json' -mtime +7 -delete`: age of 8 days or more.
 fn prune_old(dir: &Path) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return;
     };
-    let limit = std::time::Duration::from_secs(8 * 86400);
+    let limit = Duration::from_secs(8 * 86400);
     for e in rd.flatten() {
         let p = e.path();
         if p.extension().and_then(|x| x.to_str()) != Some("json") {

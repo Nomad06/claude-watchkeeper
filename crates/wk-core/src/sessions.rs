@@ -106,6 +106,9 @@ pub struct Session {
     pub stamp: Option<i64>,
     pub terminal: Option<Terminal>,
     pub has_file: bool,
+    /// The session file says `ended` (the hook saw `SessionEnd`). Not in the
+    /// JSON; a crowded agent view leaves these out first (ruling R2-33).
+    pub ended: bool,
     pub tail: Tail,
 }
 
@@ -388,20 +391,23 @@ fn session(inp: &Inputs, base: Base, file: Option<Map<String, Value>>) -> Sessio
         since,
         terminal,
         has_file,
+        ended: file_state == "ended",
         tail,
     }
 }
 
-/// The last non-empty component of `cwd`, else `?`.
+/// The last non-empty component of `cwd`; `None` when there is none. The one
+/// copy of this rule: callers pick their own fallback (`?`, `session`).
+pub fn folder_name(cwd: &str) -> Option<&str> {
+    cwd.split('/').rfind(|c| !c.is_empty())
+}
+
 fn folder_of(cwd: &str) -> String {
-    cwd.split('/')
-        .rfind(|c| !c.is_empty())
-        .unwrap_or("?")
-        .to_string()
+    folder_name(cwd).unwrap_or("?").to_string()
 }
 
 /// Epoch seconds as the menu reads them: a JSON integer or a digits-only string.
-fn epoch(v: Option<&Value>) -> Option<i64> {
+pub(crate) fn epoch(v: Option<&Value>) -> Option<i64> {
     match v? {
         Value::Number(n) => n.as_u64().and_then(|n| i64::try_from(n).ok()),
         Value::String(s) if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) => {
@@ -451,6 +457,15 @@ mod tests {
     use State::*;
 
     const NOW: i64 = 1_800_000_000;
+
+    #[test]
+    fn folder_name_shared() {
+        assert_eq!(folder_name("/home/u/api/"), Some("api"));
+        assert_eq!(folder_name("/home/u/api"), Some("api"));
+        assert_eq!(folder_name("/"), None);
+        assert_eq!(folder_name(""), None);
+        assert_eq!(folder_of(""), "?");
+    }
 
     struct Fx {
         _d: TempDir,
@@ -686,6 +701,25 @@ mod tests {
         // Needs you beats busy, and is stale.
         assert_eq!(got("n3"), (NeedsYou, Some(NOW - 1200), true));
         assert_eq!(list.counts().stale, 2);
+    }
+
+    /// `ended` comes from the session file alone; it is not in the JSON.
+    #[test]
+    fn ended_marks_an_ended_file() {
+        let fx = Fx::new();
+        fx.file("e", json!({"state": "ended", "cwd": "/w/e"}));
+        fx.file("w", json!({"state": "working", "cwd": "/w/w"}));
+        let list = build(
+            &fx.inputs(),
+            Ok(agents(json!([
+                {"sessionId": "e", "status": "idle"},
+                {"sessionId": "w", "status": "busy"},
+                {"sessionId": "x", "status": "idle"}
+            ]))),
+        );
+        let ended = |sid| by_sid(&list, sid).ended;
+        assert_eq!((ended("e"), ended("w"), ended("x")), (true, false, false));
+        assert!(by_sid(&list, "e").to_json().get("ended").is_none());
     }
 
     #[test]

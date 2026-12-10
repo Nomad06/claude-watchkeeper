@@ -3,11 +3,12 @@ use common::fixture;
 use serde_json::Value;
 use std::os::unix::fs::PermissionsExt;
 
-const IDS: [&str; 7] = [
+const IDS: [&str; 8] = [
     "claude",
     "jq",
     "plugin",
     "binary",
+    "agent",
     "desktop",
     "slack",
     "before_install",
@@ -17,6 +18,12 @@ const IDS: [&str; 7] = [
 fn doctor_json_shape() {
     let f = fixture();
     f.doctor_setup();
+    // An installed binary and no service file under the temp HOME: the
+    // `agent` row runs and says the agent isn't installed. No agent starts.
+    let bin = f.data().join("bin/watchkeeper");
+    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    std::fs::copy(env!("CARGO_BIN_EXE_watchkeeper"), &bin).unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
     let o = f.cmd(&["doctor", "--json"]).output().unwrap();
     assert_eq!(
         o.status.code(),
@@ -56,6 +63,14 @@ fn doctor_json_shape() {
         "1 session started before install"
     );
     assert!(by("slack").get("fix_command").is_none());
+    let agent = by("agent");
+    assert_eq!(agent["level"], "info");
+    assert_eq!(agent["title"], "agent not installed");
+    assert_eq!(
+        agent["detail"],
+        "Pings use the bash timers. Run the watchkeeper installer again to add it."
+    );
+    assert!(agent.get("fix_command").is_none());
 }
 
 #[test]

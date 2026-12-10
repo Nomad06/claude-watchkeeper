@@ -43,17 +43,17 @@ fn list_json() {
     assert_eq!(code, 0);
     let v: serde_json::Value = serde_json::from_str(&out).unwrap();
     let a = v.as_array().unwrap();
-    assert_eq!(a.len(), 12);
+    assert_eq!(a.len(), 15);
     assert_eq!(
-        a[8],
+        a[10],
         serde_json::json!({
             "key": "quiet_hours", "value": "22-8", "default": "",
             "group": "signals", "description": "no pings from 22:00 to 08:00",
             "changed": true
         })
     );
-    assert_eq!(a[3]["changed"], false);
-    assert_eq!(a[3]["value"], "10");
+    assert_eq!(a[4]["changed"], false);
+    assert_eq!(a[4]["value"], "10");
 }
 
 #[test]
@@ -98,12 +98,12 @@ fn set_refused_leaves_file() {
 fn unknown_key_refused() {
     let fx = fixture();
     let before = config(&fx);
-    let (code, out, err) = run(&fx, &["config", "set", "notify_on", "question"]);
+    let (code, out, err) = run(&fx, &["config", "set", "no_such_key", "question"]);
     assert_eq!((code, out.as_str()), (1, ""));
-    assert_eq!(err, "unknown setting: notify_on\n");
+    assert_eq!(err, "unknown setting: no_such_key\n");
     assert_eq!(config(&fx), before);
-    let (code, _, err) = run(&fx, &["config", "get", "notify_on"]);
-    assert_eq!((code, err.as_str()), (1, "unknown setting: notify_on\n"));
+    let (code, _, err) = run(&fx, &["config", "get", "no_such_key"]);
+    assert_eq!((code, err.as_str()), (1, "unknown setting: no_such_key\n"));
 }
 
 #[test]
@@ -140,11 +140,17 @@ fn set_creates_folder_and_file_and_keeps_mode() {
         std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
         0o600
     );
-    let left: Vec<_> = std::fs::read_dir(fx.data())
-        .unwrap()
-        .map(|e| e.unwrap().file_name())
-        .collect();
-    assert_eq!(left, ["config"]);
+    // No temp file is left; `state/config.lock` serialises the writers.
+    let names = |d: std::path::PathBuf| {
+        let mut v: Vec<_> = std::fs::read_dir(d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(names(fx.data()), ["config", "state"]);
+    assert_eq!(names(fx.data().join("state")), ["config.lock"]);
 }
 
 #[test]

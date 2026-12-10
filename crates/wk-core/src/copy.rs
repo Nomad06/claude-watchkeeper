@@ -70,3 +70,53 @@ pub fn doctor_binary_mismatch(version: &str, plugin_version: &str) -> String {
 pub fn doctor_chmod_fix(path: &str) -> String {
     format!("chmod 600 {path}")
 }
+
+// The `agent` doctor check (M2).
+pub const DOCTOR_AGENT_RUNNING: &str = "running";
+pub const DOCTOR_AGENT_DOWN_TITLE: &str = "agent is not running";
+pub const DOCTOR_AGENT_DOWN_DETAIL: &str = "Pings use the bash timers until it starts again.";
+pub const DOCTOR_AGENT_MISSING_TITLE: &str = "agent not installed";
+pub const DOCTOR_AGENT_MISSING_DETAIL: &str =
+    "Pings use the bash timers. Run the watchkeeper installer again to add it.";
+/// The LaunchAgent label (`IMPLEMENTATION.md` §4 M2).
+pub const SERVICE_LABEL: &str = "io.github.nomad06.watchkeeper";
+/// The systemd user unit.
+pub const SYSTEMD_UNIT: &str = "watchkeeper-agent.service";
+
+pub fn doctor_agent_title(version: &str) -> String {
+    format!("agent {version}")
+}
+
+/// Text to copy; nothing runs it. `$(id -u)` stays as written.
+pub fn doctor_agent_fix(mac: bool) -> String {
+    if mac {
+        format!("launchctl kickstart gui/$(id -u)/{SERVICE_LABEL}")
+    } else {
+        format!("systemctl --user start {SYSTEMD_UNIT}")
+    }
+}
+
+// `config set` refusals and `config list` descriptions for the M2 keys (spec settings.md §2, §3).
+pub const QUIET_HOURS_REFUSED: &str = "Use whole hours, like 22-8 or 22:00-08:00";
+pub const NOTIFY_ON_REFUSED: &str = "Use question, permission or blocked, separated by commas";
+pub const NOTIFY_STEPS_REFUSED: &str = "Use steps like 10:desktop,30:desktop+slack";
+pub const QUIET_ALL_DAY_REFUSED: &str = "Use days like sat,sun";
+pub const RULE_REFUSED: &str =
+    "Use a folder name or pattern, then now or never, then optional channels like desktop,slack";
+pub const NOTIFY_ON_DESCRIPTION: &str = "what pings: question, permission, blocked";
+pub const NOTIFY_STEPS_UNSET: &str = "built from notify_after and notify_repeat";
+pub const NOTIFY_STEPS_SET: &str = "minutes:channels for each ping";
+pub const QUIET_ALL_DAY_UNSET: &str = "no quiet days (e.g. sat,sun)";
+
+pub fn quiet_all_day_set(days: &str) -> String {
+    format!("no pings all day on {days}")
+}
+
+/// An agent op that couldn't write its file (`mute`, `pause`, `resume`).
+pub const OP_CANT_SAVE: &str =
+    "Can't save the change. Check that the watchkeeper folder can be written.";
+
+// The test ping (`dispatch.sh test-notify`).
+pub const TEST_TITLE: &str = "⚓ Watchkeeper";
+pub const TEST_BODY: &str = "Test notification: this is how a waiting session will look.";
+pub const TEST_SLACK: &str = "⚓ *Watchkeeper* is connected. You will get a message here when a Claude Code session waits for you.";

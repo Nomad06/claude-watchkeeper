@@ -19,6 +19,8 @@ Formatting rules:
 | finished | becomes done, only if `notify_done=1` | once, no reminders |
 | daily summary | `digest=HH:MM` (Slack only) | once a day |
 
+Open (M2): both senders still send reminders for a finished session, as `dispatch.sh` always has. Switching both to 'once' together is an open item for the maintainer.
+
 ## 2. Mac banners (Watchkeeper.app, M5)
 
 All banners share these settings:
@@ -72,6 +74,8 @@ Next: {next}
 ```
 
 Blocked uses `⛔` and `is blocked`. Finished uses `✅` and `finished`. Escape `&`, `<` and `>` in every value (`slack_escape` in `scripts/lib.sh`).
+
+`{wait}` reads `10m`, `1h 6m`, `2h` (M2: `dispatch.sh` and the agent write it the same way).
 
 ### App mode (new, M8)
 A Slack app with a bot token. Buttons work through Socket Mode, which the agent opens from your computer, so no public server is needed. The manifest is in `slack-app-manifest.yml`.

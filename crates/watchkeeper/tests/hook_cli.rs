@@ -29,6 +29,7 @@ fn run(dir: &Path, event: &str, stdin: &[u8], env: &[(&str, &str)]) -> (i32, Str
         }
     }
     c.env("WATCHKEEPER_DIR", dir);
+    c.env("HOME", dir);
     for (k, v) in env {
         c.env(k, v);
     }
@@ -541,4 +542,85 @@ fn ps_is_not_taken_from_path() {
         &[("PATH", &path)],
     );
     assert!(!marker.exists());
+}
+
+fn sdk_of(d: &Path, sid: &str) -> Option<serde_json::Value> {
+    session(d, sid).get("sdk").cloned()
+}
+
+#[test]
+fn sdk_runs_marked() {
+    let d = tmp();
+    let stop = input("s", serde_json::json!({"last_assistant_message": "hi"}));
+    run(
+        &d.0,
+        "Stop",
+        &stop,
+        &[("CLAUDE_CODE_ENTRYPOINT", "sdk-cli")],
+    );
+    assert_eq!(sdk_of(&d.0, "s"), Some(serde_json::json!(true)));
+    let c = tmp();
+    run(&c.0, "Stop", &stop, &[("CLAUDE_CODE_ENTRYPOINT", "cli")]);
+    assert_eq!(sdk_of(&c.0, "s"), None);
+    let f = tmp();
+    run(
+        &f.0,
+        "Stop",
+        &stop,
+        &[
+            ("CLAUDE_CODE_ENTRYPOINT", "sdk-cli"),
+            ("WATCHKEEPER_FORCE", "1"),
+        ],
+    );
+    assert_eq!(sdk_of(&f.0, "s"), None);
+}
+
+#[test]
+fn sdk_cleared_on_cli_event() {
+    for later in [
+        vec![("CLAUDE_CODE_ENTRYPOINT", "cli")],
+        vec![
+            ("CLAUDE_CODE_ENTRYPOINT", "sdk-cli"),
+            ("WATCHKEEPER_FORCE", "1"),
+        ],
+    ] {
+        let d = tmp();
+        run(
+            &d.0,
+            "Stop",
+            &input("s", serde_json::json!({})),
+            &[("CLAUDE_CODE_ENTRYPOINT", "sdk-cli")],
+        );
+        assert_eq!(sdk_of(&d.0, "s"), Some(serde_json::json!(true)));
+        run(
+            &d.0,
+            "UserPromptSubmit",
+            &input("s", serde_json::json!({"prompt": "go"})),
+            &later,
+        );
+        assert_eq!(sdk_of(&d.0, "s"), None, "{later:?}");
+    }
+}
+
+#[test]
+fn events_kept_eight_days() {
+    let d = tmp();
+    std::fs::write(d.0.join("config"), "logbook_days=1\n").unwrap();
+    let ev = d.0.join("events");
+    std::fs::create_dir_all(&ev).unwrap();
+    let day = |n: i64| {
+        let tm = wk_core::localtime::local(wk_core::now() - n * 86400).unwrap();
+        format!("{}.jsonl", wk_core::localtime::ymd(&tm))
+    };
+    for n in [7, 9] {
+        std::fs::write(ev.join(day(n)), "{}\n").unwrap();
+    }
+    run(
+        &d.0,
+        "SessionStart",
+        &input("s-1", serde_json::json!({})),
+        &[],
+    );
+    assert!(ev.join(day(7)).exists());
+    assert!(!ev.join(day(9)).exists());
 }
