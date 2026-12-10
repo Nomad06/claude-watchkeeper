@@ -383,42 +383,51 @@ fn limit_lines(state: &AppState, cw: usize, mode: ColorMode) -> Vec<Line<'static
 /// What Slack would get, then the privacy line. In app mode that is the
 /// Slack app's message while the agent runs. With the agent down it is what
 /// the bash timers send (RF-31): `dispatch.sh` posts the webhook words
-/// through a kept webhook link, and nothing without one.
+/// through a kept webhook link, and nothing without one. While that isn't
+/// known (just after the agent stops, or a check that couldn't answer), no
+/// message is shown (M2, M3).
 fn preview_lines(state: &AppState, mode: ColorMode) -> Vec<Line<'static>> {
-    let mut lines = Vec::new();
+    /// Which words go out on the path pings take right now.
+    enum Sent {
+        App,
+        Webhook,
+        Waits,
+        NotKnown,
+    }
     let sig = &state.data.signals;
-    let app = sig.slack_mode == "app";
-    let file = preview_file(state);
-    if file.is_some() && app && !state.connected && sig.slack_fallback != Some(true) {
-        lines.push(Line::from(Span::styled(
+    let sent = match (sig.slack_mode == "app", state.connected, sig.slack_fallback) {
+        (false, _, _) | (true, false, Some(true)) => Sent::Webhook,
+        (true, true, _) => Sent::App,
+        (true, false, Some(false)) => Sent::Waits,
+        (true, false, None) => Sent::NotKnown,
+    };
+    let text = |t: String| Line::from(Span::styled(t, sty(tokens::color::TEXT, None, mode)));
+    let mut lines = Vec::new();
+    match (preview_file(state), sent) {
+        (None, _) | (_, Sent::NotKnown) => {}
+        (Some(_), Sent::Waits) => lines.push(Line::from(Span::styled(
             wk_core::copy::PREVIEW_SLACK_WAITS,
             sty(tokens::color::TEXT_MUTED, None, mode),
-        )));
-    } else if let Some(file) = file.as_ref().filter(|_| app && state.connected) {
-        lines.extend(
-            app_preview(file, state.now, state.notify_minimal())
+        ))),
+        (Some(file), Sent::App) => lines.extend(
+            wk_core::slack_app::first_ping_lines(&file, state.now, state.notify_minimal())
                 .into_iter()
-                .map(|t| Line::from(Span::styled(t, sty(tokens::color::TEXT, None, mode)))),
-        );
-    } else if let Some(file) = &file {
-        let w = wk_core::notify::words(file, state.now, state.notify_minimal());
-        let mission = w
-            .slack_mission
-            .as_ref()
-            .map(|m| format!(" · {m}"))
-            .unwrap_or_default();
-        lines.push(Line::from(Span::styled(
-            format!(
+                .map(text),
+        ),
+        (Some(file), Sent::Webhook) => {
+            let w = wk_core::notify::words(&file, state.now, state.notify_minimal());
+            let mission = w
+                .slack_mission
+                .as_ref()
+                .map(|m| format!(" · {m}"))
+                .unwrap_or_default();
+            lines.push(text(format!(
                 "{} {}{mission} — {}, waiting {}",
                 w.icon, w.folder, w.what, w.ago
-            ),
-            sty(tokens::color::TEXT, None, mode),
-        )));
-        if let Some(next) = &w.next {
-            lines.push(Line::from(Span::styled(
-                format!("Next: {next}"),
-                sty(tokens::color::TEXT, None, mode),
             )));
+            if let Some(next) = &w.next {
+                lines.push(text(format!("Next: {next}")));
+            }
         }
     }
     lines.push(Line::from(Span::styled(
@@ -428,43 +437,13 @@ fn preview_lines(state: &AppState, mode: ColorMode) -> Vec<Line<'static>> {
     lines
 }
 
-/// The Slack app's first ping (`slack_app::first_ping_payload`, the agent's
-/// composer in app mode) as plain lines: the header and next step, then the
-/// context line. The Mute button is left out: it goes only while Socket Mode
-/// is connected, which the terminal app can't see.
-fn app_preview(
-    file: &serde_json::Map<String, serde_json::Value>,
-    now: i64,
-    minimal: bool,
-) -> Vec<String> {
-    let payload = wk_core::slack_app::first_ping_payload("", None, file, now, minimal);
-    let blocks = payload["blocks"].as_array().cloned().unwrap_or_default();
-    let mut lines = Vec::new();
-    for (i, b) in blocks.iter().enumerate() {
-        let text = match b["type"].as_str() {
-            Some("section") => b["text"]["text"].as_str(),
-            Some("context") => b["elements"][0]["text"].as_str(),
-            _ => None,
-        };
-        let Some(text) = text else { continue };
-        // Slack's markup: the folder in bold, and `&`, `<`, `>` escaped.
-        let text = if i == 0 {
-            text.replacen('*', "", 2)
-        } else {
-            text.to_string()
-        };
-        let text = text
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&amp;", "&");
-        lines.extend(text.lines().map(str::to_string));
-    }
-    lines
-}
-
 /// The session file the preview is composed from: the session that needs you
 /// (one waiting on a question before a permission prompt, as the Mac app
-/// picks it), else neutral words. `None` with no steps configured.
+/// picks it), else neutral words. `None` with no steps configured. The
+/// mission is the status-line one, the senders' input, never the list's
+/// guess (RF-33). In app mode the words come from the Slack app's own first
+/// ping (`slack_app::first_ping_lines`), without the Mute button: it goes only
+/// while Socket Mode is connected, which the terminal app can't see.
 fn preview_file(state: &AppState) -> Option<serde_json::Map<String, serde_json::Value>> {
     use wk_core::copy;
     let first = *state.ping_minutes().first()?;
@@ -481,10 +460,8 @@ fn preview_file(state: &AppState) -> Option<serde_json::Map<String, serde_json::
     let mut file = match session {
         Some(s) => {
             let cwd = if s.cwd.is_empty() { &s.folder } else { &s.cwd };
-            // The list shows "—" for a session without a mission.
-            let mission = Some(s.mission.as_str()).filter(|m| !m.is_empty() && *m != "—");
             // `reason` and the tab label matter only to the Slack app's words.
-            serde_json::json!({"cwd": cwd, "state": "needs-you", "mission": mission,
+            serde_json::json!({"cwd": cwd, "state": "needs-you", "mission": s.status_mission,
                 "next": s.next, "reason": s.reason,
                 "terminal": {"label": s.terminal_label}})
         }
