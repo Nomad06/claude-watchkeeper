@@ -256,7 +256,7 @@ Each is one branch `m<N>-<slug>` and one PR, merged before the next starts. Ever
 
 ### M2 · The agent
 - **First task:** write the API additions from Part A item 5 into `IMPLEMENTATION.md` §3.
-- **No state of its own:** on start, the agent rebuilds its schedule from the session files (`stamp = updated_at`) and today's events (pings already sent). A restart by launchd (`KeepAlive`) or systemd (`Restart=always`) therefore loses nothing. That is also the fallback once jq is gone.
+- **No state of its own:** on start, the agent rebuilds its schedule from the session files (`stamp = updated_at`) and today's events (pings already sent). A restart by launchd (`KeepAlive`) or systemd (`Restart=on-failure`, after a crash or a kill) therefore loses nothing. That is also the fallback once jq is gone.
 - **`watchkeeper agent`:**
   - watches `sessions/` and polls `claude agents` (rules above)
   - keeps the list

@@ -2,7 +2,7 @@
 
 Exact words, buttons and behaviour for every notification. Screens: `docs/design/menubar/n2-desktop-notifications.html` (Mac and Linux) and `n3-slack-messages.html` (Slack). Values: `docs/design/tokens.json` → `notification`.
 
-Placeholders: `{folder}` is the session's folder name, `{mission}` and `{next}` come from the status line, `{wait}` is the waiting time, `{cmd}` is the command of a permission prompt.
+Placeholders: `{folder}` is the session's folder name, `{mission}` and `{next}` come from the status line, `{wait}` is the waiting time, `{cmd}` is the command of a permission prompt: for a `Bash` call its command, for any other tool only the tool's name, so a file path never shows.
 
 Formatting rules:
 - Times are written `10m`, `1h 5m`.
@@ -51,14 +51,14 @@ Rules:
 
 ## 3. Linux (agent, M5)
 
-Sent over the desktop notification D-Bus interface.
+Sent with `notify-send` (no D-Bus library).
 
 | Field | Content |
 |-------|---------|
 | App name | `Watchkeeper` |
 | Summary | same as the Mac title |
-| Body | `{mission} · waiting {wait}` |
-| Actions | `Reply` (opens the terminal app on that session) and `Jump`, where the desktop supports actions |
+| Body | `{mission} · waiting {wait}`; a finished turn: `{mission} · took {duration}` |
+| Actions | `Jump`, only for a session that can jump right now and where `notify-send` lists `--action`. No `Reply`: a banner can't open a terminal window without guessing the emulator |
 | Replaces | a session's earlier notification (use its notification id) |
 
 ## 4. Slack
