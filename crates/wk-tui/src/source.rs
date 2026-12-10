@@ -833,8 +833,6 @@ mod tests {
         );
     }
 
-    /// RF-25: the terminal app shows no banners, so it subscribes with
-    /// `banners: false` and the agent never waits for its ack.
     fn events_of(root: &Path, cmd: SourceCmd) -> Vec<SourceEvent> {
         let (tx, rx) = mpsc::channel();
         execute_cmd(root, &tx, cmd);
@@ -1158,6 +1156,8 @@ mod tests {
         );
     }
 
+    /// RF-25: the terminal app shows no banners, so it subscribes with
+    /// `banners: false` and the agent never waits for its ack.
     #[test]
     fn the_subscribe_line_asks_for_no_banners() {
         let nanos = std::time::SystemTime::now()

@@ -357,8 +357,6 @@ mod tests {
         assert!(r.is_ok());
     }
 
-    /// A copy key copies through the copy it is given (never the real
-    /// clipboard in a test) and the toast says how it went.
     /// M1: the loop clears a toast that has shown long enough, without
     /// waiting for a key.
     #[test]
@@ -434,6 +432,8 @@ mod tests {
         );
     }
 
+    /// A copy key copies through the copy it is given (never the real
+    /// clipboard in a test) and the toast says how it went.
     #[test]
     fn a_copy_key_uses_the_given_copy_and_says_how() {
         struct Keys(Vec<char>);
