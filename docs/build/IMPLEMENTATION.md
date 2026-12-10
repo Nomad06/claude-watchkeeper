@@ -53,7 +53,7 @@ Already decided (follow them):
 7. The privacy promises in the README stay true. Slack gets the folder name, mission, next step, times and the terminal tab label, nothing else.
 
 Open: ask the maintainer, don't decide alone:
-1. **Reply and permission answers** (M9): how text and answers reach a session. Run the spike first. Never fake this UI.
+1. **Reply and permission answers** (M9): how text and answers reach a session. Run the spike first. Never fake this UI. **Decided 2026-12-10** (the maintainer delegated the choice; see `plans/2026-12-07-m9-reply.md`): not in 1.0. Jump and "Copy attach command" only, `reply` and `answer` stay `unsupported`, and nothing types into a session. Revisit only after a hands-on trial with a real Claude Code, and with the maintainer's own approval for input into a session (rule 7).
 2. **Apple Developer ID** for signing and notarizing Watchkeeper.app: not yet. Builds are ad-hoc signed, native notification features sit behind `native_notifications=auto|off`, and the AppleScript fallback stays in releases. Revisit when an ID exists.
 3. **Distribution of the app:** a Homebrew cask, `install.sh`, or both.
 4. **Names:** "Signals" and "pings" in the terminal app versus "notifications" and "reminders" in the README. The designs use both; pick one pair per surface and record it in the README.
@@ -111,7 +111,8 @@ The last column says when an op is served: `yes` means M2, and anything else nam
 | `history` | `sid` | `{segments: [{state, from, to}], truncated?}`; the last `to` is `null` | yes |
 | `transcript_tail` | `sid`, `turns` (1–50, default 10), `detail?` | `{turns: [{role, text, at}], truncated?}`; read, never stored. With `detail: true` (M6, the terminal app's session screen), an assistant message that only called tools is a turn too, and a turn may add `footer` (its last footer line, as written) and `tools: [{name, input, path?, error?, matches?, files?, added?, removed?, note?}]` | yes |
 | `data_stats` | — | `{folders: [{name, files, bytes}], total_bytes}` | yes |
-| `ack` | `id` | `{ok}` | yes; no effect until M5 |
+| `ack` | `notification_id` (the banner's `wk.…` id; the request's own `id` stays the transport's) | `{ok}`, or `{ok, late: true}` when the agent had already used the AppleScript fallback: the app then withdraws its banner | yes; no effect until M5 |
+| `demo_notify` | `type`: a banner kind `watchkeeper agent --demo` takes, or `all` | `{ok}`, then the demo banners go out like real ones, built from fixed sample words | yes (M5) |
 | `reply` | `sid`, `text` | — | M9: `unsupported` |
 | `answer` | `sid`, `choice`, `reason?` | — | M9: `unsupported` |
 
@@ -138,7 +139,7 @@ The `snapshot`'s `signals` (M2):
 - `answered_at` is the first hook `state` event for that sid at or after `at` with another state.
 - `sent` covers the local day of `now`.
 
-The session objects and the `problems` list follow `spec/states-and-data.md`. `post_notification` (M5) carries the fields from `spec/notifications.md` (`id`, `thread`, `title`, `subtitle`, `body`, `category`, `sound`, `level`, `state`). The Mac app acknowledges it. If no client acknowledges within 2 seconds, the agent uses the AppleScript fallback.
+The session objects and the `problems` list follow `spec/states-and-data.md`. `post_notification` (M5) carries the fields from `spec/notifications.md` (`id`, `thread`, `title`, `subtitle`, `body`, `category`, `sound`, `level`, `state`), plus `sid` (null for the several-at-once and test banners), `kind`, `wait`, `folder` and `deadline_ms` (after this time the app must not show the banner). Clients treat all five as optional. The Mac app acknowledges it. If no client acknowledges within 2 seconds, the agent uses the AppleScript fallback.
 
 ## 4. Milestones
 

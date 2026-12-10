@@ -144,7 +144,7 @@ fn spec_ops() -> Vec<String> {
 #[test]
 fn api_ops_match_spec() {
     let ops = spec_ops();
-    assert_eq!(ops.len(), 31, "{ops:?}");
+    assert_eq!(ops.len(), 32, "{ops:?}");
     let a = AgentProc::start(Some(NOW));
     for (i, op) in ops.iter().enumerate() {
         let r = a.request(&json!({"op": op, "id": i}));
