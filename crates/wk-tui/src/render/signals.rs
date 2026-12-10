@@ -810,7 +810,7 @@ fn sent_lines(state: &AppState, width: u16, rows: usize, mode: ColorMode) -> Vec
             let chs: Vec<&str> = r
                 .channels
                 .iter()
-                .map(|c| crate::model::channel_word(c))
+                .map(|c| crate::model::channel_word(c, state.is_mac))
                 .collect();
             Line::from(vec![
                 Span::styled(

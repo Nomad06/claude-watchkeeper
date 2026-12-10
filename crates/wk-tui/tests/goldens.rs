@@ -2858,3 +2858,27 @@ fn step_minutes_read_like_every_other_time() {
     assert!(mins.contains("30m") && mins.contains("1h 30m"), "{text}");
     assert!(!text.contains("90m"), "{text}");
 }
+
+/// Round 3: off a Mac, a sent ping's desktop channel says "Desktop" on the
+/// Watch preview, the Session pings and the Signals sent rows (the fixture
+/// is a Mac's, so the goldens say "Mac").
+#[test]
+fn sent_desktop_pings_are_named_for_the_platform() {
+    let mut st = design_state();
+    st.is_mac = false;
+    let watch = screen_text(&st, 164, 34);
+    assert!(watch.contains("→ Desktop, Slack"), "{watch}");
+    assert!(!watch.contains("→ Mac"), "{watch}");
+
+    st.open_sid = Some(st.data.sessions[0].sid.clone());
+    st.detail_sid = st.data.sessions[0].sid.clone();
+    let session = screen_text(&st, 164, 34);
+    assert!(session.contains("sent to Desktop, Slack"), "{session}");
+    assert!(!session.contains("sent to Mac"), "{session}");
+
+    st.open_sid = None;
+    st.tab = Tab::Signals;
+    let signals = screen_text(&st, 164, 34);
+    let row = signals.lines().find(|l| l.contains("14:30  docs")).unwrap();
+    assert!(row.contains("Desktop") && !row.contains("Mac"), "{row}");
+}
