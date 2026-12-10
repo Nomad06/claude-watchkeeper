@@ -9,16 +9,16 @@ watchkeeper  ▲2 ■1 ✓2 ○1 ●2 ~4             Mac+Slack  14:32
 │                ● Read  docs/reference/billing.… │ │ started   13:58 · 34m…   │
 │ 14:04          ● Grep  "/v2/…  23 matches       │ │ footer    ✓ in every…    │
 │ 14:06          ● Edit  docs/…  +84 −31          │ └──────────────────────────┘
-│ 14:12          ● Bash  npm r…  ✓ built in 9.2s  │
-│ 14:20  claude  I've regenerated the endpoint    │ ┌ pick it up later ────────┐
-│                table from openapi.yaml. Two     │ │ attach   claude attach   │
-│                endpoints changed shape,         │ │          7c2e            │
-│                /v2/invoices and /v2/refunds.    │ │ resume   cd ~/code/docs  │
-│                Should I mark the old ones       │ │          && claude -r    │
-│                deprecated, or remove them from  │ │          7c2e91f0…       │
-│                the reference?                   │ │ logbook  entry when it…  │
-│                ⟦mission: update API reference⟧  │ └──────────────────────────┘
-│                ⟦state: needs-you⟧ ⟦next:        │
-│                approve the new endpoint table⟧  │
+│ 14:12          ● Bash  npm r…  ✓ built in 9.2s  │ ┌ pings ───────────────────┐
+│ 14:20  claude  I've regenerated the endpoint    │ │ ✓  10m    14:30  sent…   │
+│                table from openapi.yaml. Two     │ │ ·  30m    14:50  remind… │
+│                endpoints changed shape,         │ │ ·  1h 30m 15:50  remind… │
+│                /v2/invoices and /v2/refunds.    │ │ replying cancels the…    │
+│                Should I mark the old ones       │ └──────────────────────────┘
+│                deprecated, or remove them from  │ ┌ pick it up later ────────┐
+│                the reference?                   │ │ attach            a copy │
+│                ⟦mission: update API reference⟧  │ │ resume            y copy │
+│                ⟦state: needs-you⟧ ⟦next:        │ │ logbook  entry when it…  │
+│                approve the new endpoint table⟧  │ └──────────────────────────┘
 └─────────────────────────────────────────────────┘
-  esc  back   ↑↓  scroll   l  logbook
+  esc  back   ^j  jump   a  copy attach   y  copy resume   m  mute   l  logbook

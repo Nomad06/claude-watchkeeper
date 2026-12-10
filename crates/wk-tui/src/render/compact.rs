@@ -1,8 +1,6 @@
 //! Compact (`80..120`, matching `08-small-terminals.png`) and narrow (`< 80`) renderers.
 
-use super::{
-    bg_style, channels_summary, fill_rect, pad_right, render_key_bar, sty, truncate_chars,
-};
+use super::{bg_style, channels_summary, fill_rect, pad_right, sty, truncate_chars};
 use crate::model::{format_day_title, format_hhmm, StateKind};
 use crate::state::{AppState, Tab};
 use crate::tokens::{self, ColorMode};
@@ -37,58 +35,100 @@ pub fn render_compact(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
         Tab::Watch => {
             if state.open_sid.is_some() {
                 super::session::render_full(state, chunks[2], buf, mode);
-                render_key_bar(
-                    &[
-                        ("esc", "back", false),
-                        ("↑↓", "scroll", false),
-                        ("l", "logbook", false),
-                    ],
+                // tui/02's keys in words that fit 80 columns; `↑↓` still
+                // scrolls, as the transcript's hint says.
+                super::render_key_bar_with_toast(
+                    &super::bar_keys(
+                        state,
+                        &[
+                            ("esc", "back", false),
+                            ("^j", "jump", false),
+                            ("a", "copy attach", false),
+                            ("y", "copy resume", false),
+                            ("m", "mute", false),
+                            ("l", "logbook", false),
+                        ],
+                    ),
+                    state.toast.as_ref(),
                     chunks[3],
                     buf,
                     mode,
                 );
             } else {
                 render_compact_watch(state, chunks[2], buf, mode);
-                // `tui/08`'s chip row; before M7 only open and quit work.
-                render_chip_row(&[("o", "open"), ("q", "quit")], chunks[3], buf, mode);
+                // `tui/08`'s chip row; `r reply` waits for M9.
+                render_chip_row(
+                    &super::bar_keys(
+                        state,
+                        &[
+                            ("↵", "jump", true),
+                            ("o", "open", false),
+                            ("n", "next", false),
+                            (":", "cmds", false),
+                            ("q", "quit", false),
+                        ],
+                    ),
+                    state.toast.as_ref(),
+                    chunks[3],
+                    buf,
+                    mode,
+                );
             }
         }
         Tab::Logbook => {
             render_compact_logbook(state, chunks[2], buf, mode);
-            render_key_bar(
-                &[
-                    ("←→", "day", false),
-                    ("↑↓", "entry", false),
-                    ("q", "quit", false),
-                ],
+            // tui/05's keys that fit 80 columns.
+            super::render_key_bar_with_toast(
+                &super::bar_keys(
+                    state,
+                    &[
+                        ("←→", "day", false),
+                        ("↑↓", "entry", false),
+                        ("↵", "resume", false),
+                        ("y", "copy resume", false),
+                        ("o", "open file", false),
+                        ("q", "quit", false),
+                    ],
+                ),
+                state.toast.as_ref(),
                 chunks[3],
                 buf,
                 mode,
             );
         }
-        Tab::Signals | Tab::Settings => {
-            let title = if state.tab == Tab::Signals {
-                "Signals (M7)"
-            } else {
-                "Settings (M7)"
-            };
-            Paragraph::new(vec![
-                Line::from(Span::styled(
-                    format!(" {title}"),
-                    sty(tokens::color::ACCENT, None, mode).add_modifier(Modifier::BOLD),
-                )),
-                Line::from(Span::styled(
-                    " Press 1 for Watch or 2 for Logbook.",
-                    sty(tokens::color::TEXT_MUTED, None, mode),
-                )),
-            ])
-            .render(chunks[2], buf);
-            render_key_bar(
-                &[
-                    ("1", "watch", false),
-                    ("2", "logbook", false),
-                    ("q", "quit", false),
-                ],
+        Tab::Signals => {
+            super::signals::render_full(state, chunks[2], buf, mode);
+            super::render_key_bar_with_toast(
+                &super::bar_keys(
+                    state,
+                    &[
+                        ("tab", "box", false),
+                        ("p", "pause", false),
+                        ("t", "test", false),
+                        ("1", "watch", false),
+                        ("q", "quit", false),
+                    ],
+                ),
+                state.toast.as_ref(),
+                chunks[3],
+                buf,
+                mode,
+            );
+        }
+        Tab::Settings => {
+            super::settings::render_full(state, chunks[2], buf, mode);
+            super::render_key_bar_with_toast(
+                &super::bar_keys(
+                    state,
+                    &[
+                        ("↑↓", "row", false),
+                        ("↵", "edit", true),
+                        ("d", "default", false),
+                        ("r", "recheck", false),
+                        ("q", "quit", false),
+                    ],
+                ),
+                state.toast.as_ref(),
                 chunks[3],
                 buf,
                 mode,
@@ -143,18 +183,27 @@ fn render_compact_header(state: &AppState, area: Rect, buf: &mut Buffer, mode: C
 }
 
 /// `o  open   q  quit`: inverse chips on the plain background (`tui/08`).
-fn render_chip_row(items: &[(&str, &str)], area: Rect, buf: &mut Buffer, mode: ColorMode) {
+/// `tui/08`'s chips: plain background, the primary key in the accent; a
+/// toast, when there is one, at the right.
+fn render_chip_row(
+    items: &[(&str, &str, bool)],
+    toast: Option<&(String, bool)>,
+    area: Rect,
+    buf: &mut Buffer,
+    mode: ColorMode,
+) {
     let mut spans = Vec::new();
-    for (k, label) in items {
+    for (k, label, accent) in items {
         spans.push(Span::styled(
             format!(" {k} "),
-            super::inverse_chip_style(tokens::color::TEXT, mode, false),
+            super::inverse_chip_style(tokens::color::TEXT, mode, *accent),
         ));
         spans.push(Span::styled(
             format!(" {label}  "),
             sty(tokens::color::TEXT, None, mode),
         ));
     }
+    super::push_toast(&mut spans, toast, area.width, None, mode);
     Paragraph::new(Line::from(spans)).render(area, buf);
 }
 
@@ -377,14 +426,26 @@ fn render_compact_watch(state: &AppState, area: Rect, buf: &mut Buffer, mode: Co
 
 fn render_compact_logbook(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
     let entries = state.filtered_logbook();
-    let title = format_day_title(&state.logbook_date, &state.today_date);
+    // The search while it is typed or set, else the day.
+    let title = if state.mode == crate::state::InputMode::Filter {
+        format!("/{}_", state.logbook_filter)
+    } else if state.logbook_found.is_some() {
+        format!("/{}", state.logbook_filter)
+    } else {
+        format_day_title(&state.logbook_date, &state.today_date)
+    };
     let mut lines = vec![Line::from(Span::styled(
         format!(" {title} · {} entries", entries.len()),
         sty(tokens::color::ACCENT, None, mode).add_modifier(Modifier::BOLD),
     ))];
+    let empty = if state.logbook_found.is_some() {
+        format!(" Nothing found in the last {} days", state.logbook_days)
+    } else {
+        " No logbook entries for this day".to_string()
+    };
     if entries.is_empty() {
         lines.push(Line::from(Span::styled(
-            " No logbook entries for this day",
+            empty,
             sty(tokens::color::TEXT_DIM, None, mode),
         )));
     } else {
@@ -477,10 +538,13 @@ pub fn render_narrow(state: &AppState, area: Rect, buf: &mut Buffer, mode: Color
     }
     Paragraph::new(lines).render(chunks[1], buf);
 
-    render_key_bar(
-        &[("o", "open", true), ("q", "quit", false)],
-        chunks[2],
-        buf,
-        mode,
-    );
+    // Only the Watch list fits here, so no `o open` (rule 3), and `↵ jump`
+    // only when `↵` would jump: Watch tab, no session open, a session that
+    // can jump.
+    let keys: &[(&str, &str, bool)] = if state.narrow_can_jump() {
+        &[("↵", "jump", true), ("q", "quit", false)]
+    } else {
+        &[("q", "quit", false)]
+    };
+    super::render_key_bar_with_toast(keys, state.toast.as_ref(), chunks[2], buf, mode);
 }

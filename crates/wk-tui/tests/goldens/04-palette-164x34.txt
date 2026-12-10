@@ -1,0 +1,34 @@
+ watchkeeper   1 Watch   2 Logbook   3 Signals   4 Settings                                                              signals Mac + Slack · 7/20 today  14:32:08
+  8 sessions   ▲ 2 need you   ■ 1 blocked   ✓ 2 done   ○ 1 idle   ● 2 working   ~ 4 stale hasn't changed for 15m+                     group: state ▾   filter: all
+       STATE          AGE     F┌────────────────────────────────────────────────────────────────────────────────────────────────────┐INGS                   ID
+   needs you · 3 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌│ : ▌type a command or a session                                                          13 results │╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+   ▶   ▲ NEEDS YOU    12m     d│────────────────────────────────────────────────────────────────────────────────────────────────────│10m · 30m at 14:50     7c2e
+       ▲ NEEDS YOU    3m      b│ sessions · jump                                                                                    │irst at 14:39          b41a
+       ■ BLOCKED      ~41m    i│ ▶  ▲  docs           update API reference                                                12m    ↵  │10m ✓30m · 1h 30m at…  0d9f
+   done · 2 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌│    ▲  billing        permission? upgrade Stripe SDK                                      3m        │╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+       ✓ DONE         ~1h 5m  s│    ■  infra          nightly backup job                                                  ~41m      │                       3b77
+       ✓ DONE         ~20m    w│    ✓  site           pricing page copy                                                   ~1h 5m    │                       a5e3
+   idle · 1 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌│ ··· 4 more sessions                                                                                │╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+       ○ IDLE         ~48m    d│                                                                                                    │ogbook at 14:44        e812
+   working · 2 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌│ actions                                                                                            │╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+       ● WORKING      6m      a│    Jump to the session that has waited longest · infra                                           n │                       6f1c
+       ● WORKING      2m      m│    Pause pings for 1 hour                                                                        p │                       91c0
+                               │    Send a test notification                                                                      t │
+  ┌ docs · update API reference│    Open today's logbook                                                                          2 │rted 13:58 · iTerm2 · tab 3 ┐
+  │ state   ▲ needs you · asked│    Change notification settings…                                                                 3 │                            │
+  │ next    approve the new end│                                                                                                    │                            │
+  │ pings   ✓ 10m sent 14:30 → │ closed today · copy resume command                                                                 │                            │
+  │ ── last reply ─────────────│    billing        stripe webhook retries                                             13:15 → 14:26 │─────────────────────────── │
+  │ I've regenerated the endpoi│    docs-site      changelog for 0.3                                                  11:30 → 13:27 │                            │
+  │ Should I mark the old ones │    api            fix flaky test                                                     09:05 → 10:40 │                            │
+  │ ⟦mission: update API refere└────────────────────────────────────────────────────────────────────────────────────────────────────┘                            │
+  │                                                                                                                                                              │
+  │  ↵  jump to terminal   o  open session   a  copy attach command   y  copy resume command   m  mute pings                                                     │
+  └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+
+
+
+
+
+
+  type  filter by folder, mission or action   ↑↓  choose   ↵  run   esc  close

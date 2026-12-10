@@ -12,7 +12,7 @@ use wk_core::{
     logbook, paths,
     problems::Problem,
     sessions::{self, State},
-    steps, transcript,
+    settings, steps, transcript,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,6 +138,9 @@ pub struct SessionItem {
     pub logbook_due_at: Option<i64>,
     pub terminal_label: Option<String>,
     pub terminal_program: Option<String>,
+    /// `capabilities.jump`: the adapter that can focus this session's
+    /// terminal right now, or `None` (rule 3: no jump control then).
+    pub jump: Option<String>,
     pub attach_cmd: Option<String>,
     pub resume_cmd: String,
     pub permission: Option<PermissionItem>,
@@ -180,6 +183,36 @@ pub struct ChannelItem {
     pub on: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScheduledItem {
+    pub at: i64,
+    pub sid: String,
+    pub folder: String,
+    pub kind: String,
+    pub level: u32,
+    pub minutes: u64,
+    pub why: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SentItem {
+    pub at: i64,
+    pub sid: Option<String>,
+    pub folder: Option<String>,
+    pub state: Option<String>,
+    pub wait: Option<i64>,
+    pub channels: Vec<String>,
+    pub answered_at: Option<i64>,
+    pub is_test: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CatchupItem {
+    pub at: i64,
+    pub sid: String,
+    pub folder: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SignalsItem {
     pub paused_until: Option<i64>,
@@ -189,6 +222,49 @@ pub struct SignalsItem {
     pub channels: Vec<ChannelItem>,
     pub slack_connected: bool,
     pub slack_channel: Option<String>,
+    /// Where the Slack link is kept: `keychain` or `file` (§3); `None` when
+    /// not connected or not said.
+    pub slack_stored_in: Option<String>,
+    pub last_test_at: Option<i64>,
+    pub scheduled: Vec<ScheduledItem>,
+    pub sent: Vec<SentItem>,
+    pub quiet_catchup: Vec<CatchupItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingItem {
+    pub key: String,
+    pub value: String,
+    pub default: String,
+    pub group: String,
+    pub description: String,
+    pub changed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DoctorCheckItem {
+    pub id: String,
+    pub ok: bool,
+    pub level: String,
+    pub title: String,
+    pub detail: String,
+    pub fix_command: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DataFolderItem {
+    pub name: String,
+    pub files: u64,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DataStatsItem {
+    pub folders: Vec<DataFolderItem>,
+    pub total_bytes: u64,
+    /// The days the logbook holds (`logbook::days`), counted here: the
+    /// agent's `data_stats` counts files.
+    pub days_logged: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -452,9 +528,11 @@ pub fn display_resume(cwd: &str, sid: &str, home: Option<&str>) -> String {
     format!("cd {dir} && claude -r {sid}")
 }
 
-pub fn channel_word(ch: &str) -> &str {
+/// A channel id in words; `mac` is the platform (the desktop channel's
+/// name depends on it, as in the agent's snapshot).
+pub fn channel_word(ch: &str, mac: bool) -> &str {
     match ch {
-        "desktop" => "Mac",
+        "desktop" => wk_core::copy::desktop_label(mac),
         "slack" => "Slack",
         "focus" => "Focus",
         other => other,
@@ -493,6 +571,7 @@ pub fn parse_session(v: &Value) -> Option<SessionItem> {
     let term = v.get("terminal");
     let terminal_label = term.and_then(|t| clean_opt(t.get("label")));
     let terminal_program = term.and_then(|t| clean_opt(t.get("program")));
+    let jump = clean_opt(v.pointer("/capabilities/jump"));
     let attach_cmd = short.as_ref().map(|s| format!("claude attach {s}"));
     let resume_cmd = logbook::resume_cmd(&cwd, &sid);
     let permission = v.get("permission").and_then(|p| {
@@ -557,6 +636,7 @@ pub fn parse_session(v: &Value) -> Option<SessionItem> {
         logbook_due_at,
         terminal_label,
         terminal_program,
+        jump,
         attach_cmd,
         resume_cmd,
         permission,
@@ -590,6 +670,74 @@ pub fn parse_signals(v: &Value) -> SignalsItem {
                 .collect()
         })
         .unwrap_or_default();
+    let scheduled = v
+        .get("scheduled")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|r| {
+                    Some(ScheduledItem {
+                        at: r.get("at").and_then(Value::as_i64)?,
+                        sid: r.get("sid").and_then(Value::as_str)?.to_string(),
+                        folder: clean_opt(r.get("folder")).unwrap_or_default(),
+                        kind: r
+                            .get("kind")
+                            .and_then(Value::as_str)
+                            .unwrap_or("ping")
+                            .to_string(),
+                        level: r.get("level").and_then(Value::as_u64).unwrap_or(1) as u32,
+                        minutes: r.get("minutes").and_then(Value::as_u64).unwrap_or(10),
+                        why: clean_opt(r.get("why")).unwrap_or_default(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let sent = v
+        .get("sent")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|r| {
+                    let channels = r
+                        .get("channels")
+                        .and_then(Value::as_array)
+                        .map(|chs| {
+                            chs.iter()
+                                .filter_map(Value::as_str)
+                                .map(str::to_string)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    Some(SentItem {
+                        at: r.get("at").and_then(Value::as_i64)?,
+                        sid: clean_opt(r.get("sid")),
+                        folder: clean_opt(r.get("folder")),
+                        state: clean_opt(r.get("state")),
+                        wait: r.get("wait").and_then(Value::as_i64),
+                        channels,
+                        answered_at: r.get("answered_at").and_then(Value::as_i64),
+                        is_test: r.get("is_test").and_then(Value::as_bool).unwrap_or(false),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let quiet_catchup = v
+        .get("quiet_catchup")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|r| {
+                    Some(CatchupItem {
+                        at: r.get("at").and_then(Value::as_i64)?,
+                        sid: r.get("sid").and_then(Value::as_str)?.to_string(),
+                        folder: clean_opt(r.get("folder")).unwrap_or_default(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     SignalsItem {
         paused_until: v.get("paused_until").and_then(Value::as_i64),
         quiet_until: v.get("quiet_until").and_then(Value::as_i64),
@@ -601,6 +749,89 @@ pub fn parse_signals(v: &Value) -> SignalsItem {
             .and_then(Value::as_bool)
             .unwrap_or(false),
         slack_channel: clean_opt(v.pointer("/slack/channel_name")),
+        slack_stored_in: clean_opt(v.pointer("/slack/stored_in")),
+        last_test_at: v.get("last_test_at").and_then(Value::as_i64),
+        scheduled,
+        sent,
+        quiet_catchup,
+    }
+}
+
+pub fn parse_config_list(v: &Value) -> Vec<SettingItem> {
+    v.get("settings")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|s| {
+                    Some(SettingItem {
+                        key: s.get("key").and_then(Value::as_str)?.to_string(),
+                        value: clean(s.get("value").and_then(Value::as_str).unwrap_or("")),
+                        default: s
+                            .get("default")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                        group: s
+                            .get("group")
+                            .and_then(Value::as_str)
+                            .unwrap_or("signals")
+                            .to_string(),
+                        description: clean_opt(s.get("description")).unwrap_or_default(),
+                        changed: s.get("changed").and_then(Value::as_bool).unwrap_or(false),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn parse_doctor(v: &Value) -> (i64, Vec<DoctorCheckItem>) {
+    let checked_at = v.get("checked_at").and_then(Value::as_i64).unwrap_or(0);
+    let checks = v
+        .get("checks")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|c| {
+                    Some(DoctorCheckItem {
+                        id: c.get("id").and_then(Value::as_str)?.to_string(),
+                        ok: c.get("ok").and_then(Value::as_bool).unwrap_or(false),
+                        level: c
+                            .get("level")
+                            .and_then(Value::as_str)
+                            .unwrap_or("info")
+                            .to_string(),
+                        title: clean_opt(c.get("title"))?,
+                        detail: clean_opt(c.get("detail")).unwrap_or_default(),
+                        fix_command: clean_opt(c.get("fix_command")),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    (checked_at, checks)
+}
+
+pub fn parse_data_stats(v: &Value) -> DataStatsItem {
+    let folders = v
+        .get("folders")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|f| {
+                    Some(DataFolderItem {
+                        name: f.get("name").and_then(Value::as_str)?.to_string(),
+                        files: f.get("files").and_then(Value::as_u64).unwrap_or(0),
+                        bytes: f.get("bytes").and_then(Value::as_u64).unwrap_or(0),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    DataStatsItem {
+        folders,
+        total_bytes: v.get("total_bytes").and_then(Value::as_u64).unwrap_or(0),
+        days_logged: 0,
     }
 }
 
@@ -765,6 +996,24 @@ pub fn parse_logbook_range(v: &Value) -> Vec<LogbookDayItem> {
         .unwrap_or_default()
 }
 
+/// The channel rows the agent's snapshot would send, read from the config;
+/// `mac` is the platform (the desktop row's name depends on it).
+fn offline_channels(cfg: &Config, mac: bool) -> Vec<ChannelItem> {
+    let chs = steps::channels(cfg);
+    vec![
+        ChannelItem {
+            id: "desktop".into(),
+            label: wk_core::copy::desktop_label(mac).into(),
+            on: chs.contains(&steps::Channel::Desktop),
+        },
+        ChannelItem {
+            id: "slack".into(),
+            label: "Slack".into(),
+            on: chs.contains(&steps::Channel::Slack),
+        },
+    ]
+}
+
 /// Direct-file loader used both when no agent runs and in offline fixture tests.
 pub fn load_from_files_with(
     root: &Path,
@@ -786,19 +1035,7 @@ pub fn load_from_files_with(
         .ok()
         .and_then(|s| s.trim().parse::<i64>().ok())
         .filter(|&until| until > now);
-    let chs = steps::channels(&cfg);
-    let channels = vec![
-        ChannelItem {
-            id: "desktop".into(),
-            label: "Mac".into(),
-            on: chs.contains(&steps::Channel::Desktop),
-        },
-        ChannelItem {
-            id: "slack".into(),
-            label: "Slack".into(),
-            on: chs.contains(&steps::Channel::Slack),
-        },
-    ];
+    let channels = offline_channels(&cfg, cfg!(target_os = "macos"));
     let daily_max = cfg
         .get("notify_daily_max")
         .and_then(|v| v.parse::<u64>().ok())
@@ -831,6 +1068,8 @@ pub fn load_from_files_with(
                 .terminal
                 .as_ref()
                 .and_then(|t| t.program.as_deref().map(clean)),
+            // Jumping goes through the agent, which isn't running here.
+            jump: None,
             attach_cmd: s.short.as_ref().map(|sh| format!("claude attach {sh}")),
             resume_cmd: logbook::resume_cmd(&s.cwd, &s.sid),
             permission: if s.reason == "permission" {
@@ -871,9 +1110,34 @@ pub fn load_from_files_with(
             channels,
             slack_connected: false,
             slack_channel: None,
+            ..Default::default()
         },
         problems,
     }
+}
+
+pub fn load_settings_from_files(root: &Path) -> Vec<SettingItem> {
+    let cfg = Config::load(root);
+    settings::ALL
+        .iter()
+        .map(|s| {
+            let value = cfg.get(s.key).unwrap_or(s.default).to_string();
+            let description = settings::describe(s, &value);
+            SettingItem {
+                key: s.key.to_string(),
+                changed: value != s.default,
+                value,
+                default: s.default.to_string(),
+                group: s.group.to_string(),
+                description,
+            }
+        })
+        .collect()
+}
+
+/// What the agent's `data_stats` answers, read here (the same code).
+pub fn load_data_stats_from_files(root: &Path) -> DataStatsItem {
+    parse_data_stats(&Value::Object(wk_core::usage::data_stats(root)))
 }
 
 pub fn load_from_files(root: &Path, now: i64) -> AppData {
@@ -956,23 +1220,26 @@ pub fn load_turns_from_files(root: &Path, sid: &str, n: usize) -> Vec<Transcript
         .unwrap_or_default()
 }
 
+/// `logbook_days` and `logbook_after`, else their registry defaults.
+pub fn logbook_numbers(cfg: &Config) -> (u64, u64) {
+    let num = |key: &str| {
+        let default = settings::find(key)
+            .and_then(|s| s.default.parse().ok())
+            .unwrap_or(0);
+        Some(cfg.num(key, default))
+            .filter(|&v| v > 0)
+            .unwrap_or(default)
+    };
+    (num("logbook_days"), num("logbook_after"))
+}
+
 pub fn load_logbook_from_files(
     root: &Path,
     date: &str,
     now: i64,
     tz_offset_secs: Option<i32>,
 ) -> (Vec<LogbookEntryItem>, Vec<LogbookDayItem>, String, u64, u64) {
-    let cfg = Config::load(root);
-    let days_kept = cfg
-        .get("logbook_days")
-        .and_then(|v| v.parse::<u64>().ok())
-        .filter(|&v| v > 0)
-        .unwrap_or(30);
-    let after_min = cfg
-        .get("logbook_after")
-        .and_then(|v| v.parse::<u64>().ok())
-        .filter(|&v| v > 0)
-        .unwrap_or(60);
+    let (days_kept, after_min) = logbook_numbers(&Config::load(root));
     let raw_entries = Value::Array(logbook::entries(root, date));
     let entries = parse_logbook_entries(&raw_entries);
     let today = format_ymd(now, tz_offset_secs);
@@ -997,6 +1264,50 @@ pub fn load_logbook_from_files(
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    /// Round 3: a sent ping's desktop channel is named for the platform
+    /// too: "Mac" on macOS, "Desktop" elsewhere.
+    #[test]
+    fn channel_words_follow_the_platform() {
+        assert_eq!(channel_word("desktop", true), "Mac");
+        assert_eq!(channel_word("desktop", false), "Desktop");
+        for mac in [true, false] {
+            assert_eq!(channel_word("slack", mac), "Slack");
+            assert_eq!(channel_word("focus", mac), "Focus");
+            assert_eq!(channel_word("other", mac), "other");
+        }
+    }
+
+    /// m-2: with the agent stopped, the desktop row is named like the
+    /// agent names it: "Mac" on macOS, "Desktop" elsewhere.
+    #[test]
+    fn offline_desktop_row_is_named_for_the_platform() {
+        let t = crate::testutil::TempRoot::new();
+        let cfg = Config::load(t.path());
+        let label = |mac| offline_channels(&cfg, mac)[0].label.clone();
+        assert_eq!(label(true), "Mac");
+        assert_eq!(label(false), "Desktop");
+        assert_eq!(offline_channels(&cfg, false)[1].label, "Slack");
+    }
+
+    #[test]
+    fn jump_comes_from_the_agents_capabilities() {
+        // The shape `Session::to_json` writes (spec §4).
+        let row = |jump: Value| {
+            serde_json::json!({
+                "sid": "7c2e91f0", "short": "7c2e", "cwd": "/home/you/code/docs",
+                "state": "needs_you",
+                "capabilities": {"jump": jump, "reply": false, "answer": false}
+            })
+        };
+        let word = wk_core::jump::Method::Iterm2.word();
+        let s = parse_session(&row(word.into())).unwrap();
+        assert_eq!(s.jump.as_deref(), Some(word));
+        assert_eq!(parse_session(&row(Value::Null)).unwrap().jump, None);
+        let mut bare = row(Value::Null);
+        bare.as_object_mut().unwrap().remove("capabilities");
+        assert_eq!(parse_session(&bare).unwrap().jump, None);
+    }
 
     #[test]
     fn folders_and_resume_lines_show_no_full_path() {
@@ -1034,6 +1345,32 @@ mod tests {
         assert_eq!(data.sessions[0].folder, "docs");
         assert_eq!(data.sessions[0].state, StateKind::NeedsYou);
         assert!(data.sessions[0].question.is_some());
+    }
+
+    /// I12: `slack.stored_in` (§3) is read, not guessed from the OS.
+    #[test]
+    fn signals_keep_where_the_slack_link_is() {
+        let v = serde_json::json!({"slack": {"mode": "webhook", "connected": true,
+            "stored_in": "file", "channel_name": null}});
+        assert_eq!(parse_signals(&v).slack_stored_in.as_deref(), Some("file"));
+        let v = serde_json::json!({"slack": {"connected": false, "stored_in": null}});
+        assert_eq!(parse_signals(&v).slack_stored_in, None);
+    }
+
+    /// I11: with the agent stopped, the Settings data box reads the same
+    /// numbers, in the same order, as the agent's `data_stats` answer.
+    #[test]
+    fn offline_data_stats_are_the_agents_answer() {
+        let t = crate::testutil::TempRoot::new();
+        t.put("sessions/a.json", "{}");
+        t.put("events/2026-12-04.jsonl", "{}\n");
+        t.put("logbook/data/2026-12-04/a.json", "{}");
+        t.put("logbook/2026-12-04.md", "# x\n");
+        let agent = Value::Object(wk_core::usage::data_stats(t.path()));
+        assert_eq!(
+            load_data_stats_from_files(t.path()),
+            parse_data_stats(&agent)
+        );
     }
 
     #[test]

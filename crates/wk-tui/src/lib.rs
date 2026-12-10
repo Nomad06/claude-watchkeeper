@@ -1,13 +1,17 @@
-//! Full-screen terminal app (`watchkeeper`), read-only (M6).
+//! Full-screen terminal app (`watchkeeper`): read-only screens (M6) and actions (M7).
 
+pub mod clipboard;
 pub mod model;
 pub mod render;
 pub mod source;
 pub mod state;
+#[cfg(test)]
+mod testutil;
 pub mod tokens;
 
+use crate::clipboard::CopyResult;
 use crate::source::{LiveSource, SourceEvent};
-use crate::state::AppState;
+use crate::state::{Action, AppState};
 use crate::tokens::{detect_color_mode, ColorMode};
 use crossterm::{
     cursor::Show,
@@ -161,6 +165,7 @@ pub fn run(root: &Path) -> io::Result<()> {
     let live = LiveSource::start(root.to_path_buf(), tx);
     let mut state = AppState::new(wk_core::now(), None);
     state.stale_minutes = stale_minutes(root);
+    state.config_path = root.join("config").display().to_string();
 
     let result = event_loop(
         &mut guard.terminal,
@@ -170,6 +175,7 @@ pub fn run(root: &Path) -> io::Result<()> {
         mode,
         &mut TerminalInput,
         &wk_core::signals::quit_signal,
+        &clipboard::copy_to_clipboard,
     );
     shut_down(guard, live, wk_core::signals::quit_signal(), |sig| {
         wk_core::signals::reraise(sig)
@@ -179,7 +185,9 @@ pub fn run(root: &Path) -> io::Result<()> {
 
 /// Draw, wait up to 250 ms for a key, ask for what the screen needs; until
 /// `q` or a quit signal. crossterm retries a wait cut short by a signal, so
-/// the flag is seen at the next tick.
+/// the flag is seen at the next tick. Every way out (terminal, source,
+/// input, quit flag, clipboard) is a parameter, so tests can stand in for it.
+#[allow(clippy::too_many_arguments)]
 fn event_loop<B: ratatui::backend::Backend>(
     terminal: &mut Terminal<B>,
     state: &mut AppState,
@@ -188,24 +196,31 @@ fn event_loop<B: ratatui::backend::Backend>(
     mode: ColorMode,
     input: &mut dyn Input,
     quit: &dyn Fn() -> Option<i32>,
+    copy: &dyn Fn(&str) -> CopyResult,
 ) -> io::Result<()> {
     while quit().is_none() {
         while let Ok(ev) = rx.try_recv() {
-            state.apply_source(ev);
+            match ev {
+                SourceEvent::Copy { label, text } => {
+                    apply_action(state, Action::Copy { label, text }, send, copy);
+                }
+                ev => state.apply_source(ev),
+            }
         }
         state.now = wk_core::now();
+        state.expire_toast();
         let mut width = 0;
         terminal.draw(|f| {
             let area = f.area();
             width = area.width;
             render::render(state, area, f.buffer_mut(), mode);
         })?;
+        // Keys follow what was drawn (below 80 columns, only the list).
+        state.width = width;
 
         if let Some(Event::Key(key)) = input.next(Duration::from_millis(250))? {
             for act in state.handle_key(key) {
-                if let Some(cmd) = act.into_source_cmd() {
-                    send(cmd);
-                }
+                apply_action(state, act, send, copy);
             }
         }
 
@@ -217,6 +232,29 @@ fn event_loop<B: ratatui::backend::Backend>(
         }
     }
     Ok(())
+}
+
+/// What a key asked for: a copy (done here, so the toast can say how), a
+/// toast, or a command for the source thread.
+fn apply_action(
+    state: &mut AppState,
+    act: Action,
+    send: &mut dyn FnMut(source::SourceCmd),
+    copy: &dyn Fn(&str) -> CopyResult,
+) {
+    match act {
+        Action::Quit => {}
+        Action::Copy { label, text } => {
+            let (message, is_error) = match copy(&text) {
+                CopyResult::Local => (format!("Copied {label}"), false),
+                CopyResult::Osc52 => (format!("Copied {label} via OSC 52"), false),
+                CopyResult::Failed => (format!("Couldn't copy {label}"), true),
+            };
+            state.set_toast(message, is_error);
+        }
+        Action::Toast { message, is_error } => state.set_toast(message, is_error),
+        Action::Source(cmd) => send(cmd),
+    }
 }
 
 /// `stale_minutes` as the session list uses it (env, then config).
@@ -287,6 +325,7 @@ mod tests {
             ColorMode::NoColor,
             &mut input,
             &quit,
+            &|_| panic!("nothing is copied"),
         );
         assert!(r.is_ok());
         assert_eq!(input.0.get(), 2, "two ticks, then the flag ends the loop");
@@ -313,8 +352,127 @@ mod tests {
             ColorMode::NoColor,
             &mut Q,
             &|| None,
+            &|_| panic!("nothing is copied"),
         );
         assert!(r.is_ok());
+    }
+
+    /// M1: the loop clears a toast that has shown long enough, without
+    /// waiting for a key.
+    #[test]
+    fn the_loop_clears_an_old_toast() {
+        struct Quit;
+        impl Input for Quit {
+            fn next(&mut self, _wait: Duration) -> io::Result<Option<Event>> {
+                Ok(None)
+            }
+        }
+        let mut terminal = Terminal::new(TestBackend::new(164, 34)).unwrap();
+        let mut state = AppState::new(0, None);
+        state.set_toast("Saved notify".into(), false);
+        let (_tx, rx) = mpsc::channel::<SourceEvent>();
+        let ticks = Cell::new(0);
+        let quit = || {
+            ticks.set(ticks.get() + 1);
+            (ticks.get() > 2).then_some(0)
+        };
+        let r = event_loop(
+            &mut terminal,
+            &mut state,
+            &mut |_| {},
+            &rx,
+            ColorMode::NoColor,
+            &mut Quit,
+            &quit,
+            &|_| CopyResult::Local,
+        );
+        assert!(r.is_ok());
+        assert_eq!(state.toast, None);
+    }
+
+    /// M3: a copy the source asks for (a jump with no agent to answer) is
+    /// made here, on the UI thread, with the given copy, and the toast
+    /// names what was copied.
+    #[test]
+    fn a_copy_from_the_source_uses_the_given_copy() {
+        struct Quit;
+        impl Input for Quit {
+            fn next(&mut self, _wait: Duration) -> io::Result<Option<Event>> {
+                Ok(Some(Event::Key(KeyEvent::from(KeyCode::Char('q')))))
+            }
+        }
+        let mut terminal = Terminal::new(TestBackend::new(164, 34)).unwrap();
+        let mut state = AppState::new(wk_core::now(), None);
+        let (tx, rx) = mpsc::channel::<SourceEvent>();
+        tx.send(SourceEvent::Copy {
+            label: "attach command".into(),
+            text: "claude attach 7c2e".into(),
+        })
+        .unwrap();
+        let copied = RefCell::new(Vec::new());
+        let copy = |text: &str| {
+            copied.borrow_mut().push(text.to_string());
+            CopyResult::Local
+        };
+        let r = event_loop(
+            &mut terminal,
+            &mut state,
+            &mut |_| {},
+            &rx,
+            ColorMode::NoColor,
+            &mut Quit,
+            &|| None,
+            &copy,
+        );
+        assert!(r.is_ok());
+        assert_eq!(copied.into_inner(), ["claude attach 7c2e"]);
+        assert_eq!(
+            state.toast,
+            Some(("Copied attach command".to_string(), false))
+        );
+    }
+
+    /// A copy key copies through the copy it is given (never the real
+    /// clipboard in a test) and the toast says how it went.
+    #[test]
+    fn a_copy_key_uses_the_given_copy_and_says_how() {
+        struct Keys(Vec<char>);
+        impl Input for Keys {
+            fn next(&mut self, _wait: Duration) -> io::Result<Option<Event>> {
+                let c = if self.0.is_empty() {
+                    'q'
+                } else {
+                    self.0.remove(0)
+                };
+                Ok(Some(Event::Key(KeyEvent::from(KeyCode::Char(c)))))
+            }
+        }
+        let mut terminal = Terminal::new(TestBackend::new(164, 34)).unwrap();
+        let mut state = AppState::new(wk_core::now(), None);
+        let (_tx, rx) = mpsc::channel::<SourceEvent>();
+        let copied = RefCell::new(Vec::new());
+        let copy = |text: &str| {
+            copied.borrow_mut().push(text.to_string());
+            CopyResult::Osc52
+        };
+        let r = event_loop(
+            &mut terminal,
+            &mut state,
+            &mut |_| {},
+            &rx,
+            ColorMode::NoColor,
+            &mut Keys(vec!['3', 's']),
+            &|| None,
+            &copy,
+        );
+        assert!(r.is_ok());
+        let copied = copied.into_inner();
+        assert_eq!(copied.len(), 1);
+        assert!(copied[0].contains("--notifications"), "{copied:?}");
+        assert_eq!(
+            state.toast,
+            Some(("Copied Slack setup command via OSC 52".to_string(), false))
+        );
     }
 
     struct Noted<'a>(&'a RefCell<Vec<String>>, &'static str);

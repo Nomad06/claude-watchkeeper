@@ -21,4 +21,4 @@ pings ✓10m · 30m at 14:50 · 1h 30m at 15:50
 
 
 
- o  open   q  quit
+ ↵  jump   o  open   n  next   :  cmds   q  quit

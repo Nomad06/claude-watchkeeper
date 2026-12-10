@@ -1,0 +1,34 @@
+ watchkeeper   1 Watch   2 Logbook   3 Signals   4 Settings                                                              signals Mac + Slack · 7/20 today  14:32:08
+  Signals   ● on · pings go out when a session has waited on you for a while                                       replying to a session cancels its pending pings
+  ┌ channels ───────────────────────────────────────────────────────────────────┐  ┌ scheduled · 4 ──────────────────────────────────────────────────────────────┐
+  │ [x]  Mac              sound Glass     ✓ test reached you 09:02              │  │ 14:39  billing        first ping       permission prompt                    │
+  │ [x]  Slack            #claude-pings   ✓ link kept in Keychain               │  │ 14:44  data-pipeline  logbook entry    idle 1h                              │
+  └─────────────────────────────────────────────────────────────────────────────┘  │ 14:50  docs           reminder         30m                                  │
+                                                                                   │ 15:21  infra          reminder         1h 30m                               │
+  ┌ when to ping ───────────────────────────────────────────────────────────────┐  └─────────────────────────────────────────────────────────────────────────────┘
+  │ a session that ▲ needs you, is ■ blocked or shows a permission prompt       │
+  │ ├─────●───────────●───────────────────────────────────●─────▶               │  ┌ sent today · 7 ─────────────────────────────────────────────────────────────┐
+  │       10m         30m                                 1h 30m                │  │ 14:30  docs           needs you, waiting 10m                     Mac Slack  │
+  │       first       reminder                            reminder              │  │ 14:21  infra          blocked, waiting 30m                       Mac Slack  │
+  │ when done     off · d turns it on                                           │  │ 14:01  infra          blocked, waiting 10m                       Mac Slack  │
+  └─────────────────────────────────────────────────────────────────────────────┘  │ 12:31  mobile         blocked, waiting 10m ✓ answered 12:40      Mac Slack  │
+                                                                                   │ 11:28  web-dashboard  needs you, waiting 30m                     Mac Slack  │
+  ┌ limits ─────────────────────────────────────────────────────────────────────┐  │ 11:08  web-dashboard  needs you, waiting 10m                     Mac Slack  │
+  │ message       ● mission folder, mission, next step ○ minimal folder only    │  │ 09:02  test           test notification                          Mac Slack  │
+  │ daily cap     ████████████████████ 7 of 20 used                             │  └─────────────────────────────────────────────────────────────────────────────┘
+  │ quiet hours   22:00 → 08:00                                                 │
+  │ after sleep   one message per waiting session at most                       │   p  pause for 1 hour   t  send a test   s  set up Slack again
+  └─────────────────────────────────────────────────────────────────────────────┘
+
+  ┌ what Slack receives ────────────────────────────────────────────────────────┐
+  │ ✋  docs · update API reference — needs you, waiting 10m                     │
+  │ Next: approve the new endpoint table                                        │
+  │ never your prompts, the transcript or your code                             │
+  └─────────────────────────────────────────────────────────────────────────────┘
+
+
+
+
+
+
+  tab  next box   space  toggle   p  pause 1h   t  test   d  ping when done   s  Slack setup   4  all settings   q  quit

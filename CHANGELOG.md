@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+- **Terminal app, actions (`watchkeeper`):** every key the screens `01`, `02` and `04`–`08` show now works (reply waits for M9): `↵`/`Ctrl-J`/`n` jump to a session's terminal, `p` pause or resume pings, `m` mute or unmute a session, `a`/`y` copy the attach or resume command (`pbcopy`/`wl-copy`/`xclip` locally, OSC 52 over SSH), `:` command palette (`04`), `?` help, `3 Signals` (`06`: channels, `notify_detail`, `notify_done`, pause, a test ping, the Slack setup command) and `4 Settings & Doctor` (`07`: edit with the same checks as `watchkeeper config set`, `d` back to default, `o` open the config file, `r` run the doctor again, disk usage). In the Logbook, `↵` resumes an entry in a new tab, `y` copies its resume command and `o` opens the day's file.
+  - Key bars and chips use the designs' words (`n next waiting`, `p pause pings`, `^j jump to terminal`, `a copy attach`, `y copy resume`, `m mute pings`, `: commands`), the Watch detail box and the Logbook entry have their action chips, and the Session screen's pings say "m mutes this session".
+  - The copy keys copy the whole command (full path, whole session id), never the shortened form on screen; "pick it up later" keeps their column and wraps a long command beside it, or shows the labels with their copy keys when the panel is too small.
+  - Controls that can't work right now are hidden and do nothing (in bars, chips, the palette and `?` Help):
+    - the jump keys for a session whose terminal can't be focused (a palette session then copies its attach command)
+    - `n` when the session that has waited longest can't be jumped to
+    - `a` without a short id
+    - `↵` in the Logbook unless the agent says a new tab works for that entry (`open_in_new_tab` with `check: true`, which opens nothing)
+    - `y` and `o` on a day without entries, and `o` while search results are listed
+    - `r` (run the checks) and `t` (send a test) while the agent is stopped; the doctor box then says `watchkeeper doctor` runs the checks in a shell. `t` is also hidden when no channel is on (the test goes to the first enabled channel)
+    - `o` in Settings until the config file exists
+  - Below 80 columns only the list's own keys work (`↑↓`, `↵ jump` where it works, `q`); the other tabs, `o`, the palette and Help do nothing there.
+  - The toast after `o` names the file the short way (`~/…` or `…/name`). Toasts go away after 3 seconds. Errors read as plain words (the Mac app's), keep the agent's message, and a doctor that doesn't answer isn't blamed on a stopped agent.
+  - Mute and pause write their files directly only when the agent didn't answer; when it answers with an error, the error shows. `↵` on an unchanged value writes nothing.
+  - The command palette (`04`) is drawn on the design's grid. It lists 4 sessions it can act on, in the Watch order, then "··· N more sessions"; actions; and today's ended sessions, newest first. It counts sessions plus actions. "Open today's logbook" opens today.
+  - Logbook `/` searches the last `logbook_days` days (the agent's `logbook_search`, or the logbook files when the agent is stopped); `esc` goes back to the day.
+  - Signals (`06`):
+    - "what Slack receives" shows what the agent would send for a session that needs you (the same words, following `notify_detail`), or neutral words when none waits.
+    - The reminder track shows exactly your steps.
+    - Scheduled and sent rows use the design's words, newest first; step and idle times read like every other time (`1h 30m`, `idle 1h`).
+    - The line under the tabs says when pings are paused, past the daily limit, quiet, or the agent is stopped (the Mac app's words).
+  - Signals (`06`) and Settings (`07`) are drawn on the designs' grids. Each box is as tall as its rows; a box that doesn't fit is left out rather than cut, and a long list ends in "··· N more". At 80 columns the scheduled reason, the sent channels, the setting descriptions and the data notes give way to the other columns, a long name ends in `…`, and the doctor shows the checks that need you first. Settings marks a changed value with `•`, shows the value being edited in an outlined field, and the doctor box wraps a warning's detail under it.
+  - While a filter, a search or a value takes your typing, the key bar shows only what `↵` and `esc` do there, since the other keys type.
+  - `?` Help at 80×24 lists every global key.
+  - The `notify_done` and `notify_detail` toggles change on screen only after the save succeeds.
+
 - **Terminal app, read-only (`watchkeeper`):** running `watchkeeper` with no arguments opens a full-screen `ratatui` + `crossterm` terminal UI (`01-watch`, `02-session` without reply box pre-M9, `05-logbook`, and responsive compact `80×24` / `< 80` layouts) fed over `agent.sock` with seamless direct-file fallback, generated tokens (`cargo xtask tokens` -> `crates/wk-tui/src/tokens.rs`), `ansi256` + `NO_COLOR` support, and `< 20 MiB` RSS at `164×34` (one `--render-once` frame). The Session screen shows the current exchange with tool calls and their results (`23 matches`, `+84 −31`, `✓ built in 9.2s`), each reply's status footer and whether every reply had one; `transcript_tail` takes an optional `detail` flag for this. Folders, resume lines and the files in tool rows show `~/code/docs` under the home folder and `…/docs` outside it, never a full path. Quitting by `SIGTERM`, `SIGHUP` or a crash gives the terminal back (main screen, cursor shown). With the terminal app open and no Mac app running, AppleScript banners come at once, not 2 s late: the terminal app subscribes with the new optional `banners: false`, so the agent no longer posts it banners or waits for its ack. A client that leaves the field out still gets them, as before.
 
 - **Native Mac notifications and Settings window (`Watchkeeper.app`):** adds native `UNUserNotificationCenter` notification banners (`n2`) driven by `agent.sock` `post_notification` / `withdraw_notification` events (with state attachment tiles, `Jump` / `Mute` / `Show` / `Logbook` actions, `notify_sound` default `Glass`, `native_notifications` `auto|off`, 2-second ack with `osascript` fallback, and automatic removal when answered), `watchkeeper agent --demo <type>` for exercising banners with neutral example words, and the dark `Settings` window (`n1`: channels, triggers, quiet hours/days, reminder timeline, daily limits, per-folder rules, live Mac/Slack banner preview, General, Logbook, Status line, and Doctor sections).

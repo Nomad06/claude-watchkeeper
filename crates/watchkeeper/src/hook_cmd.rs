@@ -303,7 +303,7 @@ fn prune_old(dir: &Path) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return;
     };
-    let limit = Duration::from_secs(8 * 86400);
+    let limit = Duration::from_secs((wk_core::sessions::SESSION_FILE_DAYS + 1) * 86400);
     for e in rd.flatten() {
         let p = e.path();
         if p.extension().and_then(|x| x.to_str()) != Some("json") {

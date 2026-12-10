@@ -1,5 +1,5 @@
-//! Session screen (`tui/02`). Read-only before M9: no reply box, and the
-//! transcript box takes its height.
+//! Session screen (`tui/02`). No reply box before M9, so the transcript box
+//! takes its height; the jump, copy and mute keys work (M7).
 
 use super::{boxed_block, fit_line, pad_right, sty, truncate_chars};
 use crate::model::{
@@ -770,7 +770,11 @@ fn ping_lines(state: &AppState, s: &SessionItem, mode: ColorMode) -> Vec<Line<'s
             ("·", tokens::color::TEXT_DIM)
         };
         let what = if sent {
-            let chs: Vec<&str> = st.channels.iter().map(|c| channel_word(c)).collect();
+            let chs: Vec<&str> = st
+                .channels
+                .iter()
+                .map(|c| channel_word(c, state.is_mac))
+                .collect();
             Span::styled(
                 format!("sent to {}", chs.join(", ")),
                 sty(tokens::color::TEXT, None, mode),
@@ -797,10 +801,15 @@ fn ping_lines(state: &AppState, s: &SessionItem, mode: ColorMode) -> Vec<Line<'s
             what,
         ]));
     }
-    // Muting (`m`) comes with M7; replying in the session cancels the rest now.
+    // Replying in the session cancels the rest; `m` mutes them.
     if s.ping_steps.iter().any(|st| st.sent_at.is_none()) {
+        let hint = if state.key_works("m") {
+            "replying cancels the rest · m mutes this session"
+        } else {
+            "replying cancels the rest"
+        };
         lines.push(Line::from(Span::styled(
-            "replying cancels the rest",
+            hint,
             sty(tokens::color::TEXT_DIM, None, mode),
         )));
     }
@@ -838,7 +847,9 @@ fn wrap_words(s: &str, w: usize) -> Vec<String> {
 }
 
 /// attach, resume (the folder form, rule 10) and when the logbook entry comes.
-/// Values take the whole row: the copy keys (M7) aren't shown yet.
+/// A copy key (`a copy`, `y copy`) ends the command's first row, in the last
+/// 7 columns (`tui/02`'s grid: 8ch label, value, 6ch key, 1ch apart). The key
+/// copies the full command, never the shortened form shown here.
 fn pickup_lines(
     state: &AppState,
     s: &SessionItem,
@@ -852,36 +863,57 @@ fn pickup_lines(
             sty(tokens::color::TEXT_DIM, None, mode),
         )
     };
-    let val_w = cw.saturating_sub(9);
+    let val_w = cw.saturating_sub(9 + 7);
     let mut lines = Vec::new();
     // A command shows whole, wrapped under its label when it is too long for
-    // one row; without `commands`, only the label (never a command cut short).
-    let mut command = |name: &str, cmd: &str| {
+    // one row; without `commands`, only the label (never a command cut short)
+    // and its copy key, which needs no command on screen.
+    let mut command = |name: &str, cmd: &str, key: &str| {
         let rows = if commands {
             wrap_words(cmd, val_w)
         } else {
             Vec::new()
         };
+        let copy = state.key_works(key).then(|| {
+            Span::styled(
+                format!(" {key} copy"),
+                sty(tokens::color::TEXT_MUTED, None, mode),
+            )
+        });
         if rows.is_empty() {
-            lines.push(Line::from(label(name)));
+            let mut spans = vec![label(name)];
+            if let Some(copy) = copy.clone() {
+                spans.push(Span::raw(" ".repeat(val_w)));
+                spans.push(copy);
+            }
+            lines.push(Line::from(spans));
         }
         for (i, row) in rows.into_iter().enumerate() {
-            let head = if i == 0 {
+            let first = i == 0;
+            let head = if first {
                 label(name)
             } else {
                 Span::raw(" ".repeat(9))
             };
-            lines.push(Line::from(vec![
-                head,
-                Span::styled(row, sty(tokens::color::TEXT, None, mode)),
-            ]));
+            let mut spans = vec![head];
+            match copy.clone().filter(|_| first) {
+                Some(copy) => {
+                    spans.push(Span::styled(
+                        pad_right(&row, val_w),
+                        sty(tokens::color::TEXT, None, mode),
+                    ));
+                    spans.push(copy);
+                }
+                None => spans.push(Span::styled(row, sty(tokens::color::TEXT, None, mode))),
+            }
+            lines.push(Line::from(spans));
         }
     };
     if let Some(cmd) = &s.attach_cmd {
-        command("attach", cmd);
+        command("attach", cmd, "a");
     }
     let resume = display_resume(&s.cwd, &s.sid, state.home_dir.as_deref());
-    command("resume", &resume);
+    command("resume", &resume, "y");
     lines.push(Line::from(vec![
         label("logbook"),
         Span::styled(

@@ -19,16 +19,16 @@
   │                                                                                                   │  │ ✓  10m    14:30  sent to Mac, Slack                   │
   │                                                                                                   │  │ ·  30m    14:50  reminder                             │
   │                                                                                                   │  │ ·  1h 30m 15:50  reminder                             │
-  │                                                                                                   │  │ replying cancels the rest                             │
+  │                                                                                                   │  │ replying cancels the rest · m mutes this session      │
   │                                                                                                   │  └───────────────────────────────────────────────────────┘
   │                                                                                                   │
   │                                                                                                   │  ┌ pick it up later ─────────────────────────────────────┐
-  │                                                                                                   │  │ attach   claude attach 7c2e                           │
-  │                                                                                                   │  │ resume   cd ~/code/docs && claude -r 7c2e91f0…        │
+  │                                                                                                   │  │ attach   claude attach 7c2e                    a copy │
+  │                                                                                                   │  │ resume   cd ~/code/docs && claude -r 7c2e91f0… y copy │
   │                                                                                                   │  │ logbook  entry when it ends or sits idle 1h           │
   │                                                                                                   │  └───────────────────────────────────────────────────────┘
   │                                                                                                   │
   │                                                                                                   │
   │                                                                                                   │
   └───────────────────────────────────────────────────────────────────────────────────────────────────┘
-  esc  back   ↑↓  scroll   l  logbook
+  esc  back   ↑↓  scroll   ^j  jump to terminal   a  copy attach   y  copy resume   m  mute pings   l  logbook

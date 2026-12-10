@@ -1,5 +1,5 @@
  watchkeeper   1 Watch   2 Logbook   3 Signals   4 Settings                                                              signals Mac + Slack · 7/20 today  14:32:08
-  ◀ Thu 3 Dec   Fri 4 Dec · today   ▶                                                                                  ~/.claude/watchkeeper/logbook/2026-12-04.md
+  ◀ Thu 3 Dec   Fri 4 Dec · today   ▶                                                  / search the last 30 days   ·   ~/.claude/watchkeeper/logbook/2026-12-04.md
 
                    ·   ·   ▄   ▆   ▃   ▇   ▅   ·   ▁   ▆   █   ▅   ▇   ▆
   last 14 days    21  22  23  24  25  26  27  28  29  30   1   2   3   4    sessions per day
@@ -19,6 +19,8 @@
   │ folder  ~/code/api                                                             │ Done     found a race in the retry timer, added a fake clock                │
   │ resume  cd ~/code/api && claude -r 6f1c2a9e…                                   │ Next     open the PR                                                        │
   │                                                                                │ Blocked  nothing                                                            │
+  │                                                                                                                                                              │
+  │  ↵  resume in a new tab   y  copy resume command   o  open 2026-12-04.md                                                                                     │
   └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 
 
@@ -28,7 +30,5 @@
 
 
 
-
-
   An entry is written when a session ends or sits idle for 1h. Entries are kept for 30 days.
-  ←→  day   ↑↓  entry   q  quit
+  ←→  day   ↑↓  entry   ↵  resume   y  copy resume   o  open file   /  search   :  commands   q  quit

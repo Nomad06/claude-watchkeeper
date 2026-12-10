@@ -180,3 +180,70 @@ pub fn jump_failed(label: &str) -> String {
 pub fn jump_no_match(arg: &str) -> String {
     format!("No session matches {}.", crate::fmt::clean(arg))
 }
+
+/// The Slack preview's words when no session waits (the Mac app's
+/// `SettingsWords.preview*`): no sample data.
+pub const PREVIEW_FOLDER: &str = "project";
+pub const PREVIEW_MISSION: &str = "what the session is for";
+pub const PREVIEW_NEXT: &str = "what comes next";
+
+/// The desktop channel's name, as the agent's snapshot sends it: "Mac" on a
+/// Mac, "Desktop" elsewhere.
+pub fn desktop_label(mac: bool) -> &'static str {
+    if mac {
+        "Mac"
+    } else {
+        "Desktop"
+    }
+}
+
+// What holds pings back, in the Mac app's words (m5, Copy.swift).
+pub const AGENT_DOWN_TITLE: &str = "The watchkeeper agent is not running";
+pub const DAILY_LIMIT_TITLE: &str = "Daily limit reached";
+pub const DAILY_LIMIT_DETAIL: &str = "Pings start again tomorrow. Raise the limit in Settings.";
+
+pub fn paused_until(clock: &str) -> String {
+    format!("Paused until {clock}")
+}
+
+pub fn no_pings_for(duration: &str) -> String {
+    format!("No pings for the next {duration}")
+}
+
+pub fn quiet_until(clock: &str) -> String {
+    format!("Quiet until {clock}")
+}
+
+/// Who gets one message when quiet hours end; `None` for nobody.
+pub fn quiet_catchup(folders: &[String], clock: &str) -> Option<String> {
+    match folders {
+        [] => None,
+        [one] => Some(format!(
+            "{one} will get one message at {clock} if it is still waiting."
+        )),
+        [rest @ .., last] => Some(format!(
+            "{} and {last} will each get one message at {clock} if they are still waiting.",
+            rest.join(", ")
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn quiet_catchup_names_who_gets_a_message() {
+        let f = |v: &[&str]| {
+            let v: Vec<String> = v.iter().map(|s| s.to_string()).collect();
+            super::quiet_catchup(&v, "08:00")
+        };
+        assert_eq!(f(&[]), None);
+        assert_eq!(
+            f(&["docs"]).unwrap(),
+            "docs will get one message at 08:00 if it is still waiting."
+        );
+        assert_eq!(
+            f(&["api", "docs", "infra"]).unwrap(),
+            "api, docs and infra will each get one message at 08:00 if they are still waiting."
+        );
+    }
+}

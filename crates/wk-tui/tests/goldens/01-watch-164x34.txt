@@ -23,7 +23,7 @@
   │ Should I mark the old ones deprecated, or remove them from the reference?                                                                                    │
   │ ⟦mission: update API reference⟧ ⟦state: needs-you⟧ ⟦next: approve the new endpoint table⟧                                                                    │
   │                                                                                                                                                              │
-  │  o  open session                                                                                                                                             │
+  │  ↵  jump to terminal   o  open session   a  copy attach command   y  copy resume command   m  mute pings                                                     │
   └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 
 
@@ -31,4 +31,4 @@
 
 
 
-  ↑↓  move   o  open   /  filter   g  group   q  quit
+  ↑↓  move   ↵  jump   o  open   n  next waiting   /  filter   g  group   p  pause pings   :  commands   ?  help   q  quit

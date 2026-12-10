@@ -15,4 +15,4 @@
 
 
 
-  o  open   q  quit
+  ↵  jump   q  quit

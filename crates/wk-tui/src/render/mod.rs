@@ -2,11 +2,14 @@
 
 pub mod compact;
 pub mod logbook;
+pub mod overlay;
 pub mod session;
+pub mod settings;
+pub mod signals;
 pub mod watch;
 
 use crate::model::{format_hhmmss, ChannelItem};
-use crate::state::{AppState, Tab};
+use crate::state::{AppState, InputMode, Tab};
 use crate::tokens::{self, ColorMode};
 use ratatui::{
     buffer::Buffer,
@@ -56,6 +59,30 @@ pub fn chip(key: &str, label: &str, mode: ColorMode, accent: bool) -> Vec<Span<'
             sty(tokens::color::TEXT_MUTED, None, mode),
         ),
     ]
+}
+
+/// `s` broken at spaces into lines of at most `width` characters; a word
+/// longer than `width` is cut.
+pub fn wrap_words(s: &str, width: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for word in s.split_whitespace() {
+        let len = cur.chars().count();
+        if len > 0 && len + 1 + word.chars().count() > width {
+            lines.push(std::mem::take(&mut cur));
+        }
+        if !cur.is_empty() {
+            cur.push(' ');
+        }
+        cur.push_str(word);
+    }
+    if !cur.is_empty() {
+        lines.push(cur);
+    }
+    lines
+        .into_iter()
+        .map(|l| truncate_chars(&l, width))
+        .collect()
 }
 
 pub fn truncate_chars(s: &str, max: usize) -> String {
@@ -202,6 +229,8 @@ pub fn render(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
         return;
     }
 
+    // Only the Watch list fits: no overlay, as no key below 80 columns
+    // works one (`AppState::handle_narrow_key`).
     if area.width < tokens::layout::COMPACT_MIN_COLS {
         compact::render_narrow(state, area, buf, mode);
         return;
@@ -209,6 +238,7 @@ pub fn render(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
 
     if area.width < tokens::layout::FULL_TABLE_MIN_COLS {
         compact::render_compact(state, area, buf, mode);
+        render_active_overlay(state, area, buf, mode);
         return;
     }
 
@@ -224,68 +254,254 @@ pub fn render(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
 
     render_tab_bar(state, chunks[0], buf, mode);
 
-    match state.tab {
+    let key_items: &[(&str, &str, bool)] = match state.tab {
         Tab::Watch => {
             if state.open_sid.is_some() {
                 session::render_full(state, chunks[1], buf, mode);
-                // tui/02's key bar, less what needs M7 or M9.
-                render_key_bar(
-                    &[
-                        ("esc", "back", false),
-                        ("↑↓", "scroll", false),
-                        ("l", "logbook", false),
-                    ],
-                    chunks[2],
-                    buf,
-                    mode,
-                );
+                // tui/02's key bar; `↵ send reply` waits for M9.
+                &[
+                    ("esc", "back", false),
+                    ("↑↓", "scroll", false),
+                    ("^j", "jump to terminal", false),
+                    ("a", "copy attach", false),
+                    ("y", "copy resume", false),
+                    ("m", "mute pings", false),
+                    ("l", "logbook", false),
+                ]
             } else {
                 watch::render_full(state, chunks[1], buf, mode);
-                // tui/01's key bar, less what needs M7 or M9.
-                render_key_bar(
-                    &[
-                        ("↑↓", "move", false),
-                        ("o", "open", true),
-                        ("/", "filter", false),
-                        ("g", "group", false),
-                        ("q", "quit", false),
-                    ],
-                    chunks[2],
-                    buf,
-                    mode,
-                );
+                // tui/01's key bar; `r reply` waits for M9.
+                &[
+                    ("↑↓", "move", false),
+                    ("↵", "jump", false),
+                    ("o", "open", false),
+                    ("n", "next waiting", false),
+                    ("/", "filter", false),
+                    ("g", "group", false),
+                    ("p", "pause pings", false),
+                    (":", "commands", false),
+                    ("?", "help", false),
+                    ("q", "quit", false),
+                ]
             }
         }
         Tab::Logbook => {
             logbook::render_full(state, chunks[1], buf, mode);
-            // tui/05's key bar, less what needs M7 (resume, copy, open file,
-            // commands) and the 30-day search `/` stands for there.
-            render_key_bar(
-                &[
-                    ("←→", "day", false),
-                    ("↑↓", "entry", false),
-                    ("q", "quit", false),
-                ],
-                chunks[2],
-                buf,
-                mode,
-            );
+            // tui/05's key bar.
+            &[
+                ("←→", "day", false),
+                ("↑↓", "entry", false),
+                ("↵", "resume", false),
+                ("y", "copy resume", false),
+                ("o", "open file", false),
+                ("/", "search", false),
+                (":", "commands", false),
+                ("q", "quit", false),
+            ]
         }
-        Tab::Signals | Tab::Settings => {
-            render_readonly_tab(state, chunks[1], buf, mode);
-            render_key_bar(
-                &[
-                    ("1", "watch", false),
-                    ("2", "logbook", false),
-                    ("3", "signals", false),
-                    ("4", "settings", false),
-                    ("q", "quit", false),
-                ],
-                chunks[2],
-                buf,
-                mode,
-            );
+        Tab::Signals => {
+            signals::render_full(state, chunks[1], buf, mode);
+            // tui/06's key bar.
+            &[
+                ("tab", "next box", false),
+                ("space", "toggle", false),
+                ("p", "pause 1h", false),
+                ("t", "test", false),
+                ("d", "ping when done", false),
+                ("s", "Slack setup", false),
+                ("4", "all settings", false),
+                ("q", "quit", false),
+            ]
         }
+        Tab::Settings => {
+            settings::render_full(state, chunks[1], buf, mode);
+            // tui/07's key bar.
+            &[
+                ("↑↓", "setting", false),
+                ("↵", "edit / save", true),
+                ("esc", "cancel", false),
+                ("d", "default", false),
+                ("o", "open file", false),
+                ("r", "recheck", false),
+                ("q", "quit", false),
+            ]
+        }
+    };
+    render_key_bar_with_toast(
+        &bar_keys(state, key_items),
+        state.toast.as_ref(),
+        chunks[2],
+        buf,
+        mode,
+    );
+    render_active_overlay(state, area, buf, mode);
+}
+
+/// Boxes of `heights` from the top of `area`, a blank row apart when that
+/// fits; a box that doesn't fit is left out with the ones after it.
+pub(crate) fn stack(area: Rect, heights: &[u16]) -> Vec<Rect> {
+    let n = heights.len() as u16;
+    let total: u16 = heights.iter().sum();
+    let gap = u16::from(total + n.saturating_sub(1) <= area.height);
+    let mut y = area.y;
+    let mut out = Vec::new();
+    for h in heights {
+        if y + h > area.y + area.height {
+            break;
+        }
+        out.push(Rect {
+            y,
+            height: *h,
+            ..area
+        });
+        y += h + gap;
+    }
+    out
+}
+
+/// A box with a bold title; its rows 1 column in from the border.
+pub(crate) fn titled_box(
+    title: String,
+    lines: Vec<Line<'static>>,
+    selected: Option<usize>,
+    area: Rect,
+    buf: &mut Buffer,
+    mode: ColorMode,
+) {
+    let block = boxed_block(
+        Span::styled(
+            format!(" {title} "),
+            sty(tokens::color::TEXT, None, mode).add_modifier(Modifier::BOLD),
+        ),
+        tokens::color::BORDER,
+        None,
+        mode,
+    );
+    let inner = block.inner(area);
+    block.render(area, buf);
+    if let Some(row) = selected.filter(|r| (*r as u16) < inner.height) {
+        let fill = match mode {
+            ColorMode::NoColor => ratatui::style::Style::default().add_modifier(Modifier::REVERSED),
+            _ => ratatui::style::Style::default().bg(tokens::color::SELECTION.to_ratatui(mode)),
+        };
+        fill_rect(
+            buf,
+            Rect {
+                y: inner.y + row as u16,
+                height: 1,
+                ..inner
+            },
+            fill,
+        );
+    }
+    let content = Rect {
+        x: inner.x + 1,
+        width: inner.width.saturating_sub(2),
+        ..inner
+    };
+    for (i, line) in lines
+        .into_iter()
+        .enumerate()
+        .take(usize::from(content.height))
+    {
+        let row = Rect {
+            y: content.y + i as u16,
+            height: 1,
+            ..content
+        };
+        // Write over the selection fill without clearing its background; a
+        // long row ends in `…` instead of a word cut off.
+        let line = fit_line(line, usize::from(row.width));
+        buf.set_line(row.x, row.y, &line, row.width);
+    }
+}
+
+/// `rows` lines of `items`, the last one "··· N more" when they don't fit.
+pub(crate) fn fit_rows(
+    mut lines: Vec<Line<'static>>,
+    rows: usize,
+    mode: ColorMode,
+) -> Vec<Line<'static>> {
+    if lines.len() > rows && rows > 0 {
+        let more = lines.len() - rows + 1;
+        lines.truncate(rows - 1);
+        lines.push(Line::from(Span::styled(
+            format!("··· {more} more"),
+            sty(tokens::color::TEXT_FAINT, None, mode),
+        )));
+    }
+    lines
+}
+
+/// A key bar: the screen's keys that work, or, while a text field takes
+/// the keys, what `↵` and `esc` do in it.
+pub(crate) fn bar_keys<'a>(
+    state: &AppState,
+    items: &[(&'a str, &'a str, bool)],
+) -> Vec<(&'a str, &'a str, bool)> {
+    match (state.mode, state.tab) {
+        (InputMode::ValueEdit, _) => vec![("↵", "save", true), ("esc", "cancel", false)],
+        (InputMode::Filter, Tab::Logbook) => {
+            vec![("↵", "search", false), ("esc", "cancel", false)]
+        }
+        (InputMode::Filter, _) => vec![("↵", "keep filter", false), ("esc", "clear filter", false)],
+        _ => visible_keys(state, items),
+    }
+}
+
+/// Keys that cannot work right now are left out (rule 3); see
+/// `AppState::key_works`. On a muted session, `m` says it unmutes; while
+/// pings are paused, `p` says it resumes them.
+pub(crate) fn visible_keys<'a>(
+    state: &AppState,
+    items: &[(&'a str, &'a str, bool)],
+) -> Vec<(&'a str, &'a str, bool)> {
+    let muted = state.tab == Tab::Watch && state.selected_session().is_some_and(|s| s.muted);
+    let paused = state.data.signals.paused_until.is_some();
+    items
+        .iter()
+        .copied()
+        .filter(|(k, _, _)| state.key_works(k))
+        .map(|(k, label, accent)| match (k, label) {
+            ("m", "mute pings") if muted => (k, "unmute pings", accent),
+            ("m", "mute") if muted => (k, "unmute", accent),
+            ("m", "mute pings for this session") if muted => {
+                (k, "unmute pings for this session", accent)
+            }
+            ("p", "pause pings" | "pause for 1 hour") if paused => (k, "resume pings", accent),
+            ("p", "pause 1h" | "pause") if paused => (k, "resume", accent),
+            _ => (k, label, accent),
+        })
+        .collect()
+}
+
+/// A screen's action chips (`tui/01` and `tui/05` boxes): the keys that work
+/// now, labels in the text colour, the primary key in the accent.
+pub(crate) fn action_chips(
+    state: &AppState,
+    items: &[(&str, &str, bool)],
+    mode: ColorMode,
+) -> Line<'static> {
+    let mut spans = Vec::new();
+    for (k, label, accent) in visible_keys(state, items) {
+        let mut c = chip(k, label, mode, accent);
+        if let Some(last) = c.last_mut() {
+            *last = Span::styled(format!(" {label}  "), sty(tokens::color::TEXT, None, mode));
+        }
+        spans.extend(c);
+    }
+    if let Some(last) = spans.last_mut() {
+        let trimmed = last.content.trim_end().to_string();
+        last.content = trimmed.into();
+    }
+    Line::from(spans)
+}
+
+fn render_active_overlay(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
+    match state.mode {
+        InputMode::Palette => overlay::render_palette(state, area, buf, mode),
+        InputMode::Help => overlay::render_help(state, area, buf, mode),
+        _ => {}
     }
 }
 
@@ -355,74 +571,68 @@ pub fn render_tab_bar(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
 }
 
 pub fn render_key_bar(items: &[(&str, &str, bool)], area: Rect, buf: &mut Buffer, mode: ColorMode) {
+    render_key_bar_with_toast(items, None, area, buf, mode);
+}
+
+/// The key bar: whole chips only (one that doesn't fit is left out, with
+/// the ones after it), then a toast at the right when there is room.
+pub fn render_key_bar_with_toast(
+    items: &[(&str, &str, bool)],
+    toast: Option<&(String, bool)>,
+    area: Rect,
+    buf: &mut Buffer,
+    mode: ColorMode,
+) {
     fill_rect(buf, area, bg_style(tokens::color::BAR, mode));
     let mut spans = vec![Span::styled(" ", bg_style(tokens::color::BAR, mode))];
+    let mut used = 1;
     for (k, label, accent) in items {
-        spans.extend(chip(k, label, mode, *accent));
+        let chip = chip(k, label, mode, *accent);
+        let w: usize = chip.iter().map(|s| s.content.chars().count()).sum();
+        // The last chip's two trailing spaces may run past the edge.
+        if used + w - 2 > usize::from(area.width) {
+            break;
+        }
+        used += w;
+        spans.extend(chip);
     }
+    push_toast(
+        &mut spans,
+        toast,
+        area.width,
+        Some(tokens::color::BAR),
+        mode,
+    );
     Paragraph::new(Line::from(spans)).render(area, buf);
 }
 
-fn render_readonly_tab(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMode) {
-    let inner = Rect {
-        x: area.x + 2,
-        y: area.y + 1,
-        width: area.width.saturating_sub(4),
-        height: area.height.saturating_sub(2),
+/// A toast at the right end of a row of chips, when 6 columns or more are left.
+pub(crate) fn push_toast(
+    spans: &mut Vec<Span<'static>>,
+    toast: Option<&(String, bool)>,
+    width: u16,
+    bg: Option<tokens::ColorToken>,
+    mode: ColorMode,
+) {
+    let Some((msg, is_err)) = toast else {
+        return;
     };
-    let title = match state.tab {
-        Tab::Signals => " Signals (actions arrive in M7) ",
-        Tab::Settings => " Settings & Doctor (actions arrive in M7) ",
-        _ => "",
-    };
-    let block = boxed_block(
-        Span::styled(title, sty(tokens::color::ACCENT, None, mode)),
-        tokens::color::BORDER,
-        Some(tokens::color::SURFACE),
-        mode,
-    );
-    let content_area = block.inner(inner);
-    block.render(inner, buf);
-
-    let sig = &state.data.signals;
-    let mut lines = Vec::new();
-    match state.tab {
-        Tab::Signals => {
-            lines.push(Line::from(vec![
-                Span::styled("channels   ", sty(tokens::color::TEXT_DIM, None, mode)),
-                Span::styled(
-                    channels_summary(&sig.channels),
-                    sty(tokens::color::TEXT, None, mode),
-                ),
-            ]));
-            lines.push(Line::from(vec![
-                Span::styled("quota      ", sty(tokens::color::TEXT_DIM, None, mode)),
-                Span::styled(
-                    format!("{}/{} sent today", sig.sent_today, sig.daily_max),
-                    sty(tokens::color::TEXT, None, mode),
-                ),
-            ]));
-            if !state.data.problems.is_empty() {
-                lines.push(Line::default());
-                for p in &state.data.problems {
-                    lines.push(Line::from(vec![
-                        Span::styled("! ", sty(tokens::color::BLOCKED, None, mode)),
-                        Span::styled(p.title.clone(), sty(tokens::color::TEXT, None, mode)),
-                    ]));
-                }
-            }
-        }
-        Tab::Settings => {
-            lines.push(Line::from(Span::styled(
-                "Interactive settings editor and doctor checks arrive in M7.",
-                sty(tokens::color::TEXT_MUTED, None, mode),
-            )));
-            lines.push(Line::from(Span::styled(
-                "Run `watchkeeper config list` or `watchkeeper doctor` from your shell today.",
-                sty(tokens::color::TEXT_DIM, None, mode),
-            )));
-        }
-        _ => {}
+    let used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
+    let avail = usize::from(width).saturating_sub(used + 2);
+    if avail < 6 {
+        return;
     }
-    Paragraph::new(lines).render(content_area, buf);
+    let txt = truncate_chars(msg, avail);
+    let gap = usize::from(width).saturating_sub(used + txt.chars().count() + 1);
+    let fill = match bg {
+        Some(b) => bg_style(b, mode),
+        None => Style::default(),
+    };
+    spans.push(Span::styled(" ".repeat(gap), fill));
+    let col = if *is_err {
+        tokens::color::BLOCKED
+    } else {
+        tokens::color::ACCENT
+    };
+    spans.push(Span::styled(format!("{txt} "), sty(col, bg, mode)));
 }

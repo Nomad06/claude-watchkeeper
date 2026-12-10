@@ -4,12 +4,12 @@ use std::path::Path;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use wk_tui::model::{
-    AppData, ChannelItem, HistorySegmentItem, LogbookDayItem, LogbookEntryItem, LogbookSummaryItem,
-    PermissionItem, PingStepItem, SessionItem, SignalsItem, StateKind, ToolCallItem,
-    TranscriptTurnItem,
+    load_settings_from_files, AppData, DoctorCheckItem, HistorySegmentItem, LogbookDayItem,
+    LogbookEntryItem, LogbookSummaryItem, PermissionItem, PingStepItem, SessionItem, SignalsItem,
+    StateKind, ToolCallItem, TranscriptTurnItem,
 };
-use wk_tui::source::{LiveSource, SourceEvent};
-use wk_tui::state::{AppState, Preview, Tab};
+use wk_tui::source::{LiveSource, SourceCmd, SourceEvent};
+use wk_tui::state::{Action, AppState, InputMode, Preview, Tab};
 use wk_tui::tokens::{self, ColorMode};
 use wk_tui::{buffer_to_string, render_to_buffer};
 
@@ -52,6 +52,7 @@ fn session(
             None
         },
         terminal_program: Some("iTerm2".into()),
+        jump: Some("iterm2".into()),
         attach_cmd: Some(format!("claude attach {short}")),
         resume_cmd: format!("cd '/Users/you/code/{folder}' && claude -r {sid}"),
         permission: if reason == "permission" {
@@ -224,30 +225,35 @@ fn design_state() -> AppState {
 
     let mut st = AppState::new(NOW, Some(0));
     st.home_dir = Some("/Users/you".into());
+    st.config_path = "/Users/you/.claude/watchkeeper/config".into();
+    st.config_exists = true;
+    st.is_mac = true;
+    st.connected = true;
     st.data = AppData {
         sessions: vec![s1, s2, s3, s4, s5, s6, s7, s8],
-        signals: SignalsItem {
-            paused_until: None,
-            quiet_until: None,
-            sent_today: 7,
-            daily_max: 20,
-            channels: vec![
-                ChannelItem {
-                    id: "desktop".into(),
-                    label: "Mac".into(),
-                    on: true,
-                },
-                ChannelItem {
-                    id: "slack".into(),
-                    label: "Slack".into(),
-                    on: true,
-                },
-            ],
-            slack_connected: true,
-            slack_channel: Some("#claude-pings".into()),
-        },
+        signals: design_signals(),
         problems: Vec::new(),
     };
+    st.settings = design_settings();
+    st.settings_selected = st
+        .settings
+        .iter()
+        .position(|s| s.key == "notify_after")
+        .unwrap();
+    let (checked_at, checks) = design_doctor();
+    st.doctor_checked_at = Some(checked_at);
+    st.doctor_checks = checks;
+    st.data_stats = wk_tui::model::parse_data_stats(&serde_json::json!({
+        "folders": [
+            {"name": "sessions", "files": 8, "bytes": 4096},
+            {"name": "events", "files": 3, "bytes": 2048},
+            {"name": "logbook", "files": 46, "bytes": 24576},
+            {"name": "state", "files": 2, "bytes": 512},
+        ],
+        "total_bytes": 31232,
+    }));
+    // Counted from the logbook's day files, not sent by the agent.
+    st.data_stats.days_logged = 23;
     st.detail_history = vec![
         HistorySegmentItem {
             state: StateKind::Working,
@@ -270,6 +276,12 @@ fn design_state() -> AppState {
     });
     st.logbook_path = "~/.claude/watchkeeper/logbook/2026-12-04.md".into();
     st.logbook_entries = design_logbook();
+    st.today_entries = design_logbook();
+    // The agent's check: the selected entry can resume in a new tab.
+    st.apply_source(SourceEvent::NewTabCheck {
+        sid: st.logbook_entries[0].sid.clone(),
+        ok: true,
+    });
     // Entries per day, 21 Nov .. 4 Dec: the template's bar heights.
     let counts = [0, 0, 4, 6, 3, 7, 5, 0, 1, 6, 8, 5, 7, 6];
     st.logbook_range = counts
@@ -283,6 +295,102 @@ fn design_state() -> AppState {
         })
         .collect();
     st
+}
+
+/// `tui/06`'s signals in the snapshot's shape (§3), read by the TUI's parser.
+/// `sent` is oldest first, as the agent lists it.
+fn design_signals() -> SignalsItem {
+    let ping = |hh, mm, sid: &str, folder: &str, state: &str, wait: i64| {
+        serde_json::json!({"at": at(hh, mm), "sid": sid, "folder": folder, "state": state,
+            "wait": wait, "channels": ["desktop", "slack"], "answered_at": null,
+            "is_test": false})
+    };
+    let mut mobile = ping(
+        12,
+        31,
+        "91c00000-0000-4000-8000-000000000007",
+        "mobile",
+        "blocked",
+        600,
+    );
+    mobile["answered_at"] = at(12, 40).into();
+    wk_tui::model::parse_signals(&serde_json::json!({
+        "paused_until": null, "quiet_until": null, "sent_today": 7, "daily_max": 20,
+        "channels": [{"id": "desktop", "label": "Mac", "on": true},
+                     {"id": "slack", "label": "Slack", "on": true}],
+        "slack": {"mode": "webhook", "connected": true, "stored_in": "keychain",
+                  "channel_name": "#claude-pings"},
+        "last_test_at": at(9, 2),
+        "scheduled": [
+            {"at": at(14, 39), "sid": "b41a0000-0000-4000-8000-000000000001", "folder": "billing",
+             "kind": "ping", "level": 1, "minutes": 10, "why": "permission"},
+            {"at": at(14, 44), "sid": "e8120000-0000-4000-8000-000000000005",
+             "folder": "data-pipeline", "kind": "logbook", "level": 0, "minutes": 60, "why": "idle"},
+            {"at": at(14, 50), "sid": "7c2e91f0-4b1d-4e8a-9c3f-2d61b0a7e5c4", "folder": "docs",
+             "kind": "ping", "level": 2, "minutes": 30, "why": "question"},
+            {"at": at(15, 21), "sid": "0d9f0000-0000-4000-8000-000000000002", "folder": "infra",
+             "kind": "ping", "level": 3, "minutes": 90, "why": "blocked"},
+        ],
+        "sent": [
+            {"at": at(9, 2), "sid": null, "folder": null, "state": null, "wait": null,
+             "channels": ["desktop", "slack"], "answered_at": null, "is_test": true},
+            ping(11, 8, "c0de0000-0000-4000-8000-000000000008", "web-dashboard", "needs-you", 600),
+            ping(11, 28, "c0de0000-0000-4000-8000-000000000008", "web-dashboard", "needs-you", 1800),
+            mobile,
+            ping(14, 1, "0d9f0000-0000-4000-8000-000000000002", "infra", "blocked", 600),
+            ping(14, 21, "0d9f0000-0000-4000-8000-000000000002", "infra", "blocked", 1800),
+            ping(14, 30, "7c2e91f0-4b1d-4e8a-9c3f-2d61b0a7e5c4", "docs", "needs-you", 600),
+        ],
+        "quiet_catchup": [],
+    }))
+}
+
+/// `tui/07`'s 12 settings with the design's config, in `config_list`'s shape:
+/// default, group and description come from the registry, as the agent's.
+fn design_settings() -> Vec<wk_tui::model::SettingItem> {
+    let values = [
+        ("stale_minutes", "15"),
+        ("enforce_footer", "0"),
+        ("notify", "desktop,slack"),
+        ("notify_after", "10"),
+        ("notify_repeat", "30,90"),
+        ("notify_done", "0"),
+        ("notify_detail", "mission"),
+        ("notify_daily_max", "20"),
+        ("quiet_hours", "22-8"),
+        ("logbook_after", "60"),
+        ("logbook_days", "30"),
+        ("logbook_summary", "ai"),
+    ];
+    let settings: Vec<serde_json::Value> = values
+        .iter()
+        .map(|(key, value)| {
+            let st = wk_core::settings::find(key).unwrap();
+            serde_json::json!({"key": key, "value": value, "default": st.default,
+                "group": st.group, "description": wk_core::settings::describe(st, value),
+                "changed": *value != st.default})
+        })
+        .collect();
+    wk_tui::model::parse_config_list(&serde_json::json!({ "settings": settings }))
+}
+
+/// `tui/07`'s 7 checks in the `doctor` answer's shape.
+fn design_doctor() -> (i64, Vec<DoctorCheckItem>) {
+    let ok = |id: &str, title: &str, detail: &str| serde_json::json!({"id": id, "ok": true, "level": "ok", "title": title, "detail": detail});
+    wk_tui::model::parse_doctor(&serde_json::json!({
+        "checked_at": at(14, 31),
+        "checks": [
+            ok("claude", "Claude Code lists sessions", "claude agents"),
+            ok("jq", "jq", "/opt/homebrew/bin/jq"),
+            ok("plugin", "plugin watchkeeper 0.2.0", "6 hooks"),
+            ok("menu_bar", "menu bar", "SwiftBar is running"),
+            ok("desktop", "Mac notifications", "allowed"),
+            ok("slack", "Slack link", "in Keychain"),
+            {"id": "before_install", "ok": false, "level": "info",
+             "title": "2 sessions started before install",
+             "detail": "they show up fully after a restart, or resume them with claude -r"},
+        ],
+    }))
 }
 
 /// Today at `hh:mm` (the fixture clock is UTC, offset 0).
@@ -416,8 +524,11 @@ fn design_logbook() -> Vec<LogbookEntryItem> {
     api.summary_model = Some("Haiku".into());
     vec![
         api,
+        // The infra session ended at 11:10 and was resumed since: it is
+        // the live blocked infra session of `tui/01`, so the palette's
+        // "closed today" leaves it out, as `tui/04` does.
         entry(
-            "1f9d03ac-85b7-4a2e-9d14-6c0e3b8f7a52",
+            "0d9f0000-0000-4000-8000-000000000002",
             "infra",
             "terraform plan for staging",
             StateKind::Done,
@@ -521,39 +632,72 @@ fn goldens_match_all_screens_and_widths() {
     logbook.tab = Tab::Logbook;
     check_golden("05-logbook-164x34", &logbook, 164, 34);
 
+    let mut palette = design_state();
+    palette.mode = InputMode::Palette;
+    check_golden("04-palette-164x34", &palette, 164, 34);
+
+    let mut help = design_state();
+    help.mode = InputMode::Help;
+    check_golden("help-164x34", &help, 164, 34);
+    // M12: the screens M7 added, at the smallest compact size.
+    check_golden("help-80x24", &help, 80, 24);
+
+    let mut signals = design_state();
+    signals.tab = Tab::Signals;
+    check_golden("06-signals-164x34", &signals, 164, 34);
+    check_golden("06-signals-80x24", &signals, 80, 24);
+
+    let mut settings = design_state();
+    settings.tab = Tab::Settings;
+    settings.mode = InputMode::ValueEdit;
+    settings.edit_draft = "10".into();
+    check_golden("07-settings-164x34", &settings, 164, 34);
+    settings.mode = InputMode::Normal;
+    check_golden("07-settings-80x24", &settings, 80, 24);
+
     let empty = AppState::new(NOW, Some(0));
     check_golden("empty-164x34", &empty, 164, 34);
 }
 
 #[test]
 fn color_modes_respect_no_color_and_ansi256_tokens() {
+    let mut palette = design_state();
+    palette.mode = InputMode::Palette;
+    let mut signals = design_state();
+    signals.tab = Tab::Signals;
+    let mut settings = design_state();
+    settings.tab = Tab::Settings;
+    let mut help = design_state();
+    help.mode = InputMode::Help;
+
+    for st in [&design_state(), &palette, &signals, &settings, &help] {
+        // NoColor -> zero non-Reset colors anywhere in the buffer.
+        let nc_buf = render_to_buffer(st, 164, 34, ColorMode::NoColor);
+        for y in 0..nc_buf.area.height {
+            for x in 0..nc_buf.area.width {
+                let cell = nc_buf.cell((x, y)).unwrap();
+                assert_eq!(cell.fg, Color::Reset, "fg at ({x},{y})");
+                assert_eq!(cell.bg, Color::Reset, "bg at ({x},{y})");
+            }
+        }
+
+        // Ansi256 -> only Indexed or Reset (never Rgb).
+        let a_buf = render_to_buffer(st, 164, 34, ColorMode::Ansi256);
+        for y in 0..a_buf.area.height {
+            for x in 0..a_buf.area.width {
+                let cell = a_buf.cell((x, y)).unwrap();
+                assert!(
+                    !matches!(cell.fg, Color::Rgb(_, _, _)),
+                    "fg rgb at ({x},{y})"
+                );
+                assert!(
+                    !matches!(cell.bg, Color::Rgb(_, _, _)),
+                    "bg rgb at ({x},{y})"
+                );
+            }
+        }
+    }
     let st = design_state();
-
-    // NoColor -> zero non-Reset colors anywhere in the buffer.
-    let nc_buf = render_to_buffer(&st, 164, 34, ColorMode::NoColor);
-    for y in 0..nc_buf.area.height {
-        for x in 0..nc_buf.area.width {
-            let cell = nc_buf.cell((x, y)).unwrap();
-            assert_eq!(cell.fg, Color::Reset, "fg at ({x},{y})");
-            assert_eq!(cell.bg, Color::Reset, "bg at ({x},{y})");
-        }
-    }
-
-    // Ansi256 -> only Indexed or Reset (never Rgb), and distinct contrast tokens.
-    let a_buf = render_to_buffer(&st, 164, 34, ColorMode::Ansi256);
-    for y in 0..a_buf.area.height {
-        for x in 0..a_buf.area.width {
-            let cell = a_buf.cell((x, y)).unwrap();
-            assert!(
-                !matches!(cell.fg, Color::Rgb(_, _, _)),
-                "fg rgb at ({x},{y})"
-            );
-            assert!(
-                !matches!(cell.bg, Color::Rgb(_, _, _)),
-                "bg rgb at ({x},{y})"
-            );
-        }
-    }
     assert_ne!(
         tokens::color::BACKGROUND.ansi256,
         tokens::color::TAB_BAR.ansi256
@@ -657,7 +801,8 @@ fn live_source_falls_back_to_files() {
     )
     .unwrap();
 
-    // No agent running: LiveSource loads the session straight from the files.
+    // No agent running: LiveSource loads the session straight from the files
+    // and runs the actions on them.
     let (tx, rx) = mpsc::channel();
     let live = LiveSource::start(wk.clone(), tx.clone());
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -676,6 +821,48 @@ fn live_source_falls_back_to_files() {
         s.last_reply.as_deref(),
         Some("Planted reply from the temp transcript?")
     );
+    live.send(SourceCmd::ToggleMute {
+        sid: "s-live".into(),
+        on: true,
+    });
+    live.send(SourceCmd::TogglePause { pause: true });
+    live.send(SourceCmd::ConfigSet {
+        key: "notify_after".into(),
+        value: "15".into(),
+    });
+    let mut muted = false;
+    let mut paused = false;
+    let mut saved_15 = false;
+    let act_wait = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < act_wait && !(muted && paused && saved_15) {
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(SourceEvent::Snapshot(data)) => {
+                muted |= data.sessions.iter().any(|s| s.sid == "s-live" && s.muted);
+                paused |= data.signals.paused_until.is_some();
+            }
+            Ok(SourceEvent::Settings(list)) => {
+                saved_15 |= list
+                    .iter()
+                    .any(|s| s.key == "notify_after" && s.value == "15");
+            }
+            _ => {}
+        }
+    }
+    assert!(
+        muted && paused && saved_15,
+        "offline LiveSource actions must update files & snapshot (muted={muted}, paused={paused}, saved_15={saved_15})"
+    );
+    assert_eq!(
+        load_settings_from_files(&wk)
+            .into_iter()
+            .find(|s| s.key == "notify_after")
+            .unwrap()
+            .value,
+        "15"
+    );
+    live.send(SourceCmd::ConfigReset {
+        key: "notify_after".into(),
+    });
     drop(live);
 
     // The Watch preview reads only the last reply: its time and footer.
@@ -926,8 +1113,11 @@ fn compact_screen_follows_the_template() {
     assert_eq!(lines[last + 1], "");
     assert!(lines[last + 2].starts_with("─ docs ───"), "{text}");
     assert!(lines[last + 3].starts_with("Should I mark the old ones deprecated"));
-    // Before M7 only open and quit work, so only they get a chip.
-    assert_eq!(lines[23], " o  open   q  quit");
+    // tui/08's chips, less `r reply` (M9).
+    assert_eq!(
+        lines[23],
+        " ↵  jump   o  open   n  next   :  cmds   q  quit"
+    );
 }
 
 fn session_state() -> AppState {
@@ -1054,8 +1244,11 @@ fn session_screen_fits_80_columns() {
     assert!(text.contains("┌ session"), "{text}");
     assert!(!text.contains("/Users/"), "full path on screen:\n{text}");
     // Too short for all four boxes: pick it up later wins over state history.
+    // Its commands, wrapped into the 10 columns left beside the copy keys,
+    // don't fit, so the labels show with their copy keys.
     assert!(text.contains("┌ pick it up later"), "{text}");
-    assert!(text.contains("resume   cd ~/code/docs"), "{text}");
+    assert!(text.contains("│ attach            a copy │"), "{text}");
+    assert!(text.contains("│ resume            y copy │"), "{text}");
     assert!(!text.contains("state history"), "{text}");
     // Values that don't fit end in …, never cut silently.
     let (_, started, _) = line_with(&text, "started   ");
@@ -1113,21 +1306,33 @@ fn assert_whole_commands_or_none(text: &str) {
         let s: String = r.iter().skip(a).take(b.saturating_sub(a)).collect();
         s.trim_end().trim_end_matches('│').trim().to_string()
     };
-    for (label, whole) in [
-        ("attach   ", "claude attach 7c2e"),
-        ("resume   ", "cd ~/code/docs && claude -r 7c2e91f0…"),
+    for (label, whole, key) in [
+        ("attach   ", "claude attach 7c2e", "a copy"),
+        (
+            "resume   ",
+            "cd ~/code/docs && claude -r 7c2e91f0…",
+            "y copy",
+        ),
     ] {
-        let want: Vec<char> = label.chars().collect();
+        // Inside the sidebar box: its edge and one column of padding.
+        let want: Vec<char> = format!("│ {label}").chars().collect();
         let found = rows.iter().enumerate().find_map(|(y, r)| {
             (0..r.len())
                 .find(|&x| r[x..].starts_with(&want))
-                .map(|x| (y, x))
+                .map(|x| (y, x + 2))
         });
         let Some((y, col)) = found else { continue };
-        let start = col + want.len();
+        let start = col + want.len() - 2;
+        // The copy key ends the first row, at the box's right edge.
+        let first = cut(&rows[y], start, usize::MAX);
+        let first = first
+            .strip_suffix(key)
+            .unwrap_or_else(|| panic!("{label}: no `{key}` at the end of {first:?}\n{text}"))
+            .trim()
+            .to_string();
         // The value's rows: the label row, then rows with a blank label
         // column and something in the value column.
-        let mut parts = vec![cut(&rows[y], start, usize::MAX)];
+        let mut parts = vec![first];
         for r in &rows[y + 1..] {
             let blank_label = cut(r, col, start).is_empty();
             let value = cut(r, start, usize::MAX);
@@ -1149,8 +1354,11 @@ fn assert_whole_commands_or_none(text: &str) {
 fn pickup_commands_show_whole_or_not_at_all() {
     let st = session_state();
     let text = screen_text(&st, 80, 24);
-    assert!(text.contains("7c2e91f0…"), "{text}");
     assert!(text.contains("┌ pick it up later"), "{text}");
+    assert_whole_commands_or_none(&text);
+    // Wrapped under its label, beside the copy key.
+    let text = screen_text(&st, 100, 34);
+    assert!(text.contains("7c2e91f0…"), "{text}");
     assert_whole_commands_or_none(&text);
     for (w, h) in [(80, 16), (80, 12), (100, 20), (164, 34), (164, 20)] {
         assert_whole_commands_or_none(&screen_text(&st, w, h));
@@ -1209,17 +1417,18 @@ fn logbook_screen_follows_the_template() {
     let text = screen_text(&st, 164, 34);
     let lines: Vec<&str> = text.lines().collect();
 
-    // Day bar: 3ch apart; before M7 the search hint stays hidden.
+    // Day bar: 3ch apart; the search hint with the configured days.
     assert!(
         lines[1].starts_with("  ◀ Thu 3 Dec   Fri 4 Dec · today   ▶"),
         "{text}"
     );
     assert!(
-        lines[1].ends_with("   ~/.claude/watchkeeper/logbook/2026-12-04.md"),
+        lines[1].ends_with(
+            "/ search the last 30 days   ·   ~/.claude/watchkeeper/logbook/2026-12-04.md"
+        ),
         "{text}"
     );
     assert_eq!(lines[1].chars().count(), 162);
-    assert!(!text.contains("search the last"), "{text}");
     assert_eq!(lines[2], "");
 
     // One sparkline row over the day numbers, 4ch a day from column 17.
@@ -1270,7 +1479,17 @@ fn logbook_screen_follows_the_template() {
     ] {
         assert_eq!(col_on_row(&text, y, label), Some(col), "{label}\n{text}");
     }
-    assert!(lines[21].trim_start().starts_with('└'), "{text}");
+    // A blank row, then the entry's chips.
+    assert_eq!(lines[21].trim_matches(|c| c == ' ' || c == '│'), "");
+    assert_eq!(
+        col_on_row(
+            &text,
+            22,
+            " ↵  resume in a new tab   y  copy resume command   o  open 2026-12-04.md"
+        ),
+        Some(4)
+    );
+    assert!(lines[23].trim_start().starts_with('└'), "{text}");
 
     assert_eq!(
         col_on_row(
@@ -1389,8 +1608,8 @@ fn a_footer_from_an_older_reply_is_not_shown() {
 }
 
 #[test]
-fn key_bars_carry_only_the_designs_words() {
-    // Each template's key bar, less the keys that don't work before M7.
+fn key_bars_carry_the_designs_words() {
+    // Each template's key bar, less what waits for M9 (`r reply`, `↵ send reply`).
     let last = |st: &AppState| {
         screen_text(st, 164, 34)
             .lines()
@@ -1401,15 +1620,338 @@ fn key_bars_carry_only_the_designs_words() {
     let watch = design_state();
     assert_eq!(
         last(&watch),
-        "  ↑↓  move   o  open   /  filter   g  group   q  quit"
+        "  ↑↓  move   ↵  jump   o  open   n  next waiting   /  filter   g  group   \
+         p  pause pings   :  commands   ?  help   q  quit"
     );
     assert_eq!(
         last(&session_state()),
-        "  esc  back   ↑↓  scroll   l  logbook"
+        "  esc  back   ↑↓  scroll   ^j  jump to terminal   a  copy attach   y  copy resume   \
+         m  mute pings   l  logbook"
     );
     let mut logbook = design_state();
     logbook.tab = Tab::Logbook;
-    assert_eq!(last(&logbook), "  ←→  day   ↑↓  entry   q  quit");
+    assert_eq!(
+        last(&logbook),
+        "  ←→  day   ↑↓  entry   ↵  resume   y  copy resume   o  open file   /  search   \
+         :  commands   q  quit"
+    );
+    let mut signals = design_state();
+    signals.tab = Tab::Signals;
+    assert_eq!(
+        last(&signals),
+        "  tab  next box   space  toggle   p  pause 1h   t  test   d  ping when done   \
+         s  Slack setup   4  all settings   q  quit"
+    );
+    let mut settings = design_state();
+    settings.tab = Tab::Settings;
+    assert_eq!(
+        last(&settings),
+        "  ↑↓  setting   ↵  edit / save   esc  cancel   d  default   o  open file   \
+         r  recheck   q  quit"
+    );
+    let mut palette = design_state();
+    palette.mode = InputMode::Palette;
+    assert_eq!(
+        last(&palette),
+        "  type  filter by folder, mission or action   ↑↓  choose   ↵  run   esc  close"
+    );
+}
+
+/// I5: while pings are paused, `p` resumes them, and every bar says so.
+#[test]
+fn paused_bars_say_p_resumes() {
+    let last = |st: &AppState, w: u16, h: u16| {
+        screen_text(st, w, h)
+            .lines()
+            .nth(usize::from(h) - 1)
+            .unwrap()
+            .to_string()
+    };
+    let mut watch = design_state();
+    watch.data.signals.paused_until = Some(NOW + 58 * 60);
+    let mut signals = watch.clone();
+    signals.tab = Tab::Signals;
+    for (st, w, h) in [(&watch, 164, 34), (&signals, 164, 34), (&signals, 100, 30)] {
+        let bar = last(st, w, h);
+        assert!(bar.contains("p  resume"), "{w}x{h}: {bar}");
+        assert!(!bar.contains("pause"), "{w}x{h}: {bar}");
+    }
+    assert!(last(&watch, 164, 34).contains("p  resume pings"));
+}
+
+/// I2 (rule 3): with the agent down, no `r` (doctor) and no `t` (test)
+/// control shows anywhere on 06 and 07, full or compact; the doctor box says
+/// the agent is stopped and where the checks run instead.
+#[test]
+fn agent_down_hides_r_and_t() {
+    let mut st = design_state();
+    st.connected = false;
+    for (w, h) in [(164, 34), (100, 30)] {
+        let mut settings = st.clone();
+        settings.tab = Tab::Settings;
+        let text = screen_text(&settings, w, h);
+        for gone in ["r  recheck", "r again", "run checks again", "Press r"] {
+            assert!(!text.contains(gone), "{w}x{h} shows {gone:?}:\n{text}");
+        }
+        assert!(
+            text.contains("agent is not running") && text.contains("watchkeeper doctor runs"),
+            "{w}x{h}:\n{text}"
+        );
+        let mut signals = st.clone();
+        signals.tab = Tab::Signals;
+        signals.data.signals.last_test_at = None;
+        let text = screen_text(&signals, w, h);
+        for gone in ["t  test", "send a test"] {
+            assert!(!text.contains(gone), "{w}x{h} shows {gone:?}:\n{text}");
+        }
+    }
+    // Up, but no channel on: still nothing to test.
+    let mut off = design_state();
+    off.tab = Tab::Signals;
+    off.data.signals.last_test_at = None;
+    for c in &mut off.data.signals.channels {
+        c.on = false;
+    }
+    let text = screen_text(&off, 164, 34);
+    assert!(
+        !text.contains("send a test") && !text.contains("t  test"),
+        "{text}"
+    );
+    // Up with a channel on: both show.
+    let mut on = design_state();
+    on.tab = Tab::Signals;
+    on.data.signals.last_test_at = None;
+    let text = screen_text(&on, 164, 34);
+    assert!(
+        text.contains("t  send a test") && text.contains("t  test"),
+        "{text}"
+    );
+}
+
+/// M7 (rule 3): no config file yet, so nothing to open.
+#[test]
+fn settings_hide_o_without_a_config_file() {
+    let mut st = design_state();
+    st.tab = Tab::Settings;
+    st.config_exists = false;
+    for (w, h) in [(164, 34), (100, 30)] {
+        let text = screen_text(&st, w, h);
+        assert!(
+            !text.contains("o  open file") && !text.contains("open the config file"),
+            "{w}x{h}:\n{text}"
+        );
+    }
+}
+
+/// M14: the channel rows follow the agent's order (↑↓ and space use it).
+#[test]
+fn channel_rows_follow_the_agents_order() {
+    let mut st = design_state();
+    st.tab = Tab::Signals;
+    st.data.signals.channels.reverse();
+    let text = screen_text(&st, 164, 34);
+    let row = |name: &str| {
+        text.lines()
+            .position(|l| l.contains(&format!("]  {name}")))
+            .unwrap()
+    };
+    assert!(row("Slack") < row("Mac"), "{text}");
+}
+
+/// I3 (rule 3): without the agent's yes for this entry, no `↵ resume in a
+/// new tab` (chip or bar); `y` stays.
+#[test]
+fn new_tab_shows_only_where_the_check_said_yes() {
+    let mut st = design_state();
+    st.tab = Tab::Logbook;
+    let sid = st.logbook_entries[0].sid.clone();
+    st.apply_source(SourceEvent::NewTabCheck { sid, ok: false });
+    for (w, h) in [(164, 34), (100, 30)] {
+        let text = screen_text(&st, w, h);
+        assert!(!text.contains("resume in a new tab"), "{w}x{h}:\n{text}");
+        assert!(!text.contains("↵  resume"), "{w}x{h}:\n{text}");
+        assert!(text.contains("y  copy resume"), "{w}x{h}:\n{text}");
+    }
+}
+
+/// I6: below 80 columns no overlay is drawn (no key there works one), so
+/// the screen stays the list the bar's keys act on.
+#[test]
+fn narrow_draws_no_overlay() {
+    for mode in [InputMode::Palette, InputMode::Help] {
+        let mut st = design_state();
+        st.mode = mode;
+        let text = screen_text(&st, 60, 18);
+        assert_eq!(text, screen_text(&design_state(), 60, 18), "{mode:?}");
+    }
+}
+
+/// I10: the data box counts the days the logbook holds, not its files
+/// (each day has a markdown file and one JSON file per session).
+#[test]
+fn the_logbook_row_counts_days() {
+    let mut st = design_state();
+    st.tab = Tab::Settings;
+    // The logbook folder's files (by name: the fixture's order may change).
+    st.data_stats
+        .folders
+        .iter_mut()
+        .find(|f| f.name == "logbook")
+        .unwrap()
+        .files = 99;
+    st.data_stats.days_logged = 23;
+    let text = buffer_to_string(&render_to_buffer(&st, 164, 34, ColorMode::NoColor));
+    assert!(text.contains("23 days"), "{text}");
+    assert!(!text.contains("99 days"), "{text}");
+}
+
+/// I12: where the Slack link is kept comes from the agent's
+/// `slack.stored_in`, not from the OS.
+#[test]
+fn slack_link_words_follow_stored_in() {
+    let cases = [
+        (Some("keychain"), Some("link kept in Keychain")),
+        (Some("file"), Some("link kept in a secret file")),
+        (None, None),
+    ];
+    for (stored, words) in cases {
+        let mut st = design_state();
+        st.tab = Tab::Signals;
+        st.is_mac = true;
+        st.data.signals.slack_stored_in = stored.map(String::from);
+        let text = buffer_to_string(&render_to_buffer(&st, 164, 34, ColorMode::NoColor));
+        match words {
+            Some(w) => assert!(text.contains(w), "{stored:?}:\n{text}"),
+            None => assert!(!text.contains("link kept"), "{stored:?}:\n{text}"),
+        }
+        if stored != Some("keychain") {
+            assert!(!text.contains("Keychain"), "{stored:?}:\n{text}");
+        }
+    }
+}
+
+/// I11: `quiet_hours` reads through `settings::parse_quiet`, so the spec's
+/// `22:00-08:00` form shows like `22-8`.
+#[test]
+fn quiet_hours_read_both_forms() {
+    for v in ["22-8", "22:00-08:00"] {
+        let mut st = design_state();
+        st.tab = Tab::Signals;
+        let mut list = st.settings.clone();
+        list.iter_mut()
+            .find(|s| s.key == "quiet_hours")
+            .unwrap()
+            .value = v.into();
+        st.apply_source(SourceEvent::Settings(list));
+        let text = buffer_to_string(&render_to_buffer(&st, 164, 34, ColorMode::NoColor));
+        assert!(text.contains("quiet hours   22:00 → 08:00"), "{v}:\n{text}");
+    }
+}
+
+/// Rule 3: a key that can't work for this session right now isn't shown.
+#[test]
+fn keys_that_cannot_work_are_not_shown() {
+    let mut st = design_state();
+    for s in &mut st.data.sessions {
+        s.jump = None;
+    }
+    st.data.sessions[0].attach_cmd = None;
+    let watch = screen_text(&st, 164, 34);
+    let bar = watch.lines().nth(33).unwrap();
+    assert!(
+        !bar.contains("jump") && !bar.contains("next waiting"),
+        "{bar}"
+    );
+    assert!(
+        watch.contains(" o  open session   y  copy resume command   m  mute pings"),
+        "{watch}"
+    );
+    assert!(
+        !watch.contains("jump to terminal") && !watch.contains("copy attach"),
+        "{watch}"
+    );
+    let compact = screen_text(&st, 80, 24);
+    assert_eq!(
+        compact.lines().nth(23).unwrap(),
+        " o  open   :  cmds   q  quit"
+    );
+    // Below 80 columns there is no session screen to open, so `o` stays
+    // hidden; `↵` shows only when the selected session can jump.
+    let narrow = screen_text(&st, 60, 18);
+    assert_eq!(narrow.lines().nth(17).unwrap().trim_end(), "  q  quit");
+    let narrow = screen_text(&design_state(), 60, 18);
+    assert_eq!(
+        narrow.lines().nth(17).unwrap().trim_end(),
+        "  ↵  jump   q  quit"
+    );
+    // The narrow screen always draws the Watch list, so `↵ jump` shows only
+    // when `↵` would jump: not on another tab, not with a session open.
+    for tab in [Tab::Logbook, Tab::Signals, Tab::Settings] {
+        let mut other = design_state();
+        other.tab = tab;
+        let bar = screen_text(&other, 60, 18);
+        assert_eq!(
+            bar.lines().nth(17).unwrap().trim_end(),
+            "  q  quit",
+            "{tab:?}"
+        );
+    }
+    let mut open = design_state();
+    open.open_sid = Some(open.data.sessions[0].sid.clone());
+    let bar = screen_text(&open, 60, 18);
+    assert_eq!(bar.lines().nth(17).unwrap().trim_end(), "  q  quit");
+
+    st.open_sid = Some(st.data.sessions[0].sid.clone());
+    st.detail_sid = st.data.sessions[0].sid.clone();
+    let session = screen_text(&st, 164, 34);
+    assert!(
+        !session.contains("^j") && !session.contains("a copy"),
+        "{session}"
+    );
+    assert!(session.contains("y copy"), "{session}");
+
+    let mut logbook = design_state();
+    logbook.tab = Tab::Logbook;
+    logbook.connected = false;
+    let text = screen_text(&logbook, 164, 34);
+    assert!(!text.contains("resume in a new tab"), "{text}");
+    assert!(!text.lines().nth(33).unwrap().contains("↵"), "{text}");
+    assert!(
+        text.contains(" y  copy resume command   o  open 2026-12-04.md"),
+        "{text}"
+    );
+}
+
+/// The copy keys copy the whole command (full path, whole session id),
+/// never the shortened form the screen shows.
+#[test]
+fn copy_keys_copy_the_full_command() {
+    let mut st = session_state();
+    let s = st.data.sessions[0].clone();
+    let text = screen_text(&st, 164, 34);
+    assert!(
+        text.contains("cd ~/code/docs && claude -r 7c2e91f0…"),
+        "{text}"
+    );
+    let copied = |acts: Vec<Action>| match acts.as_slice() {
+        [Action::Copy { text, .. }] => text.clone(),
+        other => panic!("not a copy: {other:?}"),
+    };
+    let resume = copied(st.handle_key(KeyEvent::from(KeyCode::Char('y'))));
+    assert_eq!(resume, s.resume_cmd);
+    assert!(resume.contains("/Users/you/code/docs"), "{resume}");
+    assert!(resume.contains(&s.sid), "{resume}");
+    assert!(!resume.contains('…') && !resume.contains('~'), "{resume}");
+    let attach = copied(st.handle_key(KeyEvent::from(KeyCode::Char('a'))));
+    assert_eq!(attach, "claude attach 7c2e");
+
+    // A command too long for an 80-column screen is still copied whole.
+    let long = format!("claude attach {}-0000-4000-8000-000000000000", s.sid);
+    st.data.sessions[0].attach_cmd = Some(long.clone());
+    let small = screen_text(&st, 80, 24);
+    assert!(!small.contains(&long), "{small}");
+    let attach = copied(st.handle_key(KeyEvent::from(KeyCode::Char('a'))));
+    assert_eq!(attach, long);
 }
 
 #[test]
@@ -1421,4 +1963,716 @@ fn logbook_resume_shows_the_short_session_id() {
         text.contains("resume  cd ~/code/api && claude -r 6f1c2a9e…  "),
         "{text}"
     );
+}
+
+#[test]
+fn palette_follows_the_design_grid() {
+    use ratatui::style::Modifier;
+    let mut st = design_state();
+    st.mode = InputMode::Palette;
+    let buf = render_to_buffer(&st, 164, 34, ColorMode::TrueColor);
+    let sym = |x: u16, y: u16| buf.cell((x, y)).unwrap().symbol().to_string();
+    let cell = |x: u16, y: u16| buf.cell((x, y)).unwrap().clone();
+
+    // The box is 102 wide, starts under the stats row and is as tall as its rows.
+    let (px, py) = find_cell(&buf, "type a command or a session");
+    let left = px - 5;
+    assert_eq!((left, py - 1), (31, 2));
+    assert_eq!(sym(left, py - 1), "┌");
+    assert_eq!(sym(left + 101, py - 1), "┐");
+    assert_eq!(sym(left + 4, py), "▌");
+    assert_eq!(cell(left + 4, py).fg, design_rgb("accent"));
+    let (_, last) = find_cell(&buf, "fix flaky test");
+    assert_eq!(sym(left, last + 1), "└", "the box ends under its last row");
+
+    // Sessions: 2ch mark, 2ch state, 14ch folder, mission, 6ch age, 2ch ↵.
+    let (mx, y) = find_cell(&buf, "update API reference");
+    assert_eq!(mx - left, 23);
+    assert_eq!(sym(left + 2, y), "▶");
+    assert_eq!(sym(left + 5, y), "▲");
+    assert_eq!(sym(left + 8, y), "d");
+    assert!(cell(left + 8, y).modifier.contains(Modifier::BOLD));
+    assert_eq!(sym(left + 91, y), "1");
+    assert_eq!(cell(left + 91, y).fg, design_rgb("text_muted"));
+    assert_eq!(sym(left + 98, y), "↵");
+    assert_eq!(cell(left + 98, y).fg, design_rgb("accent"));
+    assert_eq!(cell(left + 23, y).fg, design_rgb("text"));
+
+    let (bx, by) = find_cell(&buf, "billing");
+    assert_eq!((bx - left, by), (8, y + 1));
+    assert!(!cell(bx, by).modifier.contains(Modifier::BOLD));
+    assert_eq!(sym(left + 98, by), " ", "↵ only on the selected row");
+    assert_eq!(fg_at(&buf, "permission?"), design_rgb("needs_you"));
+    let (_, iy) = find_cell(&buf, "nightly backup job");
+    assert_eq!(sym(left + 91, iy), "~");
+    assert_eq!(cell(left + 91, iy).fg, design_rgb("stale"));
+    assert_eq!(fg_at(&buf, "··· 4 more sessions"), design_rgb("text_faint"));
+
+    // Actions: 2ch, the label with a dim suffix, the key right-aligned in 6ch.
+    let (ax, ay) = find_cell(&buf, "Pause pings for 1 hour");
+    assert_eq!(ax - left, 5);
+    assert_eq!(sym(left + 99, ay), "p");
+    assert_eq!(cell(left + 99, ay).fg, design_rgb("text_muted"));
+    assert_eq!(fg_at(&buf, "· infra"), design_rgb("text_dim"));
+    assert_eq!(fg_at(&buf, "Jump to the session"), design_rgb("text"));
+
+    // Closed today: 2ch, 14ch folder, mission, 15ch times right-aligned, dim.
+    let (cx, cy) = find_cell(&buf, "fix flaky test");
+    assert_eq!(cx - left, 20);
+    assert_eq!(sym(left + 5, cy), "a");
+    let (tx, ty) = find_cell(&buf, "09:05 → 10:40");
+    assert_eq!((tx - left, ty), (87, cy));
+    assert_eq!(fg_at(&buf, "09:05 → 10:40"), design_rgb("text_dim"));
+}
+
+/// I4: the search hint, the results and Help use the configured days.
+#[test]
+fn logbook_search_uses_the_configured_days() {
+    let mut st = design_state();
+    st.tab = Tab::Logbook;
+    st.logbook_days = 14;
+    let text = screen_text(&st, 164, 34);
+    assert!(
+        text.contains("/ search the last 14 days   ·   ~/"),
+        "{text}"
+    );
+
+    st.mode = InputMode::Help;
+    let text = screen_text(&st, 164, 34);
+    assert!(text.contains("search the last 14 days"), "{text}");
+    assert!(!text.contains("logbook_days"), "{text}");
+
+    st.mode = InputMode::Normal;
+    st.logbook_filter = "nothing like it".into();
+    st.apply_source(SourceEvent::LogbookFound {
+        q: "nothing like it".into(),
+        entries: vec![],
+    });
+    let text = screen_text(&st, 164, 34);
+    assert!(text.contains("/nothing like it   ·   ~/"), "{text}");
+    assert!(text.contains("Nothing found in the last 14 days"), "{text}");
+    assert!(!text.contains("open 2026-12-04.md"), "{text}");
+    let text = screen_text(&st, 100, 30);
+    assert!(text.contains(" /nothing like it · 0 entries"), "{text}");
+    assert!(text.contains("Nothing found in the last 14 days"), "{text}");
+}
+
+/// Without colour the selected palette row is reversed across the whole box.
+#[test]
+fn no_color_palette_selection_spans_the_row() {
+    use ratatui::style::Modifier;
+    let mut st = design_state();
+    st.mode = InputMode::Palette;
+    let buf = render_to_buffer(&st, 164, 34, ColorMode::NoColor);
+    let (mx, y) = find_cell(&buf, "update API reference");
+    let left = mx - 23;
+    for x in left + 1..left + 101 {
+        let c = buf.cell((x, y)).unwrap();
+        assert!(
+            c.modifier.contains(Modifier::REVERSED),
+            "column {}",
+            x - left
+        );
+    }
+}
+
+/// I4: a search lists entries from other days; each row and the detail say
+/// which day.
+#[test]
+fn search_results_say_their_day() {
+    let mut st = design_state();
+    st.tab = Tab::Logbook;
+    st.logbook_filter = "flaky".into();
+    let mut old = design_logbook().remove(0);
+    old.started_at = old.started_at.map(|t| t - 86_400);
+    old.ended_at -= 86_400;
+    st.apply_source(SourceEvent::LogbookFound {
+        q: "flaky".into(),
+        entries: vec![old],
+    });
+    let text = screen_text(&st, 164, 34);
+    assert!(text.contains("3 Dec 09:05"), "{text}");
+    assert!(
+        text.contains("## Thu 3 Dec · 09:05 → 10:40 · api"),
+        "{text}"
+    );
+}
+
+/// I8: scheduled rows say what the design says, from the agent's codes, on
+/// the 6/14/16/1fr grid; sent rows are newest first on 6/14/1fr/10ch.
+/// Durations follow rule 10 (`wk_core::fmt::age`): `1h 30m`, `idle 1h`.
+#[test]
+fn signals_rows_use_the_designs_words() {
+    let mut st = design_state();
+    st.tab = Tab::Signals;
+    let buf = render_to_buffer(&st, 164, 34, ColorMode::TrueColor);
+    let text = buffer_to_string(&buf);
+    let row = |time: &str| -> String {
+        let (x, y) = find_cell(&buf, time);
+        (x..buf.area.width)
+            .map(|c| buf.cell((c, y)).unwrap().symbol().to_string())
+            .collect::<String>()
+    };
+    for (time, folder, kind, why) in [
+        ("14:39", "billing", "first ping", "permission prompt"),
+        ("14:44", "data-pipeline", "logbook entry", "idle 1h"),
+        ("14:50", "docs", "reminder", "30m"),
+        ("15:21", "infra", "reminder", "1h 30m"),
+    ] {
+        let r = row(time);
+        let want = format!("{time:<6} {folder:<14} {kind:<16} {why}");
+        assert!(r.starts_with(&want), "{r:?}\n{text}");
+    }
+    for raw in ["permission  ", "question", " idle  ", "90m", "60m"] {
+        assert!(!text.contains(raw), "raw why {raw:?}:\n{text}");
+    }
+    assert_eq!(fg_at(&buf, "14:39"), design_rgb("accent"));
+    assert_eq!(fg_at(&buf, "14:44"), design_rgb("text_muted"));
+    assert_eq!(fg_at(&buf, "permission prompt"), design_rgb("text_dim"));
+
+    let (_, newest) = find_cell(&buf, "14:30  docs");
+    let (_, oldest) = find_cell(&buf, "09:02  test");
+    assert!(newest < oldest, "{text}");
+    let r = row("12:31");
+    assert!(
+        r.starts_with("12:31  mobile         blocked, waiting 10m ✓ answered 12:40"),
+        "{r:?}"
+    );
+    assert_eq!(fg_at(&buf, "✓ answered 12:40"), design_rgb("done"));
+    assert_eq!(fg_at(&buf, "14:30  docs"), design_rgb("text_dim"));
+    assert_eq!(fg_at(&buf, "test notification"), design_rgb("text_muted"));
+}
+
+/// I8: a code the TUI doesn't know shows nothing, never the code.
+#[test]
+fn an_unknown_why_shows_nothing() {
+    let mut st = design_state();
+    st.tab = Tab::Signals;
+    st.data.signals.scheduled[0].why = "brand_new_reason".into();
+    let text = screen_text(&st, 164, 34);
+    assert!(!text.contains("brand_new_reason"), "{text}");
+    assert!(text.contains("billing        first ping"), "{text}");
+}
+
+/// Settings in `config_list`'s shape: the registry, with `values` set.
+fn settings_with(values: &[(&str, &str)]) -> Vec<wk_tui::model::SettingItem> {
+    let settings: Vec<serde_json::Value> = wk_core::settings::ALL
+        .iter()
+        .map(|st| {
+            let value = values
+                .iter()
+                .find(|(k, _)| *k == st.key)
+                .map_or(st.default, |(_, v)| *v);
+            serde_json::json!({"key": st.key, "value": value, "default": st.default,
+                "group": st.group, "description": wk_core::settings::describe(st, value),
+                "changed": value != st.default})
+        })
+        .collect();
+    wk_tui::model::parse_config_list(&serde_json::json!({ "settings": settings }))
+}
+
+/// I1 (RF-9): with no session waiting, the preview uses neutral words; the
+/// track shows exactly the configured steps; nothing from the design's
+/// sample data is drawn.
+#[test]
+fn signals_draw_no_sample_data() {
+    let mut st = AppState::new(NOW, Some(0));
+    st.tab = Tab::Signals;
+    st.connected = true;
+    st.apply_source(SourceEvent::Settings(settings_with(&[
+        ("notify_after", "5"),
+        ("notify_repeat", "20"),
+    ])));
+    let text = screen_text(&st, 164, 34);
+    assert!(
+        text.contains("project · what the session is for — needs you, waiting 5m"),
+        "{text}"
+    );
+    assert!(text.contains("Next: what comes next"), "{text}");
+    for sample in [
+        "docs",
+        "update API reference",
+        "approve the new endpoint table",
+        "10m",
+        "30m",
+        "90m",
+        "1h 30m",
+        "needs-you",
+    ] {
+        assert!(!text.contains(sample), "{sample:?} on screen:\n{text}");
+    }
+    let track = text.lines().find(|l| l.contains('├')).unwrap();
+    assert_eq!(track.matches('●').count(), 2, "{text}");
+    let mins = text.lines().find(|l| l.contains("5m ")).unwrap();
+    assert!(mins.contains("20m"), "{text}");
+}
+
+/// I1: the preview is the composer's words for the waiting session, with
+/// notify_detail, and never an entity.
+#[test]
+fn slack_preview_follows_the_composer() {
+    let mut st = design_state();
+    st.tab = Tab::Signals;
+    let text = screen_text(&st, 164, 34);
+    assert!(
+        text.contains("docs · update API reference — needs you, waiting 10m"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Next: approve the new endpoint table"),
+        "{text}"
+    );
+
+    st.data.sessions[0].mission = "fix <auth> & tests".into();
+    let text = screen_text(&st, 164, 34);
+    assert!(
+        text.contains("docs · fix <auth> & tests — needs you"),
+        "{text}"
+    );
+
+    st.apply_source(SourceEvent::Settings(settings_with(&[(
+        "notify_detail",
+        "minimal",
+    )])));
+    let text = screen_text(&st, 164, 34);
+    assert!(text.contains(" docs — needs you, waiting 10m"), "{text}");
+    assert!(!text.contains("Next: approve"), "{text}");
+}
+
+/// M9: an entry without a start time shows only its end, never `??:??`.
+#[test]
+fn a_logbook_entry_without_a_start_invents_none() {
+    let mut st = design_state();
+    st.tab = Tab::Logbook;
+    st.logbook_entries[0].started_at = None;
+    let text = screen_text(&st, 164, 34);
+    assert!(!text.contains("??"), "{text}");
+    assert!(text.contains("## → 10:40 · api"), "{text}");
+}
+
+/// M13: Signals' strip says what holds pings back in the Mac app's words
+/// (m5), in its order: agent down, then paused, daily limit, quiet.
+#[test]
+fn signal_strips_use_the_mac_words() {
+    let strip = |st: &AppState| -> String {
+        let text = screen_text(st, 164, 34);
+        text.lines().nth(1).unwrap().to_string()
+    };
+    let mut base = design_state();
+    base.tab = Tab::Signals;
+    assert!(
+        strip(&base).contains("● on · pings go out when"),
+        "{}",
+        strip(&base)
+    );
+
+    let mut paused = base.clone();
+    paused.data.signals.paused_until = Some(NOW + 58 * 60);
+    let s = strip(&paused);
+    assert!(
+        s.contains("Paused until 15:30 · No pings for the next 58m"),
+        "{s}"
+    );
+    assert!(!s.contains("pings go out"), "{s}");
+
+    let mut limit = base.clone();
+    limit.data.signals.sent_today = 20;
+    let s = strip(&limit);
+    assert!(
+        s.contains(
+            "Daily limit reached · Pings start again tomorrow. Raise the limit in Settings."
+        ),
+        "{s}"
+    );
+
+    let mut quiet = base.clone();
+    quiet.data.signals.quiet_until = Some(at(15, 0));
+    quiet.data.signals.quiet_catchup = vec![wk_tui::model::CatchupItem {
+        at: at(15, 0),
+        sid: "7c2e91f0-4b1d-4e8a-9c3f-2d61b0a7e5c4".into(),
+        folder: "docs".into(),
+    }];
+    let s = strip(&quiet);
+    assert!(
+        s.contains(
+            "Quiet until 15:00 · docs will get one message at 15:00 if it is still waiting."
+        ),
+        "{s}"
+    );
+
+    let mut all = quiet.clone();
+    all.data.signals.paused_until = Some(NOW + 58 * 60);
+    all.data.signals.sent_today = 20;
+    let s = strip(&all);
+    assert!(
+        s.contains("Paused until 15:30 · No pings for the next 58m · Daily limit reached · Quiet until 15:00"),
+        "{s}"
+    );
+
+    let mut down = all.clone();
+    down.connected = false;
+    let s = strip(&down);
+    assert!(
+        s.contains("The watchkeeper agent is not running · Pings use the bash timers until it starts again."),
+        "{s}"
+    );
+    assert!(!s.contains("Paused") && !s.contains("pings go out"), "{s}");
+}
+
+/// M5: Help lists only the keys that work now, with the words they do.
+#[test]
+fn help_lists_only_keys_that_work() {
+    let help = |st: &AppState| {
+        let mut st = st.clone();
+        st.mode = InputMode::Help;
+        screen_text(&st, 164, 34)
+    };
+    let mut st = design_state();
+    st.data.sessions[0].jump = None;
+    let text = help(&st);
+    assert!(!text.contains("jump to the session's terminal"), "{text}");
+    assert!(text.contains("open session"), "{text}");
+
+    st.data.signals.paused_until = Some(NOW + 600);
+    assert!(help(&st).contains("resume pings"));
+
+    let mut down = design_state();
+    down.apply_source(SourceEvent::Connected(false));
+    down.tab = Tab::Logbook;
+    let text = help(&down);
+    assert!(!text.contains("resume in a new tab"), "{text}");
+    assert!(text.contains("copy resume command"), "{text}");
+    down.tab = Tab::Settings;
+    assert!(!help(&down).contains("run doctor checks again"));
+    down.tab = Tab::Signals;
+    assert!(!help(&down).contains("send a test"));
+}
+
+/// I9: 06 on the template's grid: two 79-column columns 2 apart, boxes as
+/// tall as their rows with a blank row between, the chips under "sent".
+#[test]
+fn signals_screen_follows_the_template() {
+    use ratatui::style::Modifier;
+    let mut st = design_state();
+    st.tab = Tab::Signals;
+    let buf = render_to_buffer(&st, 164, 34, ColorMode::TrueColor);
+    let text = buffer_to_string(&buf);
+    let sym = |x: u16, y: u16| buf.cell((x, y)).unwrap().symbol().to_string();
+    let row1: String = (0..164).map(|x| sym(x, 1)).collect();
+    // `gap: 0 3ch` after the title; the note ends 2 columns from the edge.
+    assert!(row1.starts_with("  Signals   ● on · pings"), "{text}");
+    assert!(row1.ends_with("its pending pings  "), "{text}");
+    // HTML collapses the template's runs of spaces: one space each.
+    assert!(text.contains("next step ○ minimal"), "{text}");
+    assert!(text.contains("█ 7 of 20 used"), "{text}");
+
+    // Left: channels 4/16/15/1fr, 2 columns in from the border.
+    assert_eq!((sym(2, 2), sym(80, 2)), ("┌".into(), "┐".into()), "{text}");
+    assert!(buf.cell((4, 2)).unwrap().modifier.contains(Modifier::BOLD));
+    assert_eq!(find_cell(&buf, "[x] "), (4, 3));
+    assert_eq!(find_cell(&buf, "Mac   ").0, 9);
+    assert_eq!(find_cell(&buf, "sound Glass"), (26, 3));
+    assert_eq!(find_cell(&buf, "✓ test reached you 09:02"), (42, 3));
+    // channels ends on row 5; a blank row; when to ping from row 7.
+    assert_eq!(sym(2, 5), "└");
+    assert_eq!(sym(2, 6), " ");
+    assert_eq!(find_cell(&buf, "when to ping").1, 7);
+    let (_, done_y) = find_cell(&buf, "when done");
+    assert_eq!(sym(2, done_y + 1), "└", "{text}");
+    let (_, privacy) = find_cell(&buf, "never your prompts");
+    assert_eq!(sym(2, privacy + 1), "└", "{text}");
+    assert_eq!(find_cell(&buf, "message").0, 4);
+    assert_eq!(find_cell(&buf, "● mission").0, 18);
+
+    // Daily cap: one cell per ping of the day's 20, 7 used.
+    let (cap_x, cap_y) = find_cell(&buf, "█");
+    let cells: Vec<Color> = (cap_x..cap_x + 21)
+        .map(|x| buf.cell((x, cap_y)).unwrap().fg)
+        .collect();
+    assert!(
+        cells[..7].iter().all(|c| *c == design_rgb("accent")),
+        "{cells:?}"
+    );
+    assert!(
+        cells[7..20].iter().all(|c| *c == design_rgb("meter_empty")),
+        "{cells:?}"
+    );
+    assert_eq!(sym(cap_x + 20, cap_y), " ");
+
+    // Right: scheduled from column 83, sent fitted, the chips a row under it.
+    assert_eq!(
+        (sym(83, 2), sym(161, 2)),
+        ("┌".into(), "┐".into()),
+        "{text}"
+    );
+    assert_eq!(find_cell(&buf, "14:39"), (85, 3));
+    let (_, last_sent) = find_cell(&buf, "09:02  test");
+    assert_eq!(sym(83, last_sent + 1), "└", "{text}");
+    let (px, py) = find_cell(&buf, " p ");
+    assert_eq!((px, py), (83, last_sent + 3), "{text}");
+}
+
+/// Every screen draws at any size without a panic, and Signals and Settings
+/// never draw a box cut off at the bottom: a box that doesn't fit is left out.
+#[test]
+fn every_size_draws_whole_boxes() {
+    let screens: Vec<(&str, AppState)> = {
+        let mut out = Vec::new();
+        for (name, tab, mode) in [
+            ("signals", Tab::Signals, InputMode::Normal),
+            ("settings", Tab::Settings, InputMode::Normal),
+            ("settings-edit", Tab::Settings, InputMode::ValueEdit),
+            ("palette", Tab::Watch, InputMode::Palette),
+            ("help", Tab::Signals, InputMode::Help),
+        ] {
+            let mut st = design_state();
+            st.tab = tab;
+            st.mode = mode;
+            out.push((name, st));
+        }
+        out
+    };
+    for (name, st) in &screens {
+        for w in [40u16, 60, 79, 80, 99, 100, 119, 120, 140, 164, 220] {
+            for h in [
+                3u16, 4, 5, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 27, 30, 34, 40,
+            ] {
+                let buf = render_to_buffer(st, w, h, ColorMode::TrueColor);
+                if st.mode != InputMode::Normal || w < 120 {
+                    continue;
+                }
+                let text = buffer_to_string(&buf);
+                let top = text.matches('┌').count();
+                let bottom = text.matches('└').count();
+                assert_eq!(top, bottom, "{name} {w}x{h}:\n{text}");
+            }
+        }
+    }
+}
+
+/// I9: Settings follows `tui/07` item by item (columns from the template's
+/// grids: header gap 3ch, boxes 1.55 : 1 with a 2ch gap, rows 2/18/15/1fr,
+/// doctor 2ch/1fr, data 10/12/1fr).
+#[test]
+fn settings_screen_follows_the_template() {
+    use ratatui::style::Modifier;
+    let mut st = design_state();
+    st.tab = Tab::Settings;
+    st.mode = InputMode::ValueEdit;
+    st.edit_draft = "10".into();
+    let buf = render_to_buffer(&st, 164, 34, ColorMode::TrueColor);
+    let text = buffer_to_string(&buf);
+    let sym = |x: u16, y: u16| buf.cell((x, y)).unwrap().symbol().to_string();
+    let row = |y: u16| -> String { (0..164).map(|x| sym(x, y)).collect() };
+    let fg = |x: u16, y: u16| buf.cell((x, y)).unwrap().fg;
+    let bg = |x: u16, y: u16| buf.cell((x, y)).unwrap().bg;
+    let left = |y: u16| -> String { (0..98).map(|x| sym(x, y)).collect() };
+
+    assert!(
+        row(1).starts_with("  Settings   ~/.claude/watchkeeper/config"),
+        "{text}"
+    );
+    assert!(row(1).ends_with("• changed from the default  "), "{text}");
+    assert_eq!(fg(136, 1), design_rgb("accent"));
+
+    // The list box 2..97, the right column 100..161.
+    assert_eq!((sym(2, 2), sym(97, 2)), ("┌".into(), "┐".into()), "{text}");
+    assert!(buf.cell((4, 2)).unwrap().modifier.contains(Modifier::BOLD));
+    assert_eq!(sym(2, 32), "└", "{text}");
+    // Groups at column 4, a blank row before signals and logbook.
+    assert!(left(3).starts_with("  │ watch "), "{text}");
+    assert_eq!(find_cell(&buf, "stale_minutes"), (7, 4));
+    assert_eq!(find_cell(&buf, "15 "), (26, 4));
+    assert_eq!(find_cell(&buf, "mark a session stale").0, 42);
+    assert_eq!(left(6).trim_matches(|c| c == ' ' || c == '│'), "", "{text}");
+    assert_eq!(find_cell(&buf, "signals  ").1, 7);
+    assert_eq!(
+        left(15).trim_matches(|c| c == ' ' || c == '│'),
+        "",
+        "{text}"
+    );
+    assert_eq!(find_cell(&buf, "logbook_after").1, 17);
+    // Changed: an accent `•`; the value stays in the text colour.
+    assert_eq!((sym(4, 8), fg(4, 8)), ("•".into(), design_rgb("accent")));
+    assert_eq!(fg(26, 8), design_rgb("text"));
+    // Selected and editing: `▶`, bold key, the value in an accent box.
+    assert_eq!((sym(4, 9), fg(4, 9)), ("▶".into(), design_rgb("accent")));
+    assert!(buf.cell((7, 9)).unwrap().modifier.contains(Modifier::BOLD));
+    assert_eq!(
+        (bg(3, 9), bg(96, 9)),
+        (design_rgb("selection"), design_rgb("selection"))
+    );
+    assert_eq!((sym(26, 9), fg(26, 9)), ("│".into(), design_rgb("accent")));
+    assert_eq!(find_cell(&buf, "10█│"), (27, 9));
+    // The dashed rule and the hint at the bottom of the box.
+    assert_eq!(
+        (sym(3, 30), sym(96, 30)),
+        ("╌".into(), "╌".into()),
+        "{text}"
+    );
+    assert_eq!(
+        find_cell(
+            &buf,
+            "editing notify_after · default 10 · ↵ save · esc cancel"
+        ),
+        (4, 31)
+    );
+    assert_eq!(fg(4, 31), design_rgb("text_dim"));
+
+    // Doctor: as tall as its rows, `!` and its detail wrapped below.
+    assert_eq!(
+        (sym(100, 2), sym(161, 2)),
+        ("┌".into(), "┐".into()),
+        "{text}"
+    );
+    assert!(row(2).contains("checked 14:31"), "{text}");
+    assert_eq!(find_cell(&buf, "Claude Code lists sessions"), (105, 3));
+    assert_eq!((sym(102, 3), fg(102, 3)), ("✓".into(), design_rgb("done")));
+    let (_, warn) = find_cell(&buf, "2 sessions started before install");
+    assert_eq!(
+        (sym(102, warn), fg(102, warn)),
+        ("!".into(), design_rgb("accent"))
+    );
+    assert_eq!(fg(105, warn), design_rgb("accent"));
+    assert_eq!(find_cell(&buf, "they show up fully").0, 105);
+    assert_eq!(fg(105, warn + 1), design_rgb("text_dim"));
+    let doctor_end = (warn + 1..34).find(|y| sym(100, *y) == "└").unwrap();
+    assert!(doctor_end <= warn + 3, "{text}");
+    // Data: a blank row, then 10/12/1fr.
+    assert_eq!(sym(100, doctor_end + 2), "┌", "{text}");
+    let (sx, sy) = find_cell(&buf, "sessions  ");
+    assert_eq!((sx, sy), (102, doctor_end + 3), "{text}");
+    assert_eq!(find_cell(&buf, "8 files"), (113, sy));
+    assert_eq!(find_cell(&buf, "deleted after 7 days"), (126, sy));
+    assert_eq!(fg(126, sy), design_rgb("text_muted"));
+}
+
+/// I6 (the bar matches what every shown key does): while a text field takes
+/// the keys, `q`, `d`, `o`, `r`... type into it, so the bar names only what
+/// `↵` and `esc` do there and the chips that need other keys go.
+#[test]
+fn typing_shows_only_the_keys_that_work_while_typing() {
+    for (w, h) in [(164u16, 34u16), (100, 30)] {
+        let mut st = design_state();
+        st.tab = Tab::Settings;
+        st.mode = InputMode::ValueEdit;
+        st.edit_draft = "10".into();
+        let text = screen_text(&st, w, h);
+        let bar = text.lines().last().unwrap();
+        assert!(
+            bar.contains("↵  save") && bar.contains("esc  cancel"),
+            "{w}: {bar}"
+        );
+        for gone in ["quit", "default", "recheck", "setting", "row"] {
+            assert!(!bar.contains(gone), "{w}: {gone} in {bar}");
+        }
+        assert!(!text.contains("open the config file"), "{w}:\n{text}");
+        assert!(!text.contains("r again"), "{w}:\n{text}");
+
+        let mut st = design_state();
+        st.tab = Tab::Logbook;
+        st.mode = InputMode::Filter;
+        st.logbook_filter = "api".into();
+        let text = screen_text(&st, w, h);
+        let bar = text.lines().last().unwrap();
+        assert!(
+            bar.contains("↵  search") && bar.contains("esc  cancel"),
+            "{w}: {bar}"
+        );
+        assert!(
+            !bar.contains("quit") && !bar.contains("copy resume"),
+            "{w}: {bar}"
+        );
+
+        let mut st = design_state();
+        st.mode = InputMode::Filter;
+        st.watch_filter = "api".into();
+        let text = screen_text(&st, w, h);
+        let bar = text.lines().last().unwrap();
+        assert!(
+            bar.contains("↵  keep filter") && bar.contains("esc  clear filter"),
+            "{w}: {bar}"
+        );
+        assert!(!bar.contains("quit") && !bar.contains("jump"), "{w}: {bar}");
+    }
+}
+
+/// M12: at 80×24 Signals and Settings keep whole words: a column with no
+/// room for its words goes (the reason, the channels, the description)
+/// instead of showing a stub.
+#[test]
+fn compact_signals_and_settings_keep_whole_words() {
+    let mut st = design_state();
+    st.tab = Tab::Signals;
+    let text = screen_text(&st, 80, 24);
+    assert!(text.contains("first ping  "), "{text}");
+    assert!(text.contains("docs           needs you,"), "{text}");
+
+    st.tab = Tab::Settings;
+    let text = screen_text(&st, 80, 24);
+    let row = text.lines().find(|l| l.contains("stale_minutes")).unwrap();
+    let left: String = row.chars().take(46).collect();
+    assert!(!left.contains('…'), "{row}");
+    assert!(text.contains("stale_minutes      15"), "{text}");
+    // The data notes go rather than show a letter; a check's detail goes
+    // rather than end mid-word; the doctor gives way whole checks.
+    let data = text
+        .lines()
+        .find(|l| l.contains("sessions   8 files"))
+        .unwrap();
+    assert!(!data.contains('…'), "{data}");
+    assert!(!text.contains("allo…"), "{text}");
+    // Short of room, the check that needs you comes first and whole.
+    assert!(text.contains("!  2 sessions started"), "{text}");
+    assert!(text.contains("they show up fully"), "{text}");
+    assert!(text.contains("··· "), "{text}");
+}
+
+/// M12: Help at 80×24 lists every global key (in rows of pairs when a row
+/// each doesn't fit).
+#[test]
+fn help_at_80x24_lists_every_global_key() {
+    let mut st = design_state();
+    st.mode = InputMode::Help;
+    let text = screen_text(&st, 80, 24);
+    for (k, desc) in tokens::keys::GLOBAL {
+        assert!(text.contains(&format!("{k} {desc}")), "{k} {desc}:\n{text}");
+    }
+    assert!(text.contains("mute pings for this session"), "{text}");
+}
+
+/// Rule 10: a 90-minute step reads `1h 30m` on the 06 track, as M6 shows
+/// it on the Watch screen.
+#[test]
+fn step_minutes_read_like_every_other_time() {
+    let mut st = design_state();
+    st.tab = Tab::Signals;
+    let text = screen_text(&st, 164, 34);
+    let mins = text.lines().find(|l| l.contains("10m ")).unwrap();
+    assert!(mins.contains("30m") && mins.contains("1h 30m"), "{text}");
+    assert!(!text.contains("90m"), "{text}");
+}
+
+/// Round 3: off a Mac, a sent ping's desktop channel says "Desktop" on the
+/// Watch preview, the Session pings and the Signals sent rows (the fixture
+/// is a Mac's, so the goldens say "Mac").
+#[test]
+fn sent_desktop_pings_are_named_for_the_platform() {
+    let mut st = design_state();
+    st.is_mac = false;
+    let watch = screen_text(&st, 164, 34);
+    assert!(watch.contains("→ Desktop, Slack"), "{watch}");
+    assert!(!watch.contains("→ Mac"), "{watch}");
+
+    st.open_sid = Some(st.data.sessions[0].sid.clone());
+    st.detail_sid = st.data.sessions[0].sid.clone();
+    let session = screen_text(&st, 164, 34);
+    assert!(session.contains("sent to Desktop, Slack"), "{session}");
+    assert!(!session.contains("sent to Mac"), "{session}");
+
+    st.open_sid = None;
+    st.tab = Tab::Signals;
+    let signals = screen_text(&st, 164, 34);
+    let row = signals.lines().find(|l| l.contains("14:30  docs")).unwrap();
+    assert!(row.contains("Desktop") && !row.contains("Mac"), "{row}");
 }
