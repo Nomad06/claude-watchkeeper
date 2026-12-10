@@ -887,10 +887,10 @@ fn file_link_check(root: &Path) -> Option<bool> {
     wk_core::notify::slack_link_known(&no_process, root, false)
 }
 
-/// RF-1: these tests link the library without `cfg(test)`, so the real link
-/// check (`security` on a Mac) is live here. None of them may reach it: no
-/// test file calls the entry points that use it, only the `_with_check`
-/// ones.
+/// RF-1: these tests, and the watchkeeper crate's, link the library without
+/// `cfg(test)`, so the real link check (`security` on a Mac) is live there.
+/// None of them may reach it: no test file calls the entry points that use
+/// it, only the `_with_check` ones.
 #[test]
 fn no_test_reaches_the_real_link_check() {
     let real = [
@@ -899,17 +899,25 @@ fn no_test_reaches_the_real_link_check() {
         format!("{}(", "render_once_for_perf"),
         format!("::{}", "real_link_check"),
     ];
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    for entry in std::fs::read_dir(&dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().and_then(|e| e.to_str()) != Some("rs") {
-            continue;
-        }
-        let text = std::fs::read_to_string(&path).unwrap();
-        for r in &real {
-            assert!(!text.contains(r.as_str()), "{} calls {r}", path.display());
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut seen = 0;
+    for dir in [
+        crates.join("wk-tui/tests"),
+        crates.join("watchkeeper/tests"),
+    ] {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            seen += 1;
+            let text = std::fs::read_to_string(&path).unwrap();
+            for r in &real {
+                assert!(!text.contains(r.as_str()), "{} calls {r}", path.display());
+            }
         }
     }
+    assert!(seen > 2, "the scan found no test files");
 }
 
 fn screen_text(state: &AppState, width: u16, height: u16) -> String {
