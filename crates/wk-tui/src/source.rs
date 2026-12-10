@@ -269,8 +269,8 @@ pub fn load_entries(root: &Path, date: &str) -> Vec<LogbookEntryItem> {
 }
 
 /// The agent's `logbook_search`; with no answer, the same wk_core search on
-/// the files.
-pub fn search_entries(root: &Path, q: &str, days: u64) -> Vec<LogbookEntryItem> {
+/// the files, counting back from `now` (the shared clock).
+pub fn search_entries(root: &Path, q: &str, days: u64, now: i64) -> Vec<LogbookEntryItem> {
     let days = days.clamp(1, 366);
     client::request(
         root,
@@ -280,9 +280,6 @@ pub fn search_entries(root: &Path, q: &str, days: u64) -> Vec<LogbookEntryItem> 
     .filter(|r| r.get("ok").and_then(Value::as_bool) == Some(true))
     .map_or_else(
         || {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs() as i64);
             let found = wk_core::logbook::search_last_days(root, now, days as i64, q);
             parse_logbook_entries(&Value::Array(found))
         },
@@ -412,7 +409,7 @@ fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
             let _ = tx.send(SourceEvent::TodayEntries { date, entries });
         }
         SourceCmd::SearchLogbook { q, days } => {
-            let entries = search_entries(root, &q, days);
+            let entries = search_entries(root, &q, days, now);
             let _ = tx.send(SourceEvent::LogbookFound { q, entries });
         }
         SourceCmd::LoadSettings => {
@@ -836,8 +833,6 @@ mod tests {
         );
     }
 
-    /// RF-25: the terminal app shows no banners, so it subscribes with
-    /// `banners: false` and the agent never waits for its ack.
     fn events_of(root: &Path, cmd: SourceCmd) -> Vec<SourceEvent> {
         let (tx, rx) = mpsc::channel();
         execute_cmd(root, &tx, cmd);
@@ -905,6 +900,24 @@ mod tests {
             found(t.path()),
             Some(("bill".into(), vec!["from-file".into()]))
         );
+    }
+
+    /// m-4: the file search counts days back from the shared clock it is
+    /// given (`wk_core::now()`, so `WATCHKEEPER_NOW`), not the wall clock.
+    #[test]
+    fn the_file_search_uses_the_clock_it_is_given() {
+        let t = crate::testutil::TempRoot::new();
+        let frozen = 1_700_000_000; // November 2023, far from the wall clock
+        let day = wk_core::localtime::local_day(frozen);
+        t.put(
+            &format!("logbook/data/{day}/frozen.json"),
+            r#"{"session_id":"frozen","cwd":"/x/billing","folder":"billing","state":"done","ended_at":5}"#,
+        );
+        let sids: Vec<String> = search_entries(t.path(), "bill", 14, frozen)
+            .into_iter()
+            .map(|e| e.sid)
+            .collect();
+        assert_eq!(sids, vec!["frozen".to_string()]);
     }
 
     /// I3: the new-tab check asks `open_in_new_tab` with `check: true` (it
@@ -1143,6 +1156,8 @@ mod tests {
         );
     }
 
+    /// RF-25: the terminal app shows no banners, so it subscribes with
+    /// `banners: false` and the agent never waits for its ack.
     #[test]
     fn the_subscribe_line_asks_for_no_banners() {
         let nanos = std::time::SystemTime::now()

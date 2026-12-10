@@ -914,7 +914,7 @@ pub(crate) fn signals_with(
         channels: vec![
             ChannelRow {
                 id: "desktop",
-                label: if mac { "Mac" } else { "Desktop" },
+                label: wk_core::copy::desktop_label(mac),
                 on: on.contains(&Channel::Desktop),
             },
             ChannelRow {

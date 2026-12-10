@@ -249,6 +249,16 @@ pub const PREVIEW_FOLDER: &str = "project";
 pub const PREVIEW_MISSION: &str = "what the session is for";
 pub const PREVIEW_NEXT: &str = "what comes next";
 
+/// The desktop channel's name, as the agent's snapshot sends it: "Mac" on a
+/// Mac, "Desktop" elsewhere.
+pub fn desktop_label(mac: bool) -> &'static str {
+    if mac {
+        "Mac"
+    } else {
+        "Desktop"
+    }
+}
+
 // What holds pings back, in the Mac app's words (m5, Copy.swift).
 pub const AGENT_DOWN_TITLE: &str = "The watchkeeper agent is not running";
 pub const DAILY_LIMIT_TITLE: &str = "Daily limit reached";

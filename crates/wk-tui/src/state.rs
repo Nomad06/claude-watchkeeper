@@ -1369,6 +1369,10 @@ impl AppState {
                     ))];
                 }
             }
+            // Results listed: `esc` goes back to the day's entries.
+            KeyCode::Esc if self.logbook_found.is_some() || !self.logbook_filter.is_empty() => {
+                self.clear_logbook_search();
+            }
             KeyCode::Enter if self.key_works("↵") => {
                 if let Some(e) = self.selected_logbook_entry() {
                     return vec![Action::Source(SourceCmd::ResumeInNewTab {
@@ -1739,6 +1743,31 @@ mod tests {
         // An empty search asks nothing.
         st.handle_key(key(KeyCode::Char('/')));
         assert!(st.handle_key(key(KeyCode::Enter)).is_empty());
+    }
+
+    /// m-3: with results listed (the box closed), `esc` goes back to the
+    /// day, on the same day, as the CHANGELOG says.
+    #[test]
+    fn esc_on_listed_results_goes_back_to_the_day() {
+        let mut st = sample_state();
+        st.tab = Tab::Logbook;
+        st.logbook_path = "/Users/you/.claude/watchkeeper/logbook/day.md".into();
+        let day = st.logbook_date.clone();
+        st.handle_key(key(KeyCode::Char('/')));
+        for c in "bill".chars() {
+            st.handle_key(key(KeyCode::Char(c)));
+        }
+        st.handle_key(key(KeyCode::Enter));
+        let found = vec![closed_entry("b1", "billing", "ended", st.now - 5 * 86_400)];
+        st.apply_source(SourceEvent::LogbookFound {
+            q: "bill".into(),
+            entries: found.clone(),
+        });
+        assert_eq!((st.mode, st.filtered_logbook()), (InputMode::Normal, found));
+        assert!(st.handle_key(key(KeyCode::Esc)).is_empty());
+        assert_eq!(st.filtered_logbook(), st.logbook_entries);
+        assert_eq!((st.logbook_filter.as_str(), &st.logbook_date), ("", &day));
+        assert!(st.key_works("o"));
     }
 
     fn closed_rows(st: &AppState) -> Vec<String> {
