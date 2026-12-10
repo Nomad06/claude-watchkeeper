@@ -232,10 +232,18 @@ pub fn secret(cx: &SendCtx, name: &str) -> Option<String> {
 }
 
 fn secret_exists(run: Runner, root: &Path, keychain: bool, name: &str) -> bool {
+    secret_known(run, root, keychain, name) == Some(true)
+}
+
+/// Whether the secret `name` exists, without reading it: the secret file, or
+/// `security` without `-w`. `None` when the Keychain couldn't answer: the check
+/// timed out or `security` couldn't start. `security` exits non-zero (44) for
+/// an item it doesn't have, which is "no".
+fn secret_known(run: Runner, root: &Path, keychain: bool, name: &str) -> Option<bool> {
     if !keychain {
-        return root.join("secrets").join(name).is_file();
+        return Some(root.join("secrets").join(name).is_file());
     }
-    run(
+    match run(
         &Spec {
             program: "security",
             args: &["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", name],
@@ -245,14 +253,22 @@ fn secret_exists(run: Runner, root: &Path, keychain: bool, name: &str) -> bool {
             quiet: false,
         },
         Duration::from_secs(2),
-    )
-    .is_ok()
+    ) {
+        Ok(_) => Some(true),
+        Err(RunError::Failed) => Some(false),
+        Err(RunError::TimedOut | RunError::NotFound) => None,
+    }
 }
 
 /// Whether the Slack link exists, without reading it: `security` without `-w`
 /// (the Keychain), or the secret file.
 pub fn slack_linked(run: Runner, root: &Path, keychain: bool) -> bool {
     secret_exists(run, root, keychain, SLACK_SECRET)
+}
+
+/// `slack_linked`, or `None` when the Keychain couldn't answer.
+pub fn slack_link_known(run: Runner, root: &Path, keychain: bool) -> Option<bool> {
+    secret_known(run, root, keychain, SLACK_SECRET)
 }
 
 /// Whether all Slack app credentials exist, without reading them.
@@ -1274,6 +1290,35 @@ mod tests {
         );
         assert!(rec.calls.borrow().is_empty());
         assert_eq!(secret(&ctx(&run, d.path(), true, kc), "absent"), None);
+    }
+
+    /// M3: a Keychain check that timed out or couldn't start is not known,
+    /// never "no link"; `security` that runs and says no is "no link".
+    #[test]
+    fn slack_link_known_says_when_it_cannot_tell() {
+        let d = with_secret(URL);
+        let none = Rec::by_program(|_| Ok(vec![]));
+        let run = |s: &Spec, t| none.run(s, t);
+        assert_eq!(slack_link_known(&run, d.path(), false), Some(true));
+        assert_eq!(slack_link_known(&run, tempdir().path(), false), Some(false));
+        assert!(none.calls.borrow().is_empty());
+        // Found; not found (exit 44 is `Failed`); timed out; no `security`.
+        for (i, known) in [Some(true), Some(false), None, None]
+            .into_iter()
+            .enumerate()
+        {
+            let rec = Rec::by_program(move |_| match i {
+                0 => Ok(b"attributes".to_vec()),
+                1 => Err(RunError::Failed),
+                2 => Err(RunError::TimedOut),
+                _ => Err(RunError::NotFound),
+            });
+            let run = |s: &Spec, t| rec.run(s, t);
+            assert_eq!(slack_link_known(&run, d.path(), true), known);
+            let c = rec.calls.borrow();
+            assert_eq!(c.len(), 1);
+            assert!(!c[0].1.iter().any(|a| a == "-w" || a == "-g"));
+        }
     }
 
     #[test]
