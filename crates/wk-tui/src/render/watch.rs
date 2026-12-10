@@ -461,7 +461,12 @@ fn render_session_row(
 }
 
 /// `✓ 10m sent 14:30 → Mac, Slack · 30m at 14:50 · 1h 30m at 15:50`.
-fn preview_pings(steps: &[PingStepItem], tz: Option<i32>, mode: ColorMode) -> Vec<Span<'static>> {
+fn preview_pings(
+    steps: &[PingStepItem],
+    tz: Option<i32>,
+    mac: bool,
+    mode: ColorMode,
+) -> Vec<Span<'static>> {
     let mut out = Vec::new();
     for (i, st) in steps.iter().enumerate() {
         if i > 0 {
@@ -471,7 +476,7 @@ fn preview_pings(steps: &[PingStepItem], tz: Option<i32>, mode: ColorMode) -> Ve
             let chs: Vec<&str> = st
                 .channels
                 .iter()
-                .map(|c| crate::model::channel_word(c))
+                .map(|c| crate::model::channel_word(c, mac))
                 .collect();
             out.push(Span::styled(
                 format!("{} {}", tokens::glyph::SENT, step_len(st)),
@@ -571,7 +576,12 @@ fn preview_lines(
             sty(tokens::color::TEXT_FAINT, None, mode),
         ));
     } else {
-        pings.extend(preview_pings(&s.ping_steps, state.tz_offset_secs, mode));
+        pings.extend(preview_pings(
+            &s.ping_steps,
+            state.tz_offset_secs,
+            state.is_mac,
+            mode,
+        ));
         if s.ping_steps.iter().any(|st| st.sent_at.is_none()) {
             pings.push(Span::styled(
                 " · replying cancels them",

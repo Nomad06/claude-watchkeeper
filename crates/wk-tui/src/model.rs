@@ -528,9 +528,11 @@ pub fn display_resume(cwd: &str, sid: &str, home: Option<&str>) -> String {
     format!("cd {dir} && claude -r {sid}")
 }
 
-pub fn channel_word(ch: &str) -> &str {
+/// A channel id in words; `mac` is the platform (the desktop channel's
+/// name depends on it, as in the agent's snapshot).
+pub fn channel_word(ch: &str, mac: bool) -> &str {
     match ch {
-        "desktop" => "Mac",
+        "desktop" => wk_core::copy::desktop_label(mac),
         "slack" => "Slack",
         "focus" => "Focus",
         other => other,
@@ -1262,6 +1264,19 @@ pub fn load_logbook_from_files(
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    /// Round 3: a sent ping's desktop channel is named for the platform
+    /// too: "Mac" on macOS, "Desktop" elsewhere.
+    #[test]
+    fn channel_words_follow_the_platform() {
+        assert_eq!(channel_word("desktop", true), "Mac");
+        assert_eq!(channel_word("desktop", false), "Desktop");
+        for mac in [true, false] {
+            assert_eq!(channel_word("slack", mac), "Slack");
+            assert_eq!(channel_word("focus", mac), "Focus");
+            assert_eq!(channel_word("other", mac), "other");
+        }
+    }
 
     /// m-2: with the agent stopped, the desktop row is named like the
     /// agent names it: "Mac" on macOS, "Desktop" elsewhere.
