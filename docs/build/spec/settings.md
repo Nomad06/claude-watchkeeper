@@ -28,7 +28,7 @@ The config file is `~/.claude/watchkeeper/config`: `key=value` lines and `#` com
 | `notify_on` | `question,permission,blocked` | any of those, comma separated | N1 "Ping me when a session" (finishes stays `notify_done`) | M2 |
 | `notify_steps` | unset → built from `notify_after`, `notify_repeat` and `notify` | `10:desktop,30:desktop+slack,90:desktop+slack+focus` | N1 Reminders editor | M2 |
 | `notify_sound` | `Glass` | a system sound name, or `none` | N1 "Sound" | M5 |
-| `native_notifications` | `auto` | `auto` / `off` | not shown; `watchkeeper config set` (`off` = AppleScript notifications instead of Mac app banners) | M5 |
+| `native_notifications` | `auto` | `auto` / `off` | the terminal app's Settings (from M7) and `watchkeeper config set`; not in the Mac app's Settings window (`off` = AppleScript notifications instead of Mac app banners) | M5 |
 | `quiet_all_day` | empty | days, e.g. `sat,sun` | N1 day chips (highlighted = quiet all day) | M2 |
 | `slack_mode` | `webhook` | `webhook` / `app` | Slack setup | M8 |
 | `digest` | `off` | `HH:MM` or `off` | Settings › Logbook | M8 |
