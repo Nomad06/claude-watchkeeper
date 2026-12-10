@@ -1,0 +1,24 @@
+watchkeeper  ▲2 ■1 ✓2 ○1 ●2 ~4             Mac+Slack  14:32
+────────────────────────────────────────────────────────────────────────────────
+  Settings   ~/.claude/watchkeeper/config           • changed from the default
+  ┌ 12 settings ─────────────────────────────┐  ┌ doctor ────────────────────┐
+  │ watch                                    │  │ !  2 sessions started…     │
+  │    stale_minutes      15                 │  │    they show up fully      │
+  │    enforce_footer     0                  │  │    after a restart, or     │
+  │ signals                                  │  │    resume them with claude │
+  │ •  notify             desktop,slack      │  │    -r                      │
+  │ ▶  notify_after       10                 │  │ ✓  Claude Code lists…      │
+  │    notify_repeat      30,90              │  │ ✓  jq /opt/homebrew/bin/jq │
+  │    notify_done        0                  │  │ ✓  plugin watchkeeper…     │
+  │    notify_detail      mission            │  │ ✓  menu bar                │
+  │    notify_daily_max   20                 │  │ ··· 2 more                 │
+  │ •  quiet_hours        22-8               │  └────────────────────────────┘
+  │ logbook                                  │
+  │    logbook_after      60                 │  ┌ data on this Mac ──────────┐
+  │    logbook_days       30                 │  │ sessions   8 files         │
+  │ •  logbook_summary    ai                 │  │ logbook    23 days         │
+  │                                          │  │ network    only Slack and… │
+  │╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌│  └────────────────────────────┘
+  │ notify_after · default 10 · ↵ edit · d…  │
+  └──────────────────────────────────────────┘   o  open the config file
+  ↑↓  row   ↵  edit   d  default   r  recheck   q  quit

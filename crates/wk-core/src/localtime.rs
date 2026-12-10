@@ -55,6 +55,12 @@ pub fn utc(at: i64) -> Tm {
     }
 }
 
+/// The local day of `at` as `YYYY-MM-DD`; the UTC day when the C library
+/// can't convert.
+pub fn local_day(at: i64) -> String {
+    ymd(&local(at).unwrap_or_else(|| utc(at)))
+}
+
 /// `YYYY-MM-DD`
 pub fn ymd(tm: &Tm) -> String {
     format!("{:04}-{:02}-{:02}", tm.year, tm.month, tm.day)

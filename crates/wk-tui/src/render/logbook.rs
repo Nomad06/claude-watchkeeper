@@ -1,11 +1,10 @@
 //! Logbook screen (`tui/05`, `width >= 120`), with the entry's resume, copy
-//! and open chips (M7). `/` filters the shown day; there is no search across
-//! days yet.
+//! and open chips (M7). `/` searches the last `logbook_days` days.
 
 use super::{boxed_block, pad_right, sty, truncate_chars};
 use crate::model::{
     compact_home_path, display_dir, display_resume, format_day_title, format_hhmm,
-    format_short_day, shift_ymd, LogbookEntryItem,
+    format_short_day, format_ymd, shift_ymd, LogbookEntryItem,
 };
 use crate::state::{AppState, InputMode};
 use crate::tokens::{self, ColorMode};
@@ -93,13 +92,22 @@ fn render_day_bar(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMod
     } else {
         compact_home_path(&state.logbook_path, state.home_dir.as_deref())
     };
-    // The filter of the day's entries, while it is typed or set.
-    let filter = if state.mode == InputMode::Filter {
-        Some(format!("/{}_   ·   ", state.logbook_filter))
+    // The search while it is typed or set; else the hint (`tui/05`).
+    let (filter, filter_color) = if state.mode == InputMode::Filter {
+        (
+            format!("/{}_   ·   ", state.logbook_filter),
+            tokens::color::ACCENT,
+        )
     } else if !state.logbook_filter.trim().is_empty() {
-        Some(format!("/{}   ·   ", state.logbook_filter))
+        (
+            format!("/{}   ·   ", state.logbook_filter),
+            tokens::color::ACCENT,
+        )
     } else {
-        None
+        (
+            format!("/ {}   ·   ", search_words(state)),
+            tokens::color::TEXT_DIM,
+        )
     };
 
     let left = vec![
@@ -114,16 +122,19 @@ fn render_day_bar(state: &AppState, area: Rect, buf: &mut Buffer, mode: ColorMod
         Span::styled("   ▶", sty(next_color, None, mode)),
     ];
     let left_w: usize = left.iter().map(|s| s.content.chars().count()).sum();
-    let right_w = path.chars().count() + filter.as_ref().map_or(0, |f| f.chars().count());
+    let right_w = path.chars().count() + filter.chars().count();
     let mut spans = left;
     spans.push(Span::raw(
         " ".repeat(usize::from(area.width).saturating_sub(left_w + right_w)),
     ));
-    if let Some(f) = filter {
-        spans.push(Span::styled(f, sty(tokens::color::ACCENT, None, mode)));
-    }
+    spans.push(Span::styled(filter, sty(filter_color, None, mode)));
     spans.push(Span::styled(path, sty(tokens::color::TEXT_DIM, None, mode)));
     Paragraph::new(Line::from(spans)).render(area, buf);
+}
+
+/// `search the last 30 days`, with the configured days.
+pub fn search_words(state: &AppState) -> String {
+    format!("search the last {} days", state.logbook_days)
 }
 
 /// `▁`…`█` by the day's share of the busiest day; `·` for none.
@@ -228,8 +239,13 @@ fn render_entries_box(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
     };
 
     if entries.is_empty() {
+        let words = if state.logbook_found.is_some() {
+            format!("Nothing found in the last {} days", state.logbook_days)
+        } else {
+            "No logbook entries for this day".to_string()
+        };
         Paragraph::new(Line::from(Span::styled(
-            "No logbook entries for this day",
+            words,
             sty(tokens::color::TEXT_DIM, None, mode),
         )))
         .render(content, buf);
@@ -277,7 +293,7 @@ fn render_entries_box(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
             Span::styled(pad_right(marker, MARK_W), s(tokens::color::ACCENT)),
             gap(),
             Span::styled(
-                pad_right(&entry_times(state, e), TIME_W),
+                pad_right(&row_times(state, e), TIME_W),
                 s(tokens::color::TEXT),
             ),
             gap(),
@@ -318,14 +334,35 @@ fn render_entries_box(state: &AppState, area: Rect, buf: &mut Buffer, mode: Colo
     }
 }
 
-/// `09:05 → 10:40`.
+/// `09:05 → 10:40`; `→ 10:40` when the start isn't known.
 fn entry_times(state: &AppState, e: &LogbookEntryItem) -> String {
     let start = e
         .started_at
-        .map(|at| format_hhmm(at, state.tz_offset_secs))
-        .unwrap_or_else(|| "??:??".into());
+        .map(|at| format!("{} ", format_hhmm(at, state.tz_offset_secs)))
+        .unwrap_or_default();
     let end = format_hhmm(e.ended_at, state.tz_offset_secs);
-    format!("{start} {} {end}", tokens::glyph::ARROW)
+    format!("{start}{} {end}", tokens::glyph::ARROW)
+}
+
+/// The day of an entry a search found (`Thu 3 Dec`); `None` for the shown
+/// day's own entries.
+fn found_day(state: &AppState, e: &LogbookEntryItem) -> Option<String> {
+    state
+        .logbook_found
+        .as_ref()
+        .map(|_| format_short_day(&format_ymd(e.ended_at, state.tz_offset_secs)))
+}
+
+/// The list's time cell: `09:05 → 10:40`, or `3 Dec 09:05` for a search row.
+fn row_times(state: &AppState, e: &LogbookEntryItem) -> String {
+    match found_day(state, e) {
+        Some(day) => {
+            let date = day.split_once(' ').map_or(day.as_str(), |(_, d)| d);
+            let at = e.started_at.unwrap_or(e.ended_at);
+            format!("{date} {}", format_hhmm(at, state.tz_offset_secs))
+        }
+        None => entry_times(state, e),
+    }
 }
 
 /// `ended`, or `idle, still open` in the stale color for an entry written
@@ -342,9 +379,13 @@ fn render_entry_detail(state: &AppState, area: Rect, buf: &mut Buffer, mode: Col
     let Some(e) = state.selected_logbook_entry() else {
         return;
     };
+    let times = match found_day(state, &e) {
+        Some(day) => format!("{day} · {}", entry_times(state, &e)),
+        None => entry_times(state, &e),
+    };
     let title = format!(
         " ## {} · {} — {} ",
-        entry_times(state, &e),
+        times,
         e.folder,
         truncate_chars(&e.mission, 64)
     );

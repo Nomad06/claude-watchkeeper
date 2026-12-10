@@ -15,6 +15,17 @@ use wk_tui::source::{LiveSource, SourceCmd, SourceEvent};
 /// The design fixture's clock (2025-12-04 14:32:08 UTC).
 const NOW: i64 = 1_764_858_728;
 
+/// RF-1: this file links wk-tui without `cfg(test)`, so the real webhook
+/// link check (`security` on a Mac) is live here. `LiveSource` gets this
+/// one instead: the secret file only, with a runner that refuses to start a
+/// process.
+fn file_link_check(root: &std::path::Path) -> Option<bool> {
+    let no_process = |_: &wk_core::proc::Spec, _| -> Result<Vec<u8>, wk_core::proc::RunError> {
+        panic!("a test started a process")
+    };
+    wk_core::notify::slack_link_known(&no_process, root, false)
+}
+
 #[test]
 fn live_source_reads_agent_socket() {
     let a = AgentProc::start_with(Some(NOW), true, |f| {
@@ -38,7 +49,7 @@ fn live_source_reads_agent_socket() {
     assert!(sock.exists(), "agent.sock did not appear");
 
     let (tx, rx) = mpsc::channel();
-    let _live = LiveSource::start(a.data(), tx);
+    let _live = LiveSource::start_with_check(a.data(), tx, file_link_check);
     let mut connected = false;
     let end = Instant::now() + Duration::from_secs(3);
     while Instant::now() < end {
@@ -100,7 +111,7 @@ fn offline_mute_and_pause_match_the_agents_writers() {
     let root = off.path().to_path_buf();
     std::fs::create_dir_all(root.join("sessions")).unwrap();
     let (tx, rx) = mpsc::channel();
-    let live = LiveSource::start(root.clone(), tx);
+    let live = LiveSource::start_with_check(root.clone(), tx, file_link_check);
     live.send(SourceCmd::ToggleMute {
         sid: "s-par".into(),
         on: true,

@@ -28,11 +28,12 @@ pub fn esc(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
+/// The terminal tab label, cleaned but without Slack's escaping.
 fn terminal_label(file: &Map<String, Value>) -> Option<String> {
     file.get("terminal")
         .and_then(|v| v.get("label"))
         .and_then(Value::as_str)
-        .map(esc)
+        .map(clean)
         .filter(|s| !s.is_empty())
 }
 
@@ -45,6 +46,42 @@ pub fn header_line(
     wait_str: &str,
     minimal: bool,
 ) -> String {
+    let parts = HeaderParts {
+        folder,
+        mission,
+        next,
+        state,
+        is_permission,
+        wait_str,
+        minimal,
+    };
+    header_text(&parts, true)
+}
+
+/// What a header line says, before any markup.
+struct HeaderParts<'a> {
+    folder: &'a str,
+    mission: Option<&'a str>,
+    next: Option<&'a str>,
+    state: &'a str,
+    is_permission: bool,
+    wait_str: &'a str,
+    minimal: bool,
+}
+
+/// The header line from its parts: with `markup`, Slack's (the folder in
+/// bold, `&`, `<`, `>` escaped); without, plain words for the terminal app.
+fn header_text(p: &HeaderParts, markup: bool) -> String {
+    let word = |s: &str| if markup { esc(s) } else { clean(s) };
+    let HeaderParts {
+        folder,
+        mission,
+        next,
+        state,
+        is_permission,
+        wait_str,
+        minimal,
+    } = *p;
     let (emoji, phrase) = if state == "done" {
         ("✅", copy::slack_finished(wait_str))
     } else if is_permission {
@@ -55,9 +92,13 @@ pub fn header_line(
         ("✋", copy::slack_needs_you(wait_str))
     };
 
-    let mut s = format!("{emoji} *{}*", esc(folder));
+    let mut s = if markup {
+        format!("{emoji} *{}*", word(folder))
+    } else {
+        format!("{emoji} {}", word(folder))
+    };
     if !minimal {
-        if let Some(m) = mission.map(esc).filter(|m| !m.is_empty()) {
+        if let Some(m) = mission.map(word).filter(|m| !m.is_empty()) {
             s.push_str(" · ");
             s.push_str(&m);
         }
@@ -66,7 +107,7 @@ pub fn header_line(
     s.push_str(&phrase);
 
     if !minimal && !is_permission {
-        if let Some(n) = next.map(esc).filter(|n| !n.is_empty()) {
+        if let Some(n) = next.map(word).filter(|n| !n.is_empty()) {
             s.push('\n');
             s.push_str(copy::SLACK_NEXT);
             s.push_str(&n);
@@ -117,6 +158,89 @@ pub fn takes_mute_button(file: &Map<String, Value>) -> bool {
     state != "done" && text(file.get("reason")).as_deref() != Some("permission")
 }
 
+/// What a first ping says, from the session file: the parts both the
+/// payload and the terminal app's preview are built from.
+struct FirstPing {
+    folder: String,
+    state: &'static str,
+    is_permission: bool,
+    wait_str: String,
+    mission: Option<String>,
+    next: Option<String>,
+    label: Option<String>,
+}
+
+impl FirstPing {
+    fn of(file: &Map<String, Value>, now: i64, minimal: bool) -> Self {
+        let get = |k: &str| file.get(k);
+        let cwd = text(alt(get("cwd"), None)).unwrap_or_default();
+        let folder = folder_name(&cwd).unwrap_or("session").to_string();
+        let raw_state = text(get("state")).unwrap_or_else(|| "needs-you".to_string());
+        let state = match raw_state.as_str() {
+            "blocked" => "blocked",
+            "done" => "done",
+            _ => "needs-you",
+        };
+        let is_permission = state != "done" && text(get("reason")).as_deref() == Some("permission");
+        let stamp = epoch(get("updated_at")).unwrap_or(now);
+        let started_at = epoch(get("started_at")).unwrap_or(stamp);
+        let wait_str = if state == "done" {
+            age((now - started_at).max(0))
+        } else {
+            age((now - stamp).max(0))
+        };
+        let (mission, next) = if minimal {
+            (None, None)
+        } else {
+            (
+                text(alt(get("mission"), None)),
+                text(alt(get("next"), None)),
+            )
+        };
+        FirstPing {
+            folder,
+            state,
+            is_permission,
+            wait_str,
+            mission,
+            next,
+            // Minimal is n3's "Folder only" sample: the header line only, with
+            // no terminal tab line and no Mute button (RF-27, RF-27b).
+            label: terminal_label(file).filter(|_| !minimal),
+        }
+    }
+
+    fn header(&self, markup: bool, minimal: bool) -> String {
+        header_text(
+            &HeaderParts {
+                folder: &self.folder,
+                mission: self.mission.as_deref(),
+                next: self.next.as_deref(),
+                state: self.state,
+                is_permission: self.is_permission,
+                wait_str: &self.wait_str,
+                minimal,
+            },
+            markup,
+        )
+    }
+
+    /// The context line under the header, if any.
+    fn context(&self, markup: bool) -> Option<String> {
+        if self.state == "done" {
+            Some(copy::SLACK_APP_FINISHED_CONTEXT.to_string())
+        } else if self.is_permission {
+            // No command text: Slack gets only what rule 4 lists (RF-16).
+            Some(copy::SLACK_APP_PERMISSION_CONTEXT.to_string())
+        } else {
+            let word = |s: &str| if markup { esc(s) } else { s.to_string() };
+            self.label
+                .as_deref()
+                .map(|l| copy::slack_terminal(&word(l)))
+        }
+    }
+}
+
 /// First ping payload (`chat.postMessage`) for needs-you, permission, blocked,
 /// or finished. `mute` is the Mute button's token: `None` posts without the
 /// button (rule 3: only while Socket Mode is connected); `minimal` never has it.
@@ -127,56 +251,13 @@ pub fn first_ping_payload(
     now: i64,
     minimal: bool,
 ) -> Value {
-    let get = |k: &str| file.get(k);
-    let cwd = text(alt(get("cwd"), None)).unwrap_or_default();
-    let folder = folder_name(&cwd).unwrap_or("session");
-    let raw_state = text(get("state")).unwrap_or_else(|| "needs-you".to_string());
-    let state = match raw_state.as_str() {
-        "blocked" | "done" => raw_state.as_str(),
-        _ => "needs-you",
-    };
-    let is_permission = state != "done" && text(get("reason")).as_deref() == Some("permission");
-    let stamp = epoch(get("updated_at")).unwrap_or(now);
-    let started_at = epoch(get("started_at")).unwrap_or(stamp);
-    let wait_str = if state == "done" {
-        age((now - started_at).max(0))
-    } else {
-        age((now - stamp).max(0))
-    };
-
-    let mission = if minimal {
-        None
-    } else {
-        text(alt(get("mission"), None))
-    };
-    let next = if minimal {
-        None
-    } else {
-        text(alt(get("next"), None))
-    };
-
-    let main_text = header_line(
-        folder,
-        mission.as_deref(),
-        next.as_deref(),
-        state,
-        is_permission,
-        &wait_str,
-        minimal,
-    );
-
+    let ping = FirstPing::of(file, now, minimal);
+    let main_text = ping.header(true, minimal);
     let mut blocks = vec![section_block(&main_text)];
-    if state == "done" {
-        blocks.push(context_block(copy::SLACK_APP_FINISHED_CONTEXT));
-    } else if is_permission {
-        // No command text: Slack gets only what rule 4 lists (RF-16).
-        blocks.push(context_block(copy::SLACK_APP_PERMISSION_CONTEXT));
-    } else {
-        // Minimal is n3's "Folder only" sample: the header line only, with
-        // no terminal tab line and no Mute button (RF-27, RF-27b).
-        if let Some(label) = terminal_label(file).filter(|_| !minimal) {
-            blocks.push(context_block(&copy::slack_terminal(&label)));
-        }
+    if let Some(c) = ping.context(true) {
+        blocks.push(context_block(&c));
+    }
+    if ping.state != "done" && !ping.is_permission {
         if let Some(token) = mute.filter(|_| !minimal && takes_mute_button(file)) {
             blocks.push(mute_actions_block(token));
         }
@@ -189,6 +270,20 @@ pub fn first_ping_payload(
         "unfurl_links": false,
         "unfurl_media": false,
     })
+}
+
+/// The first ping's words as plain lines, for the terminal app's preview
+/// (M1): the same parts as `first_ping_payload`, without Slack's markup, and
+/// without the Mute button, a control rather than words.
+pub fn first_ping_lines(file: &Map<String, Value>, now: i64, minimal: bool) -> Vec<String> {
+    let ping = FirstPing::of(file, now, minimal);
+    let mut lines: Vec<String> = ping
+        .header(false, minimal)
+        .lines()
+        .map(str::to_string)
+        .collect();
+    lines.extend(ping.context(false));
+    lines
 }
 
 /// Thread reminder payload (`chat.postMessage` with `thread_ts`).
@@ -417,6 +512,51 @@ mod tests {
 
     const NOW: i64 = 1_764_858_600;
     const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+
+    /// M1: the terminal app's preview gets the first ping's words from the
+    /// same parts as the payload, without Slack's markup: a `*` or `&` in a
+    /// name stays as it is.
+    #[test]
+    fn first_ping_lines_are_the_payload_words_without_markup() {
+        let f = file_map(
+            json!({"cwd": "/w/a*b", "state": "needs-you", "reason": "question",
+            "mission": "fix <auth> & tests", "next": "run *all*",
+            "terminal": {"label": "iTerm2 · tab 3"}, "updated_at": NOW - 600}),
+        );
+        assert_eq!(
+            first_ping_lines(&f, NOW, false),
+            [
+                "✋ a*b · fix <auth> & tests — needs you, waiting 10m",
+                "Next: run *all*",
+                "In iTerm2 · tab 3",
+            ]
+        );
+        assert_eq!(
+            first_ping_lines(&f, NOW, true),
+            ["✋ a*b — needs you, waiting 10m"]
+        );
+        let p = file_map(
+            json!({"cwd": "/w/a*b", "state": "needs-you", "reason": "permission",
+            "mission": "m", "next": "n", "updated_at": NOW - 600}),
+        );
+        assert_eq!(
+            first_ping_lines(&p, NOW, false),
+            [
+                "✋ a*b · m — wants to run a command, waiting 10m",
+                copy::SLACK_APP_PERMISSION_CONTEXT,
+            ]
+        );
+        // The payload says the same words, with the markup.
+        let payload = first_ping_payload("C1", None, &f, NOW, false);
+        assert_eq!(
+            payload["text"],
+            "✋ *a*b* · fix &lt;auth&gt; &amp; tests — needs you, waiting 10m\nNext: run *all*"
+        );
+        assert_eq!(
+            payload["blocks"][1]["elements"][0]["text"],
+            "In iTerm2 · tab 3"
+        );
+    }
 
     fn file_map(v: Value) -> Map<String, Value> {
         v.as_object().unwrap().clone()

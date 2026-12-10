@@ -770,7 +770,11 @@ fn ping_lines(state: &AppState, s: &SessionItem, mode: ColorMode) -> Vec<Line<'s
             ("·", tokens::color::TEXT_DIM)
         };
         let what = if sent {
-            let chs: Vec<&str> = st.channels.iter().map(|c| channel_word(c)).collect();
+            let chs: Vec<&str> = st
+                .channels
+                .iter()
+                .map(|c| channel_word(c, state.is_mac))
+                .collect();
             Span::styled(
                 format!("sent to {}", chs.join(", ")),
                 sty(tokens::color::TEXT, None, mode),

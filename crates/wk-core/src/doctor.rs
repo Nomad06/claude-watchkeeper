@@ -313,8 +313,14 @@ fn app_installed(p: &Probe) -> bool {
     if !p.mac || p.home.as_os_str().is_empty() {
         return false;
     }
+    // `WATCHKEEPER_SYSTEM_APPS` stands in for /Applications in tests only,
+    // as in install.sh, so a test never looks at (or `pgrep`s for) the
+    // machine's own app.
+    let system = (p.env)("WATCHKEEPER_SYSTEM_APPS")
+        .filter(|d| !d.is_empty())
+        .unwrap_or_else(|| "/Applications".into());
     let apps = [
-        PathBuf::from("/Applications/Watchkeeper.app"),
+        Path::new(&system).join("Watchkeeper.app"),
         p.home.join("Applications/Watchkeeper.app"),
     ];
     apps.iter().any(|a| (p.exists)(a))
@@ -835,6 +841,23 @@ mod tests {
             "Watchkeeper.app is not running. Open it from Applications."
         );
         assert_eq!(*w.calls.borrow(), ["/usr/bin/pgrep -x Watchkeeper"]);
+    }
+
+    #[test]
+    fn system_apps_override_replaces_slash_applications() {
+        // World::new() has /Applications/Watchkeeper.app. With the override
+        // pointing elsewhere, that copy no longer counts and pgrep never runs.
+        let mut w = World::new();
+        let sys = w.dir.path().join("system-apps");
+        w.env
+            .push(("WATCHKEEPER_SYSTEM_APPS", sys.display().to_string()));
+        let c = w.go(Ok(Vec::new()), &no_list(), "");
+        assert!(!ids(&c).contains(&"menu_bar"));
+        assert!(w.calls.borrow().iter().all(|c| !c.contains("pgrep")));
+        // The app in the override folder counts.
+        w.existing.push(sys.join("Watchkeeper.app"));
+        let c = w.go(Ok(Vec::new()), &no_list(), "");
+        assert!(ids(&c).contains(&"menu_bar"));
     }
 
     #[test]
