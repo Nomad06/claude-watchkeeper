@@ -25,6 +25,7 @@ pub enum Rule {
     Steps,
     Weekdays,
     Sound,
+    Digest,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -45,7 +46,7 @@ const fn s(key: &'static str, default: &'static str, group: &'static str, rule: 
 }
 
 /// In the order of the settings screen.
-pub static ALL: [Setting; 17] = [
+pub static ALL: [Setting; 19] = [
     s("stale_minutes", "15", "watch", Rule::Minutes),
     s("enforce_footer", "0", "watch", Rule::Bool),
     s("notify", "desktop", "signals", Rule::Channels),
@@ -75,6 +76,12 @@ pub static ALL: [Setting; 17] = [
         "signals",
         Rule::OneOf(&["auto", "off"]),
     ),
+    s(
+        "slack_mode",
+        "webhook",
+        "signals",
+        Rule::OneOf(&["webhook", "app"]),
+    ),
     s("logbook_after", "60", "logbook", Rule::Minutes),
     s("logbook_days", "30", "logbook", Rule::Days),
     s(
@@ -83,6 +90,7 @@ pub static ALL: [Setting; 17] = [
         "logbook",
         Rule::OneOf(&["basic", "ai"]),
     ),
+    s("digest", "off", "logbook", Rule::Digest),
 ];
 
 pub fn find(key: &str) -> Option<&'static Setting> {
@@ -119,6 +127,22 @@ pub fn parse_weekdays(v: &str) -> Option<[bool; 7]> {
     Some(out)
 }
 
+/// `HH:MM` (24-hour, `HH <= 23`, `MM <= 59`). `"off"` and invalid values give `None`.
+pub fn parse_digest(v: &str) -> Option<(u32, u32)> {
+    let (hh, mm) = v.split_once(':')?;
+    if hh.is_empty()
+        || hh.len() > 2
+        || mm.len() != 2
+        || !hh.bytes().all(|b| b.is_ascii_digit())
+        || !mm.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let h: u32 = hh.parse().ok().filter(|h| *h <= 23)?;
+    let m: u32 = mm.parse().ok().filter(|m| *m <= 59)?;
+    Some((h, m))
+}
+
 /// What the setting does at `value`, as the bash scripts read it.
 pub fn describe(s: &Setting, value: &str) -> String {
     match s.key {
@@ -143,12 +167,17 @@ pub fn describe(s: &Setting, value: &str) -> String {
         },
         "notify_sound" => copy::NOTIFY_SOUND_DESCRIPTION.into(),
         "native_notifications" => copy::NATIVE_NOTIFICATIONS_DESCRIPTION.into(),
+        "slack_mode" => copy::SLACK_MODE_DESCRIPTION.into(),
         "logbook_after" => "idle minutes before an open session gets an entry".into(),
         "logbook_days" => "days to keep the logbook".into(),
         "logbook_summary" if value == "ai" => {
             "Haiku writes a 4-line summary (uses your plan)".into()
         }
         "logbook_summary" => "mission and next step only".into(),
+        "digest" => match parse_digest(value) {
+            Some((h, m)) => copy::digest_set(&format!("{h:02}:{m:02}")),
+            None => copy::DIGEST_DESCRIPTION_OFF.into(),
+        },
         _ => String::new(),
     }
 }
@@ -268,6 +297,15 @@ pub fn validate(key: &str, value: &str) -> Result<String, String> {
                 Ok(value.into())
             } else {
                 Err(copy::NOTIFY_SOUND_REFUSED.into())
+            }
+        }
+        Rule::Digest => {
+            if value == "off" {
+                Ok("off".into())
+            } else if let Some((h, m)) = parse_digest(value) {
+                Ok(format!("{h:02}:{m:02}"))
+            } else {
+                Err(copy::DIGEST_REFUSED.into())
             }
         }
     }
@@ -758,5 +796,39 @@ mod tests {
                 Err("Use auto or off".into())
             );
         }
+    }
+
+    #[test]
+    fn m8_slack_app_settings_validate_and_describe() {
+        assert_eq!(validate("slack_mode", "webhook"), Ok("webhook".into()));
+        assert_eq!(validate("slack_mode", "app"), Ok("app".into()));
+        assert_eq!(
+            validate("slack_mode", "bot"),
+            Err("Use webhook or app".into())
+        );
+        assert_eq!(validate("digest", "off"), Ok("off".into()));
+        assert_eq!(validate("digest", "18:00"), Ok("18:00".into()));
+        assert_eq!(validate("digest", "9:05"), Ok("09:05".into()));
+        assert_eq!(validate("digest", "0:00"), Ok("00:00".into()));
+        assert_eq!(validate("digest", "23:59"), Ok("23:59".into()));
+        for bad in ["on", "24:00", "18:60", "18:0", "1800", "-1:00"] {
+            assert_eq!(
+                validate("digest", bad),
+                Err(copy::DIGEST_REFUSED.into()),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            describe(find("digest").unwrap(), "off"),
+            copy::DIGEST_DESCRIPTION_OFF
+        );
+        assert_eq!(
+            describe(find("digest").unwrap(), "18:00"),
+            "daily Slack summary at 18:00"
+        );
+        assert_eq!(
+            describe(find("slack_mode").unwrap(), "app"),
+            copy::SLACK_MODE_DESCRIPTION
+        );
     }
 }

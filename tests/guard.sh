@@ -11,13 +11,19 @@ GUARDED_TOOLS="osascript notify-send curl security claude launchctl systemctl $T
 # Set by the caller's own terminal; a hook reads them and may ask that terminal.
 TERMINAL_VARS="TMUX TMUX_PANE TERM_PROGRAM ITERM_SESSION_ID TERM_SESSION_ID WEZTERM_PANE WEZTERM_UNIX_SOCKET KITTY_WINDOW_ID KITTY_LISTEN_ON WAYLAND_DISPLAY DISPLAY"
 
+# A Slack Web API base nothing listens on: no test can reach slack.com (rule 8).
+# A test with a fake Slack sets its own loopback base for that run.
+DEAD_SLACK_API="http://127.0.0.1:9/api"
+
 # guard_env: unset every terminal variable, so a run inside the developer's own
-# tmux or terminal records nothing of it and never asks it anything.
+# tmux or terminal records nothing of it and never asks it anything; point
+# Slack at a dead loopback port.
 guard_env() {
   local name
   for name in $TERMINAL_VARS; do
     unset "$name"
   done
+  export WATCHKEEPER_SLACK_API_BASE="$DEAD_SLACK_API"
 }
 
 # terminal_fakes DIR LOG: a fake in DIR for each terminal tool. Each appends its
@@ -46,7 +52,8 @@ terminal_fakes() {
 # guard_fakes DIR: exit 1 unless secrets use the file, every guarded tool resolves
 # inside DIR, WATCHKEEPER_CLAUDE is a fake in DIR (the binary looks for claude in
 # HOME and system folders before PATH), HOME is inside DIR's parent, the test's
-# temp folder (ruling R2-24), and no terminal variable is set (guard_env).
+# temp folder (ruling R2-24), no terminal variable is set and Slack's API base is
+# a loopback address (guard_env).
 guard_fakes() {
   local dir="${1:-}" root name found
   dir="${dir%/}"
@@ -89,4 +96,10 @@ guard_fakes() {
       exit 1
     fi
   done
+  case "${WATCHKEEPER_SLACK_API_BASE:-}" in
+    *@*) ;;
+    http://127.0.0.1:*) return 0 ;;
+  esac
+  echo "guard: WATCHKEEPER_SLACK_API_BASE is ${WATCHKEEPER_SLACK_API_BASE:-unset}, not a loopback address" >&2
+  exit 1
 }

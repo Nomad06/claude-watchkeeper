@@ -168,7 +168,7 @@ A `~` before the time means nobody has looked at the session for a while. Colors
 curl -fsSL https://raw.githubusercontent.com/Nomad06/claude-watchkeeper/main/install.sh | bash -s -- --uninstall
 ```
 
-This stops the watchkeeper agent and removes its login service, takes `Watchkeeper.app` out of Login Items and removes it from `~/Applications` and `/Applications` (an app of that name that isn't ours is left alone), removes the `watchkeeper` command and its link in `~/.local/bin` (a file of that name that isn't ours is left alone), stops pending reminders and deletes your Slack link from the Keychain. Add `--purge` at the end to also delete the saved session data and the logbook.
+This stops the watchkeeper agent and removes its login service, takes `Watchkeeper.app` out of Login Items and removes it from `~/Applications` and `/Applications` (an app of that name that isn't ours is left alone), removes the `watchkeeper` command and its link in `~/.local/bin` (a file of that name that isn't ours is left alone), stops pending reminders and deletes your Slack webhook link and app tokens from the Keychain. Add `--purge` at the end to also delete the saved session data and the logbook.
 To switch watchkeeper off without uninstalling, use `/plugin` inside Claude Code.
 
 ## Notifications
@@ -187,7 +187,10 @@ curl -fsSL https://raw.githubusercontent.com/Nomad06/claude-watchkeeper/main/ins
 
 You can also send a test notification from Settings (*Send test*). To pause pings for an hour, right-click the icon → *Pause 1 hour*, or use *Pause 1 hour* at the bottom of the list.
 
-**Slack** needs a Slack "incoming webhook" link, which can only post into the one channel you pick. The setup walks you through it: create an app at [api.slack.com/apps](https://api.slack.com/apps) → *Incoming Webhooks* → *Add New Webhook to Workspace* → pick a channel (a private channel or your own DM) → paste the link. Some workspaces only let admins add apps; then ask your Slack admin, or stay with Mac notifications.
+**Slack** supports two modes (pick either one during `install.sh --notifications`):
+
+- **Webhook mode (default):** creates one "incoming webhook" URL (`https://hooks.slack.com/...`) that posts plain messages into a single channel with no threads, edits, or buttons.
+- **App mode (`slack_mode=app`):** create a Slack app from [the manifest](docs/build/spec/slack-app-manifest.yml) at [api.slack.com/apps](https://api.slack.com/apps) (*Create New App → From a manifest*), invite `@Watchkeeper` to one channel, and paste your bot token (`xoxb-…`), app-level token (`xapp-…` for Socket Mode), and channel ID. The background agent holds an outbound Socket Mode connection (no public server needed), sends reminders into the session's thread, updates the original message when you answer, adds a **Mute this session** button while that connection is up (otherwise, and with `notify_detail=minimal`, the message goes out without it), and can post a daily Logbook summary when `digest=HH:MM` is set (e.g. `digest=18:00`). The setup checks the app-level token with Slack and forgets the tokens if Slack refuses it. Use one Slack app per computer. A webhook link you already set up stays, even when the app setup fails: while the agent isn't running, the bash timers still send through it, and `watchkeeper doctor` tells you whether they have one. Slack never receives your prompts, transcript, paths, the command a permission prompt asks about, or any control to reply or approve commands.
 
 ## Logbook
 
@@ -198,7 +201,7 @@ Want a short summary of each session too? Add `logbook_summary=ai` to the settin
 ## Privacy
 
 - **Your data stays on your computer.** No account, no server, no analytics. Watchkeeper makes no network requests, except the Slack messages if you turn them on, and the AI summary if you turn it on.
-- **What Slack receives:** the folder name, how long the session has waited, and the mission and next step from Claude's status line, as in the example above. Nothing else is sent: not your prompts, not the transcript, not your code. The status line is written by Claude, so it can mention what you are working on. Add `notify_detail=minimal` to send only the folder name and the waiting time.
+- **What Slack receives:** the folder name, how long the session has waited, and the mission and next step from Claude's status line, as in the example above. In app mode the message also names the terminal tab (for example `In iTerm2 tab 3`), an answered message shows when you answered, a reminder says when the last one comes, and the daily summary lists the day's folders with their missions and next steps. Nothing else is sent: not your prompts, not the transcript, not your code, not the command a permission prompt asks about. The status line is written by Claude, so it can mention what you are working on. Add `notify_detail=minimal` to send only the folder name and the waiting time (and, in app mode, those times): no mission, no next step, no terminal tab, no Mute button; the daily summary then lists only the folders and which are still open.
 - **Your Slack link** is a secret. It is stored in the macOS Keychain (on Linux, in a file only you can read), never in a settings file, never on a command line, and the uninstaller deletes it.
 - **The AI summary** (off unless you turn it on) sends the last part of the session transcript to Claude, the same service the session itself already uses, with session saving turned off.
 - It keeps one small file per session in `~/.claude/watchkeeper/sessions/`: the mission, state and next step from the status line, the session's folder and transcript paths, the terminal it runs in (app, tab label, tty, tmux pane and server socket, kitty socket), timestamps, and the first 60 characters of your first prompt. Files older than 7 days are deleted automatically. The logbook keeps entries for 30 days.
@@ -283,8 +286,7 @@ Without the agent, the bash timers send the notifications and write the logbook,
 ## Roadmap
 
 - **Reply and approve from the menu bar:** until then, the menu bar jumps to the session's terminal.
-- **More places for the logbook:** for example a Notion page or a Slack digest.
-- **Reply from Slack:** answer a waiting session without going back to the terminal.
+- **More places for the logbook:** for example a Notion page.
 
 Ideas and pull requests are welcome.
 

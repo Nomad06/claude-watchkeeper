@@ -14,6 +14,7 @@ pub enum Key {
     CatchUp(u32),
     Logbook,
     Ended,
+    SlackAnswered,
 }
 
 impl Key {
@@ -23,6 +24,7 @@ impl Key {
             Key::CatchUp(n) => format!("q{n}"),
             Key::Logbook => "l".into(),
             Key::Ended => "e".into(),
+            Key::SlackAnswered => "sa".into(),
         }
     }
 
@@ -35,6 +37,7 @@ impl Key {
         match s {
             "l" => Some(Key::Logbook),
             "e" => Some(Key::Ended),
+            "sa" => Some(Key::SlackAnswered),
             _ => match s.strip_prefix('n') {
                 Some(r) => level(r).map(Key::Step),
                 None => s.strip_prefix('q').and_then(level).map(Key::CatchUp),
@@ -148,6 +151,7 @@ pub fn records(root: &Path, sid: &str, stamp: i64, now: i64) -> Vec<Record> {
         Key::CatchUp(n) => (1, n),
         Key::Logbook => (2, 0),
         Key::Ended => (3, 0),
+        Key::SlackAnswered => (4, 0),
     });
     out
 }

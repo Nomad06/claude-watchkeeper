@@ -44,6 +44,18 @@ valid_slack_url() {  # only Slack's own webhook hosts, plain characters only
   printf '%s' "$1" | grep -qE '^https://hooks\.slack\.com/(services|workflows|triggers)/[A-Za-z0-9/_-]+$'
 }
 
+valid_slack_bot_token() {  # xoxb-..., safe ASCII characters only
+  printf '%s' "$1" | grep -qE '^xoxb-[A-Za-z0-9._-]{6,250}$'
+}
+
+valid_slack_app_token() {  # xapp-..., safe ASCII characters only
+  printf '%s' "$1" | grep -qE '^xapp-[A-Za-z0-9._-]{6,250}$'
+}
+
+valid_slack_channel() {  # C/G/D channel ID
+  printf '%s' "$1" | grep -qE '^[CGD][A-Z0-9]{6,23}$'
+}
+
 secret_get() {  # secret_get NAME
   if use_keychain; then
     security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$1" -w 2>/dev/null
@@ -101,6 +113,46 @@ notify_slack() {  # notify_slack TEXT  (Slack mrkdwn; caller escapes user text)
   code=$(printf 'url = "%s"\n' "$url" | curl -sS -m 15 -o /dev/null -w '%{http_code}' --config - \
            -H 'Content-Type: application/json' --data-binary "$payload" 2>/dev/null) || return 1
   [ "$code" = 200 ]
+}
+
+slack_api_base() {  # the Slack Web API base; WATCHKEEPER_SLACK_API_BASE (a test's fake Slack) only on loopback
+  local b="${WATCHKEEPER_SLACK_API_BASE:-}"
+  if [ -z "$b" ]; then printf 'https://slack.com/api'; return 0; fi
+  case "$b" in *@*|*[[:space:]]*|*'"'*|*\\*) return 1 ;; esac
+  case "$b" in
+    http://127.0.0.1:*|http://localhost:*|http://\[::1\]:*) printf '%s' "${b%/}" ;;
+    *) return 1 ;;                            # refused, never silently swapped for slack.com
+  esac
+}
+
+slack_api() {  # slack_api METHOD TOKEN JSON: one Web API call; true only when Slack answers "ok": true
+  local base resp code ok=1
+  base=$(slack_api_base) || return 1
+  resp=$(mktemp) || return 1
+  # Token and URL go to curl on stdin (--config -), never on argv.
+  code=$(printf 'url = "%s/%s"\nheader = "Authorization: Bearer %s"\n' "$base" "$1" "$2" \
+           | curl -sS -m 15 -o "$resp" -w '%{http_code}' --config - \
+               -H 'Content-Type: application/json; charset=utf-8' --data-binary "$3" 2>/dev/null) || code=""
+  if [ "$code" = 200 ] && grep -q '"ok"[[:space:]]*:[[:space:]]*true' "$resp"; then ok=0; fi
+  rm -f "$resp"
+  return $ok
+}
+
+notify_slack_app() {  # notify_slack_app TEXT  (Slack app mode test message via chat.postMessage)
+  local bot_token channel payload
+  bot_token=$(secret_get slack-bot-token) || return 1
+  channel=$(secret_get slack-channel) || return 1
+  valid_slack_bot_token "$bot_token" || return 1
+  valid_slack_channel "$channel" || return 1
+  payload=$(printf '{"channel":%s,"text":%s,"unfurl_links":false,"unfurl_media":false}' "$(json_text "$channel")" "$(json_text "$1")")
+  slack_api chat.postMessage "$bot_token" "$payload"
+}
+
+slack_app_token_ok() {  # Slack accepts the stored app-level token for Socket Mode (apps.connections.open)
+  local app_token
+  app_token=$(secret_get slack-app-token) || return 1
+  valid_slack_app_token "$app_token" || return 1
+  slack_api apps.connections.open "$app_token" '{}'
 }
 
 channels() {  # configured channels, one per line: desktop, slack

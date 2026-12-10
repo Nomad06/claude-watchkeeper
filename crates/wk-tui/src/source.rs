@@ -4,8 +4,8 @@ use crate::model::{
     self, format_ymd, parse_config_list, parse_data_stats, parse_doctor, parse_history,
     parse_logbook_entries, parse_logbook_range, parse_problems, parse_sessions, parse_signals,
     parse_snapshot, parse_transcript_tail, shift_ymd, AppData, DataStatsItem, DoctorCheckItem,
-    HistorySegmentItem, LogbookDayItem, LogbookEntryItem, ProblemItem, SessionItem, SettingItem,
-    SignalsItem, TranscriptTurnItem,
+    HistorySegmentItem, LinkCheck, LogbookDayItem, LogbookEntryItem, ProblemItem, SessionItem,
+    SettingItem, SignalsItem, TranscriptTurnItem,
 };
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
@@ -143,13 +143,19 @@ pub struct LiveSource {
 
 impl LiveSource {
     pub fn start(root: PathBuf, tx: Sender<SourceEvent>) -> Self {
+        Self::start_with_check(root, tx, model::real_link_check)
+    }
+
+    /// `start` with the webhook link check passed in (RF-31), so a test can
+    /// pass one that starts no process (RF-1).
+    pub fn start_with_check(root: PathBuf, tx: Sender<SourceEvent>, check: LinkCheck) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let (cmd_tx, cmd_rx) = mpsc::channel::<SourceCmd>();
         let stop_bg = Arc::clone(&stop);
         let root_bg = root.clone();
         let tx_bg = tx.clone();
 
-        let handle = thread::spawn(move || run_loop(root_bg, tx_bg, cmd_rx, stop_bg));
+        let handle = thread::spawn(move || run_loop(root_bg, tx_bg, cmd_rx, stop_bg, check));
         Self {
             cmd_tx,
             stop,
@@ -314,14 +320,31 @@ pub fn load_data_stats(root: &Path) -> DataStatsItem {
     stats
 }
 
-fn push_snapshot(root: &Path, tx: &Sender<SourceEvent>, now: i64) {
+fn push_snapshot(root: &Path, tx: &Sender<SourceEvent>, now: i64, check: LinkCheck) {
     if let Some(snap) = client::request(root, &json!({"op": "snapshot", "id": 2}), AGENT_BUDGET) {
         if snap.get("ok").and_then(Value::as_bool) == Some(true) {
-            let _ = tx.send(SourceEvent::Snapshot(parse_snapshot(&snap)));
+            let _ = tx.send(SourceEvent::Snapshot(agent_snapshot(root, &snap)));
             return;
         }
     }
-    let _ = tx.send(SourceEvent::Snapshot(model::load_from_files(root, now)));
+    let _ = tx.send(SourceEvent::Snapshot(model::load_from_files_with_check(
+        root, now, check,
+    )));
+}
+
+/// The agent's snapshot, its sessions with their status-line missions.
+fn agent_snapshot(root: &Path, snap: &Value) -> AppData {
+    let mut data = parse_snapshot(snap);
+    model::fill_status_missions(root, &mut data.sessions);
+    data
+}
+
+/// The agent's sessions, with the status-line mission from each session file
+/// (RF-33): the agent's `mission` may be a guess that Slack never gets.
+fn agent_sessions(root: &Path, v: &Value) -> Vec<SessionItem> {
+    let mut list = parse_sessions(v);
+    model::fill_status_missions(root, &mut list);
+    list
 }
 
 // Toast words, as the Mac app says them (`Copy.swift`).
@@ -378,7 +401,7 @@ fn feedback(tx: &Sender<SourceEvent>, message: impl Into<String>, is_error: bool
     });
 }
 
-fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
+fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd, check: LinkCheck) {
     let now = wk_core::now();
     match cmd {
         SourceCmd::LoadDetail(sid) => {
@@ -434,7 +457,7 @@ fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
             }
         }
         SourceCmd::Refresh => {
-            push_snapshot(root, tx, now);
+            push_snapshot(root, tx, now, check);
         }
         SourceCmd::Jump { sid, attach } => {
             match ask(
@@ -503,7 +526,7 @@ fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
                     }
                 }
             }
-            push_snapshot(root, tx, now);
+            push_snapshot(root, tx, now, check);
             feedback(
                 tx,
                 if on {
@@ -547,7 +570,7 @@ fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
                     }
                 }
             }
-            push_snapshot(root, tx, now);
+            push_snapshot(root, tx, now, check);
             feedback(
                 tx,
                 if pause {
@@ -590,7 +613,7 @@ fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
                         _ => "Desktop test notification sent",
                     };
                     feedback(tx, sent, false);
-                    push_snapshot(root, tx, now);
+                    push_snapshot(root, tx, now, check);
                 }
                 Answer::Failed { code, .. } if code == "no_link" => {
                     feedback(tx, TEST_NO_LINK, true);
@@ -608,7 +631,7 @@ fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
             if let Some(rep) = reply {
                 if rep.get("ok").and_then(Value::as_bool) == Some(true) {
                     send_settings(root, tx);
-                    push_snapshot(root, tx, now);
+                    push_snapshot(root, tx, now, check);
                     feedback(tx, format!("Saved {key}"), false);
                 } else {
                     let msg = rep
@@ -622,7 +645,7 @@ fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
             match settings::write(root, &key, &value) {
                 Ok(_) => {
                     send_settings(root, tx);
-                    push_snapshot(root, tx, now);
+                    push_snapshot(root, tx, now, check);
                     feedback(tx, format!("Saved {key}"), false);
                 }
                 Err(msg) => {
@@ -639,7 +662,7 @@ fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
             if let Some(rep) = reply {
                 if rep.get("ok").and_then(Value::as_bool) == Some(true) {
                     send_settings(root, tx);
-                    push_snapshot(root, tx, now);
+                    push_snapshot(root, tx, now, check);
                     feedback(tx, format!("Reset {key} to default"), false);
                 } else {
                     let message = rep
@@ -654,7 +677,7 @@ fn execute_cmd(root: &Path, tx: &Sender<SourceEvent>, cmd: SourceCmd) {
                 match settings::write(root, &key, st.default) {
                     Ok(_) => {
                         send_settings(root, tx);
-                        push_snapshot(root, tx, now);
+                        push_snapshot(root, tx, now, check);
                         feedback(tx, format!("Reset {key} to default"), false);
                     }
                     Err(msg) => feedback(tx, msg, true),
@@ -707,9 +730,14 @@ fn try_subscribe(root: &Path) -> Option<(BufReader<UnixStream>, UnixStream)> {
     Some((BufReader::new(stream), writer))
 }
 
-fn handle_cmds(root: &Path, tx: &Sender<SourceEvent>, cmd_rx: &Receiver<SourceCmd>) {
+fn handle_cmds(
+    root: &Path,
+    tx: &Sender<SourceEvent>,
+    cmd_rx: &Receiver<SourceCmd>,
+    check: LinkCheck,
+) {
     while let Ok(cmd) = cmd_rx.try_recv() {
-        execute_cmd(root, tx, cmd);
+        execute_cmd(root, tx, cmd, check);
     }
 }
 
@@ -718,19 +746,24 @@ fn run_loop(
     tx: Sender<SourceEvent>,
     cmd_rx: Receiver<SourceCmd>,
     stop: Arc<AtomicBool>,
+    check: LinkCheck,
 ) {
     let now = wk_core::now();
     if let Some(snap) = client::request(&root, &json!({"op": "snapshot", "id": 1}), AGENT_BUDGET) {
         if snap.get("ok").and_then(Value::as_bool) == Some(true) {
             let _ = tx.send(SourceEvent::Connected(true));
-            let _ = tx.send(SourceEvent::Snapshot(parse_snapshot(&snap)));
+            let _ = tx.send(SourceEvent::Snapshot(agent_snapshot(&root, &snap)));
         } else {
             let _ = tx.send(SourceEvent::Connected(false));
-            let _ = tx.send(SourceEvent::Snapshot(model::load_from_files(&root, now)));
+            let _ = tx.send(SourceEvent::Snapshot(model::load_from_files_with_check(
+                &root, now, check,
+            )));
         }
     } else {
         let _ = tx.send(SourceEvent::Connected(false));
-        let _ = tx.send(SourceEvent::Snapshot(model::load_from_files(&root, now)));
+        let _ = tx.send(SourceEvent::Snapshot(model::load_from_files_with_check(
+            &root, now, check,
+        )));
     }
 
     let today = format_ymd(now, None);
@@ -747,13 +780,13 @@ fn run_loop(
     let _ = tx.send(SourceEvent::DataStats(load_data_stats(&root)));
 
     while !stop.load(Ordering::Relaxed) {
-        handle_cmds(&root, &tx, &cmd_rx);
+        handle_cmds(&root, &tx, &cmd_rx, check);
 
         if let Some((mut reader, _writer)) = try_subscribe(&root) {
             let _ = tx.send(SourceEvent::Connected(true));
             let mut line = String::new();
             while !stop.load(Ordering::Relaxed) {
-                handle_cmds(&root, &tx, &cmd_rx);
+                handle_cmds(&root, &tx, &cmd_rx, check);
                 line.clear();
                 match reader.read_line(&mut line) {
                     Ok(0) => {
@@ -764,7 +797,8 @@ fn run_loop(
                         if let Ok(v) = serde_json::from_str::<Value>(&line) {
                             match v.get("event").and_then(Value::as_str) {
                                 Some("sessions") => {
-                                    let _ = tx.send(SourceEvent::Sessions(parse_sessions(
+                                    let _ = tx.send(SourceEvent::Sessions(agent_sessions(
+                                        &root,
                                         &v["sessions"],
                                     )));
                                 }
@@ -799,11 +833,11 @@ fn run_loop(
             let _ = tx.send(SourceEvent::Connected(false));
             let next_poll = Instant::now() + Duration::from_secs(2);
             while !stop.load(Ordering::Relaxed) && Instant::now() < next_poll {
-                handle_cmds(&root, &tx, &cmd_rx);
+                handle_cmds(&root, &tx, &cmd_rx, check);
                 thread::sleep(Duration::from_millis(100));
             }
             if !stop.load(Ordering::Relaxed) {
-                let data = model::load_from_files(&root, wk_core::now());
+                let data = model::load_from_files_with_check(&root, wk_core::now(), check);
                 let _ = tx.send(SourceEvent::Snapshot(data));
             }
         }
@@ -835,7 +869,7 @@ mod tests {
 
     fn events_of(root: &Path, cmd: SourceCmd) -> Vec<SourceEvent> {
         let (tx, rx) = mpsc::channel();
-        execute_cmd(root, &tx, cmd);
+        execute_cmd(root, &tx, cmd, crate::model::real_link_check);
         drop(tx);
         rx.into_iter().collect()
     }
@@ -1154,6 +1188,64 @@ mod tests {
                 .files,
             5
         );
+    }
+
+    /// RF-33: sessions from the agent carry the session file's status-line
+    /// mission for the Slack preview, since the agent's `mission` may be a
+    /// guess; the list keeps the agent's.
+    #[test]
+    fn agent_sessions_carry_the_status_line_mission() {
+        let t = crate::testutil::TempRoot::new();
+        t.put(
+            "sessions/s-guess.json",
+            r#"{"session_id":"s-guess","mission_guess":"fix the login page"}"#,
+        );
+        t.put(
+            "sessions/s-set.json",
+            r#"{"session_id":"s-set","mission":"ship the login fix"}"#,
+        );
+        let session = |sid: &str, mission: &str| {
+            json!({"sid": sid, "folder": "app", "cwd": "/x/app", "group": 1,
+                   "state": "needs-you", "reason": "question", "mission": mission})
+        };
+        let sessions = json!([
+            session("s-guess", "fix the login page"),
+            session("s-set", "ship the login fix"),
+            session("../s-set", "ship the login fix"),
+        ]);
+        let snap = sessions.clone();
+        let _agent = crate::testutil::FakeAgent::start(t.path(), move |req| {
+            Some(json!({"id": req["id"], "ok": true, "sessions": snap,
+                        "signals": {}, "problems": []}))
+        });
+        let (tx, rx) = mpsc::channel();
+        push_snapshot(t.path(), &tx, 0, crate::model::real_link_check);
+        drop(tx);
+        let data = rx
+            .into_iter()
+            .find_map(|e| match e {
+                SourceEvent::Snapshot(d) => Some(d),
+                _ => None,
+            })
+            .unwrap();
+        let check = |list: &[crate::model::SessionItem]| {
+            let m = |sid: &str| {
+                let s = list.iter().find(|s| s.sid == sid).unwrap();
+                (s.mission.clone(), s.status_mission.clone())
+            };
+            assert_eq!(m("s-guess"), ("fix the login page".into(), None));
+            assert_eq!(
+                m("s-set"),
+                (
+                    "ship the login fix".into(),
+                    Some("ship the login fix".into())
+                )
+            );
+            assert_eq!(m("../s-set").1, None, "not a session file name");
+        };
+        check(&data.sessions);
+        // The agent's `sessions` events go the same way.
+        check(&agent_sessions(t.path(), &sessions));
     }
 
     /// RF-25: the terminal app shows no banners, so it subscribes with

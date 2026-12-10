@@ -93,6 +93,7 @@ impl Fixture {
             .env("TZ", "UTC")
             .env("WATCHKEEPER_SECRET_BACKEND", "file")
             .env("WATCHKEEPER_CLAUDE", bin.join("claude"))
+            .env("WATCHKEEPER_SLACK_API_BASE", DEAD_SLACK_API)
             .env("WATCHKEEPER_SYSTEM_APPS", self.dir.join("system-apps"));
         let env: Vec<(String, String)> = c
             .get_envs()
@@ -377,6 +378,11 @@ impl Drop for AgentProc {
     }
 }
 
+/// The Slack Web API base every guarded run gets: a loopback port nothing
+/// listens on (rule 8: no test can reach slack.com). A test with a fake Slack
+/// server sets its own loopback base after `cmd()`.
+pub const DEAD_SLACK_API: &str = "http://127.0.0.1:9/api";
+
 /// Every tool a sender, the agent, the installer or a jump may start by bare
 /// name: the 7 from M2, then the terminal tools, then the installer's `pkill`
 /// and `defaults` (they reach the real SwiftBar and its settings).
@@ -452,7 +458,13 @@ pub fn write_fakes(bin: &Path, calls: &Path, answers: &Path, sent_log: &Path, na
 /// unless secrets use the file, every guarded name resolves inside `bin` on
 /// its `PATH` and `WATCHKEEPER_CLAUDE` is inside `bin`.
 fn guard(bin: &Path, env: &[(String, String)]) {
-    let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+    // The last value of a key is the one the child gets (`set_env` appends).
+    let get = |k: &str| {
+        env.iter()
+            .rev()
+            .find(|(n, _)| n == k)
+            .map(|(_, v)| v.as_str())
+    };
     assert_eq!(get("WATCHKEEPER_SECRET_BACKEND"), Some("file"), "guard");
     for name in GUARDED {
         match lookup(name, get("PATH").unwrap_or("")) {
@@ -467,6 +479,11 @@ fn guard(bin: &Path, env: &[(String, String)]) {
     assert!(
         claude.starts_with(bin),
         "guard: WATCHKEEPER_CLAUDE is not a fake"
+    );
+    let slack = get("WATCHKEEPER_SLACK_API_BASE").unwrap_or("");
+    assert!(
+        slack.starts_with("http://127.0.0.1:") && !slack.contains('@'),
+        "guard: WATCHKEEPER_SLACK_API_BASE is not a loopback address"
     );
     // The doctor looks for Watchkeeper.app here instead of /Applications.
     let apps = Path::new(get("WATCHKEEPER_SYSTEM_APPS").unwrap_or(""));
@@ -621,6 +638,7 @@ impl Fakes {
                 "WATCHKEEPER_CLAUDE".into(),
                 s(self.fakebin().join("claude")),
             ),
+            ("WATCHKEEPER_SLACK_API_BASE".into(), DEAD_SLACK_API.into()),
             (
                 "WATCHKEEPER_SYSTEM_APPS".into(),
                 s(self.tmp.join("system-apps")),
@@ -674,6 +692,30 @@ fn fakes_guard_refuses_real_tools() {
     let f = Fakes::new(t.path());
     f.check();
     std::fs::remove_file(f.fakebin().join("osascript")).unwrap();
+    f.check();
+}
+
+#[test]
+#[should_panic(expected = "guard: WATCHKEEPER_SLACK_API_BASE")]
+fn fakes_guard_refuses_a_slack_base_off_loopback() {
+    let t = tempdir();
+    let f = Fakes::new(t.path());
+    f.check();
+    let mut env = f.env();
+    env.retain(|(k, _)| k != "WATCHKEEPER_SLACK_API_BASE");
+    guard(&f.fakebin(), &env);
+}
+
+/// `set_env` appends, and the child gets a key's last value: the guard
+/// checks that value of `env()`. (A value a test sets on the `Command` after
+/// `cmd()` is not seen by the guard.)
+#[test]
+#[should_panic(expected = "guard: WATCHKEEPER_SLACK_API_BASE")]
+fn fakes_guard_reads_the_value_the_child_gets() {
+    let t = tempdir();
+    let f = Fakes::new(t.path());
+    f.check();
+    f.set_env("WATCHKEEPER_SLACK_API_BASE", "https://slack.com/api");
     f.check();
 }
 

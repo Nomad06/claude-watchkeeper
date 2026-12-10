@@ -68,6 +68,8 @@ fn session(
         question: None,
         ping_steps: Vec::new(),
         ping_next: None,
+        // The design's missions are status-line ones, what Slack gets.
+        status_mission: (!mission.is_empty() && mission != "—").then(|| mission.to_string()),
     }
 }
 
@@ -804,7 +806,7 @@ fn live_source_falls_back_to_files() {
     // No agent running: LiveSource loads the session straight from the files
     // and runs the actions on them.
     let (tx, rx) = mpsc::channel();
-    let live = LiveSource::start(wk.clone(), tx.clone());
+    let live = LiveSource::start_with_check(wk.clone(), tx.clone(), file_link_check);
     let deadline = Instant::now() + Duration::from_secs(3);
     let mut got_file_session = None;
     while Instant::now() < deadline {
@@ -874,6 +876,48 @@ fn live_source_falls_back_to_files() {
     );
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// RF-1: the webhook link check these tests pass: the secret file only,
+/// with a runner that refuses to start a process.
+fn file_link_check(root: &Path) -> Option<bool> {
+    let no_process = |_: &wk_core::proc::Spec, _| -> Result<Vec<u8>, wk_core::proc::RunError> {
+        panic!("a test started a process")
+    };
+    wk_core::notify::slack_link_known(&no_process, root, false)
+}
+
+/// RF-1: these tests, and the watchkeeper crate's, link the library without
+/// `cfg(test)`, so the real link check (`security` on a Mac) is live there.
+/// None of them may reach it: no test file calls the entry points that use
+/// it, only the `_with_check` ones.
+#[test]
+fn no_test_reaches_the_real_link_check() {
+    let real = [
+        format!("LiveSource::{}(", "start"),
+        format!("{}(", "load_from_files"),
+        format!("{}(", "render_once_for_perf"),
+        format!("::{}", "real_link_check"),
+    ];
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut seen = 0;
+    for dir in [
+        crates.join("wk-tui/tests"),
+        crates.join("watchkeeper/tests"),
+    ] {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            seen += 1;
+            let text = std::fs::read_to_string(&path).unwrap();
+            for r in &real {
+                assert!(!text.contains(r.as_str()), "{} calls {r}", path.display());
+            }
+        }
+    }
+    assert!(seen > 2, "the scan found no test files");
 }
 
 fn screen_text(state: &AppState, width: u16, height: u16) -> String {
@@ -2223,7 +2267,7 @@ fn slack_preview_follows_the_composer() {
         "{text}"
     );
 
-    st.data.sessions[0].mission = "fix <auth> & tests".into();
+    st.data.sessions[0].status_mission = Some("fix <auth> & tests".into());
     let text = screen_text(&st, 164, 34);
     assert!(
         text.contains("docs · fix <auth> & tests — needs you"),
@@ -2237,6 +2281,326 @@ fn slack_preview_follows_the_composer() {
     let text = screen_text(&st, 164, 34);
     assert!(text.contains(" docs — needs you, waiting 10m"), "{text}");
     assert!(!text.contains("Next: approve"), "{text}");
+}
+
+/// M8: in app mode the preview is what the Slack app composer posts: the
+/// header, the next step and the terminal tab line, in plain words; with
+/// `notify_detail=minimal` the header line only (RF-27, RF-27b).
+#[test]
+fn app_mode_preview_shows_what_the_slack_app_sends() {
+    let mut st = design_state();
+    st.tab = Tab::Signals;
+    let text = screen_text(&st, 164, 34);
+    assert!(!text.contains("In iTerm2 · tab 3"), "webhook:\n{text}");
+
+    st.data.signals.slack_mode = "app".into();
+    st.data.sessions[0].status_mission = Some("fix <auth> & tests".into());
+    let text = screen_text(&st, 164, 34);
+    assert!(
+        text.contains(" docs · fix <auth> & tests — needs you, waiting 10m"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Next: approve the new endpoint table"),
+        "{text}"
+    );
+    assert!(text.contains("In iTerm2 · tab 3"), "{text}");
+    assert!(!text.contains("*docs*") && !text.contains("&lt;"), "{text}");
+
+    st.apply_source(SourceEvent::Settings(settings_with(&[(
+        "notify_detail",
+        "minimal",
+    )])));
+    let text = screen_text(&st, 164, 34);
+    assert!(text.contains(" docs — needs you, waiting 10m"), "{text}");
+    assert!(!text.contains("Next: approve"), "{text}");
+    assert!(!text.contains("In iTerm2 · tab 3"), "{text}");
+}
+
+/// M8: with only a permission prompt waiting, app mode says what it posts
+/// for one: the command wait and that prompts are answered on the computer.
+#[test]
+fn app_mode_preview_for_a_permission_prompt() {
+    let mut st = design_state();
+    st.tab = Tab::Signals;
+    st.data.signals.slack_mode = "app".into();
+    st.data
+        .sessions
+        .retain(|s| !(s.state == StateKind::NeedsYou && s.reason != "permission"));
+    let text = screen_text(&st, 164, 34);
+    assert!(
+        text.contains(" billing · upgrade Stripe SDK — wants to run a command, waiting 10m"),
+        "{text}"
+    );
+    assert!(
+        text.contains(wk_core::copy::SLACK_APP_PERMISSION_CONTEXT),
+        "{text}"
+    );
+    assert!(!text.contains("Next: Bash"), "{text}");
+}
+
+/// M8: the Slack row says what is kept: the webhook link, or the app's
+/// tokens in app mode.
+#[test]
+fn signals_slack_row_names_the_app_tokens_in_app_mode() {
+    let mut st = design_state();
+    st.tab = Tab::Signals;
+    let text = screen_text(&st, 164, 34);
+    assert!(text.contains("✓ link kept in Keychain"), "{text}");
+    st.data.signals.slack_mode = "app".into();
+    let text = screen_text(&st, 164, 34);
+    assert!(text.contains("✓ app tokens kept in Keychain"), "{text}");
+    assert!(!text.contains("link kept"), "{text}");
+    st.data.signals.slack_stored_in = Some("file".into());
+    let text = screen_text(&st, 164, 34);
+    assert!(
+        text.contains("✓ app tokens kept in a secret file"),
+        "{text}"
+    );
+}
+
+/// RF-31: with the agent down in app mode the preview is what the bash
+/// timers send. `dispatch.sh` posts the webhook words through a kept webhook
+/// link, so with one the preview is those words, and a permission prompt
+/// reads "needs you"; with none (or not known) it is one plain line.
+#[test]
+fn app_mode_with_the_agent_down_previews_the_bash_timers() {
+    let waits = "Slack messages wait for the agent";
+    let privacy = "never your prompts, the transcript or your code";
+    let mut st = design_state();
+    st.tab = Tab::Signals;
+    st.connected = false;
+    st.data.signals.slack_mode = "app".into();
+    st.data.signals.slack_fallback = Some(true);
+    let text = screen_text(&st, 164, 34);
+    assert!(
+        text.contains(" docs · update API reference — needs you, waiting 10m"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Next: approve the new endpoint table"),
+        "{text}"
+    );
+    assert!(!text.contains("In iTerm2 · tab 3"), "{text}");
+    assert!(!text.contains(waits), "{text}");
+
+    st.data
+        .sessions
+        .retain(|s| !(s.state == StateKind::NeedsYou && s.reason != "permission"));
+    let text = screen_text(&st, 164, 34);
+    assert!(
+        text.contains(" billing · upgrade Stripe SDK — needs you, waiting 10m"),
+        "{text}"
+    );
+    assert!(!text.contains("wants to run a command"), "{text}");
+
+    // No webhook link: the plain line. Not known yet (M2: the agent's last
+    // data right after it stops) or the check failed (M3): no Slack body.
+    for (fallback, says_wait) in [(Some(false), true), (None, false)] {
+        st.data.signals.slack_fallback = fallback;
+        let text = screen_text(&st, 164, 34);
+        assert_eq!(text.contains(waits), says_wait, "{fallback:?}:\n{text}");
+        assert!(text.contains(privacy), "{fallback:?}:\n{text}");
+        assert!(!text.contains("billing · upgrade"), "{fallback:?}:\n{text}");
+        assert!(
+            !text.contains(wk_core::copy::SLACK_APP_PERMISSION_CONTEXT),
+            "{fallback:?}:\n{text}"
+        );
+    }
+    st.data.signals.slack_fallback = Some(false);
+
+    // The agent up in app mode, and webhook mode with it down, are as before.
+    st.connected = true;
+    let text = screen_text(&st, 164, 34);
+    assert!(
+        text.contains(" billing · upgrade Stripe SDK — wants to run a command, waiting 10m"),
+        "{text}"
+    );
+    assert!(!text.contains(waits), "{text}");
+    st.connected = false;
+    st.data.signals.slack_mode = "webhook".into();
+    let text = screen_text(&st, 164, 34);
+    assert!(
+        text.contains(" billing · upgrade Stripe SDK — needs you, waiting 10m"),
+        "{text}"
+    );
+    assert!(!text.contains(waits), "{text}");
+}
+
+/// RF-33: the preview's mission is the one Slack gets: the session file's
+/// status-line `mission`, the senders' own input. The list falls back to a
+/// guess (`mission_guess`, the first prompt, the name); the preview never
+/// shows it. Webhook mode, app mode, and app mode with the agent down.
+#[test]
+fn slack_preview_never_shows_a_guessed_mission() {
+    let dir = std::env::temp_dir().join(format!(
+        "wk-tui-rf33-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let wk = dir.join("wk");
+    std::fs::create_dir_all(wk.join("sessions")).unwrap();
+    std::fs::write(wk.join("config"), "notify=desktop,slack\nnotify_after=10\n").unwrap();
+    let write = |mission: Option<&str>| {
+        let mut f = serde_json::json!({
+            "session_id": "s-guess",
+            "cwd": "/home/u/app",
+            "state": "needs-you",
+            "reason": "question",
+            "mission_guess": "fix the login page",
+            "next": "run the tests",
+            "terminal": {"label": "iTerm2 · tab 3"},
+            "updated_at": NOW - 600,
+            "turn_ended_at": NOW - 600,
+            "started_at": NOW - 1200,
+        });
+        if let Some(m) = mission {
+            f["mission"] = m.into();
+        }
+        std::fs::write(wk.join("sessions/s-guess.json"), f.to_string()).unwrap();
+    };
+    let state = || {
+        let data = wk_tui::model::load_from_files_with(
+            &wk,
+            None,
+            NOW,
+            Err(wk_core::problems::claude_cannot_list()),
+        );
+        let mut st = AppState::new(NOW, Some(0));
+        st.tab = Tab::Signals;
+        st.connected = true;
+        st.apply_source(SourceEvent::Settings(settings_with(&[
+            ("notify", "desktop,slack"),
+            ("notify_after", "10"),
+        ])));
+        st.apply_source(SourceEvent::Snapshot(data));
+        st
+    };
+
+    write(None);
+    let mut st = state();
+    let s = st
+        .data
+        .sessions
+        .iter()
+        .find(|s| s.sid == "s-guess")
+        .unwrap();
+    assert_eq!(s.mission, "fix the login page", "the list keeps its guess");
+    let webhook = screen_text(&st, 164, 34);
+    st.data.signals.slack_mode = "app".into();
+    let app = screen_text(&st, 164, 34);
+    st.connected = false;
+    st.data.signals.slack_fallback = Some(true);
+    let down = screen_text(&st, 164, 34);
+    for (name, text) in [("webhook", &webhook), ("app", &app), ("agent down", &down)] {
+        assert!(!text.contains("fix the login page"), "{name}:\n{text}");
+        assert!(
+            text.contains(" app — needs you, waiting 10m"),
+            "{name}:\n{text}"
+        );
+        assert!(text.contains("Next: run the tests"), "{name}:\n{text}");
+    }
+
+    // With a status-line mission, that is what every path shows.
+    write(Some("ship the login fix"));
+    let mut st = state();
+    let webhook = screen_text(&st, 164, 34);
+    st.data.signals.slack_mode = "app".into();
+    let app = screen_text(&st, 164, 34);
+    st.connected = false;
+    st.data.signals.slack_fallback = Some(true);
+    let down = screen_text(&st, 164, 34);
+    for (name, text) in [("webhook", &webhook), ("app", &app), ("agent down", &down)] {
+        assert!(
+            text.contains(" app · ship the login fix — needs you, waiting 10m"),
+            "{name}:\n{text}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// M1: the app-mode header is built from its parts, so a folder name with
+/// `*` in it draws as it is.
+#[test]
+fn app_mode_preview_keeps_a_star_in_the_folder_name() {
+    let mut st = design_state();
+    st.tab = Tab::Signals;
+    st.data.signals.slack_mode = "app".into();
+    st.data.sessions[0].cwd = "/Users/you/code/a*b".into();
+    st.data.sessions[0].folder = "a*b".into();
+    let text = screen_text(&st, 164, 34);
+    assert!(
+        text.contains(" a*b · update API reference — needs you, waiting 10m"),
+        "{text}"
+    );
+}
+
+/// settings.md: 07 shows every key in its group, M8's `slack_mode` under
+/// signals and `digest` under logbook among them, marked when changed.
+#[test]
+fn settings_show_every_key_in_its_group() {
+    let mut st = design_state();
+    st.tab = Tab::Settings;
+    st.settings = settings_with(&[("slack_mode", "app"), ("digest", "18:00")]);
+    st.settings_selected = 0;
+    let text = screen_text(&st, 164, 60);
+    let lines: Vec<&str> = text.lines().collect();
+    let cell = |l: &str| l.split('│').nth(1).unwrap_or("").to_string();
+    let header = |g: &str| {
+        lines
+            .iter()
+            .position(|l| cell(l).trim() == g)
+            .unwrap_or_else(|| panic!("no {g} group:\n{text}"))
+    };
+    let groups = [
+        ("watch", header("watch")),
+        ("signals", header("signals")),
+        ("logbook", header("logbook")),
+    ];
+    assert!(
+        groups[0].1 < groups[1].1 && groups[1].1 < groups[2].1,
+        "{text}"
+    );
+    // A key longer than its 18 columns ends in an ellipsis.
+    let shows =
+        |w: &str, key: &str| w == key || w.strip_suffix('…').is_some_and(|p| key.starts_with(p));
+    for s in wk_core::settings::ALL {
+        let row = lines
+            .iter()
+            .position(|l| cell(l).split_whitespace().any(|w| shows(w, s.key)))
+            .unwrap_or_else(|| panic!("{} not shown:\n{text}", s.key));
+        let g = groups.iter().rposition(|g| g.1 < row).unwrap();
+        assert_eq!(
+            groups[g].0, s.group,
+            "{} in the wrong group:\n{text}",
+            s.key
+        );
+    }
+    let row = |key: &str| {
+        cell(
+            lines
+                .iter()
+                .find(|l| cell(l).contains(&format!(" {key} ")))
+                .unwrap(),
+        )
+    };
+    assert!(row("slack_mode").contains(" app "), "{text}");
+    assert!(row("digest").contains(" 18:00 "), "{text}");
+    for key in ["slack_mode", "digest"] {
+        assert!(row(key).trim_start().starts_with('•'), "{key}:\n{text}");
+    }
+
+    // At 80×24 the list scrolls to the selected row.
+    st.settings_selected = st.settings.iter().position(|s| s.key == "digest").unwrap();
+    let text = screen_text(&st, 80, 24);
+    assert!(
+        text.lines()
+            .any(|l| l.contains("digest") && l.contains("18:00")),
+        "{text}"
+    );
 }
 
 /// M9: an entry without a start time shows only its end, never `??:??`.

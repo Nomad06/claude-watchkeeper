@@ -76,6 +76,25 @@ pub fn ymd_compact(tm: &Tm) -> String {
     format!("{:04}{:02}{:02}", tm.year, tm.month, tm.day)
 }
 
+/// `HH:MM`
+pub fn hhmm(tm: &Tm) -> String {
+    format!("{:02}:{:02}", tm.hour, tm.minute)
+}
+
+/// `Day D Mon` (e.g. `Fri 4 Dec`).
+pub fn short_day_date(tm: &Tm) -> String {
+    const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let wd = DAYS.get(tm.weekday as usize).copied().unwrap_or("Sun");
+    let mo = MONTHS
+        .get(tm.month.saturating_sub(1) as usize)
+        .copied()
+        .unwrap_or("Jan");
+    format!("{wd} {} {mo}", tm.day)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,5 +127,14 @@ mod tests {
     fn utc_handles_leap_days_and_negative_times() {
         assert_eq!(ymd(&utc(951_782_400)), "2000-02-29");
         assert_eq!(ymd(&utc(-1)), "1969-12-31");
+    }
+
+    #[test]
+    fn hhmm_and_short_day_date_format() {
+        let tm = utc(1764847920);
+        assert_eq!(hhmm(&tm), "11:32");
+        assert_eq!(short_day_date(&tm), "Thu 4 Dec");
+        let fri = utc(1764847920 + 86_400);
+        assert_eq!(short_day_date(&fri), "Fri 5 Dec");
     }
 }

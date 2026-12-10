@@ -10,6 +10,7 @@ mod fit;
 mod ops;
 mod poll;
 mod server;
+mod slack;
 mod watch;
 
 use self::core::{Core, Effect};
@@ -26,11 +27,14 @@ use wk_core::config::Config;
 use wk_core::problems::{self, Problem, Severity};
 use wk_core::schedule::{Plan, Watch};
 use wk_core::sessions::{self, List};
+use wk_core::steps::{self, Channel};
 use wk_core::{api, client, notify, paths, proc};
 
 const USAGE: &str = "usage: watchkeeper agent [--demo TYPE]\n";
-/// The stack of every thread the service starts.
+/// The stack of non-TLS worker threads.
 pub(crate) const STACK: usize = 256 * 1024;
+/// Sender and Socket Mode threads may run TLS handshakes (`rustls` + `ring`).
+const SENDER_STACK: usize = 1024 * 1024;
 /// `refresh` polls at most this often.
 const REFRESH_EVERY: Duration = Duration::from_secs(5);
 
@@ -124,6 +128,7 @@ fn once() -> i32 {
         claude: &claude,
         native: None,
         banner_jump: None,
+        socket: None,
     };
     for e in &tick.effects {
         effects::perform(&cx, e, now);
@@ -181,6 +186,14 @@ pub(crate) enum Msg {
     Closed(u64),
     /// A worker finished a deferred op: the reply line for `conn`.
     Reply { conn: u64, line: String },
+    /// A `Mute this session` click arrived over Slack Socket Mode: the
+    /// button's token, which a `slack_posted` event maps to its session.
+    SlackMute {
+        token: String,
+        channel: Option<String>,
+        ts: Option<String>,
+        original_text: Option<String>,
+    },
     /// A Linux banner's Jump button was clicked for this session.
     BannerJump(String),
 }
@@ -225,10 +238,16 @@ pub(crate) struct AgentState {
     core: Core,
     out: Arc<server::Outbox>,
     native: Arc<NativeDeliverer>,
+    tx: Sender<Msg>,
     poll_tx: Sender<()>,
     sender_tx: Sender<Work>,
     logbook_tx: Sender<Work>,
     terminal_tx: Sender<Work>,
+    socket_mode: Option<slack::SocketModeHandle>,
+    /// Whether the Socket Mode connection is live, for the sender (I4).
+    socket_live: slack::SocketLive,
+    /// The config file's last modification the socket thread was told about.
+    config_seen: Option<std::time::SystemTime>,
     watching: Arc<AtomicBool>,
     plan: Plan,
     watches: Vec<Watch>,
@@ -263,19 +282,26 @@ pub(crate) fn serve_loop(root: PathBuf, listener: std::os::unix::net::UnixListen
         let out = server::listen(listener, tx.clone(), started)?;
         let native = Arc::new(NativeDeliverer::new(Arc::clone(&out)));
         let watching = watch::spawn(&root, tx.clone());
+        let socket_live = slack::SocketLive::default();
         Ok(AgentState {
             out,
             native: Arc::clone(&native),
+            tx: tx.clone(),
             watching,
             poll_tx: poll::spawn(tx.clone())?,
-            sender_tx: worker(
+            sender_tx: worker_with_stack(
                 "sender",
+                SENDER_STACK,
                 root.clone(),
                 tx.clone(),
                 Some(Arc::clone(&native)),
+                Some(socket_live.clone()),
             )?,
             logbook_tx: worker("logbook", root.clone(), tx.clone(), None)?,
             terminal_tx: worker("terminal", root.clone(), tx.clone(), None)?,
+            socket_mode: None,
+            socket_live,
+            config_seen: None,
             core: Core::new(root.clone()),
             root: root.clone(),
             plan: Plan::default(),
@@ -315,10 +341,21 @@ fn worker(
     tx: Sender<Msg>,
     native: Option<Arc<NativeDeliverer>>,
 ) -> std::io::Result<Sender<Work>> {
+    worker_with_stack(name, STACK, root, tx, native, None)
+}
+
+fn worker_with_stack(
+    name: &str,
+    stack: usize,
+    root: PathBuf,
+    tx: Sender<Msg>,
+    native: Option<Arc<NativeDeliverer>>,
+    socket: Option<slack::SocketLive>,
+) -> std::io::Result<Sender<Work>> {
     let (wtx, wrx) = mpsc::channel::<Work>();
     std::thread::Builder::new()
         .name(name.into())
-        .stack_size(STACK)
+        .stack_size(stack)
         .spawn(move || {
             let run = proc::real_runner();
             let mac = cfg!(target_os = "macos");
@@ -338,6 +375,7 @@ fn worker(
                     claude: &claude,
                     native: native.as_deref(),
                     banner_jump: Some(&banner_jump),
+                    socket: socket.as_ref(),
                 };
                 match work {
                     Work::Effect(e, now) => effects::perform(&cx, &e, now),
@@ -403,6 +441,7 @@ impl AgentState {
         let mut answer_now = Vec::new();
         let mut closed = Vec::new();
         let mut calls = Vec::new();
+        let mut slack_mutes = Vec::new();
         for m in msgs {
             match m {
                 Msg::Changed(at) => changed_at = Some(changed_at.map_or(at, |c| c.min(at))),
@@ -436,6 +475,12 @@ impl AgentState {
                 }
                 Msg::Closed(conn) => closed.push(conn),
                 Msg::Reply { conn, line } => self.out.send(conn, line, true),
+                Msg::SlackMute {
+                    token,
+                    channel,
+                    ts,
+                    original_text,
+                } => slack_mutes.push((token, channel, ts, original_text)),
                 Msg::BannerJump(sid) => calls.push((BANNER_CONN, banner_jump_request(&sid))),
             }
         }
@@ -445,19 +490,50 @@ impl AgentState {
         for (conn, req) in calls {
             self.call(conn, &req, now);
         }
+        for (token, channel, ts, original_text) in slack_mutes {
+            // Only a token this computer posted names a session.
+            let Some(sid) = self::core::sid_for_mute_token(&self.root, &token, now) else {
+                continue;
+            };
+            if ops::mute_session(&self.root, &sid, true, now).is_ok() {
+                if let (Some(ch), Some(msg_ts)) = (channel, ts) {
+                    let _ = self.sender_tx.send(Work::Effect(
+                        Effect::SlackMuted {
+                            sid,
+                            channel: ch,
+                            ts: msg_ts,
+                            original_text,
+                        },
+                        now,
+                    ));
+                }
+            }
+        }
+        self.sync_socket_mode();
         let tick = self.core.tick(now);
         // The tick's pings go together, so the sender can tell when several
-        // fall due at once. A worker that is gone leaves its claims
-        // unsettled; the next start retries them.
-        let (pings, rest): (Vec<Effect>, Vec<Effect>) = tick
-            .effects
-            .into_iter()
-            .partition(|e| matches!(e, Effect::Ping { .. }));
+        // fall due at once; the Slack app steps follow on the same worker
+        // (the one with the socket), the logbook steps go to their own.
+        // A worker that is gone leaves its claims unsettled; the next start
+        // retries them.
+        let mut pings = Vec::new();
+        let mut slack_steps = Vec::new();
+        for e in tick.effects {
+            match e {
+                Effect::Ping { .. } => pings.push(e),
+                Effect::SlackAnswered { .. }
+                | Effect::SlackDigest { .. }
+                | Effect::SlackMuted { .. } => slack_steps.push(e),
+                Effect::Logbook { .. } => {
+                    let _ = self.logbook_tx.send(Work::Effect(e, now));
+                }
+            }
+        }
         if !pings.is_empty() {
             let _ = self.sender_tx.send(Work::Pings(pings, now));
         }
-        for e in rest {
-            let _ = self.logbook_tx.send(Work::Effect(e, now));
+        for e in slack_steps {
+            let _ = self.sender_tx.send(Work::Effect(e, now));
         }
         self.plan = tick.plan;
         self.note_changes(tick.watches, changed_at);
@@ -519,6 +595,50 @@ impl AgentState {
             let busy = serde_json::json!({"id": id, "ok": false, "error": "busy"});
             self.out.send(conn, busy.to_string(), true);
         }
+    }
+
+    /// Starts or stops the Socket Mode thread to match the config. Only the
+    /// config file is read here: the thread loads the tokens itself (on macOS
+    /// through `security`), and stopping it never waits (M1). A change to the
+    /// config file (setup writes it after the tokens) asks the thread to
+    /// read the tokens again.
+    fn sync_socket_mode(&mut self) {
+        let cfg = Config::load(&self.root);
+        let enabled = !self.root.join("disabled").exists()
+            && cfg.get("slack_mode") == Some("app")
+            && steps::channels(&cfg).contains(&Channel::Slack);
+        if !enabled {
+            self.socket_mode = None;
+            return;
+        }
+        let mtime = std::fs::metadata(self.root.join("config"))
+            .and_then(|m| m.modified())
+            .ok();
+        let config_changed = mtime != self.config_seen;
+        self.config_seen = mtime;
+        if let Some(h) = &self.socket_mode {
+            if config_changed {
+                h.recheck();
+            }
+            return;
+        }
+        let Ok(api) = slack::Api::from_env() else {
+            return;
+        };
+        let root = self.root.clone();
+        let load: slack::CredsLoader = Arc::new(move || {
+            let run = proc::real_runner();
+            let mac = cfg!(target_os = "macos");
+            let sc = notify::SendCtx {
+                run: &run,
+                root: &root,
+                mac,
+                keychain: notify::use_keychain(mac, &|k| std::env::var(k).ok()),
+            };
+            notify::slack_app_creds(&sc)
+        });
+        self.socket_mode =
+            slack::SocketModeHandle::spawn(api, load, &self.socket_live, self.tx.clone());
     }
 
     fn refresh(&mut self, w: Waiting, answer_now: &mut Vec<Waiting>) {

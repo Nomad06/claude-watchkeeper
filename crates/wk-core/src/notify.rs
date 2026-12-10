@@ -85,6 +85,26 @@ pub struct SendCtx<'a> {
 
 const KEYCHAIN_SERVICE: &str = "claude-watchkeeper";
 const SLACK_SECRET: &str = "slack-webhook";
+pub const SLACK_BOT_SECRET: &str = "slack-bot-token";
+pub const SLACK_APP_SECRET: &str = "slack-app-token";
+pub const SLACK_CHANNEL_SECRET: &str = "slack-channel";
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct SlackAppCreds {
+    pub bot_token: String,
+    pub app_token: String,
+    pub channel: String,
+}
+
+impl std::fmt::Debug for SlackAppCreds {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SlackAppCreds")
+            .field("bot_token", &"[REDACTED]")
+            .field("app_token", &"[REDACTED]")
+            .field("channel", &self.channel)
+            .finish()
+    }
+}
 
 fn esc(s: &str) -> String {
     clean(s)
@@ -211,30 +231,93 @@ pub fn secret(cx: &SendCtx, name: &str) -> Option<String> {
     (!v.is_empty()).then(|| v.to_string())
 }
 
-/// Whether the Slack link exists, without reading it: `security` without `-w`
-/// (the Keychain), or the secret file.
-pub fn slack_linked(run: Runner, root: &Path, keychain: bool) -> bool {
+fn secret_exists(run: Runner, root: &Path, keychain: bool, name: &str) -> bool {
+    secret_known(run, root, keychain, name) == Some(true)
+}
+
+/// Whether the secret `name` exists, without reading it: the secret file, or
+/// `security` without `-w`. `None` when the Keychain couldn't answer: the check
+/// timed out or `security` couldn't start. `security` exits non-zero (44) for
+/// an item it doesn't have, which is "no".
+fn secret_known(run: Runner, root: &Path, keychain: bool, name: &str) -> Option<bool> {
     if !keychain {
-        return root.join("secrets").join(SLACK_SECRET).is_file();
+        return Some(root.join("secrets").join(name).is_file());
     }
-    run(
+    match run(
         &Spec {
             program: "security",
-            args: &[
-                "find-generic-password",
-                "-s",
-                KEYCHAIN_SERVICE,
-                "-a",
-                SLACK_SECRET,
-            ],
+            args: &["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", name],
             stdin: None,
             cwd: None,
             env: &[],
             quiet: false,
         },
         Duration::from_secs(2),
-    )
-    .is_ok()
+    ) {
+        Ok(_) => Some(true),
+        Err(RunError::Failed) => Some(false),
+        Err(RunError::TimedOut | RunError::NotFound) => None,
+    }
+}
+
+/// Whether the Slack link exists, without reading it: `security` without `-w`
+/// (the Keychain), or the secret file.
+pub fn slack_linked(run: Runner, root: &Path, keychain: bool) -> bool {
+    secret_exists(run, root, keychain, SLACK_SECRET)
+}
+
+/// `slack_linked`, or `None` when the Keychain couldn't answer.
+pub fn slack_link_known(run: Runner, root: &Path, keychain: bool) -> Option<bool> {
+    secret_known(run, root, keychain, SLACK_SECRET)
+}
+
+/// Whether all Slack app credentials exist, without reading them.
+pub fn slack_app_linked(run: Runner, root: &Path, keychain: bool) -> bool {
+    [SLACK_BOT_SECRET, SLACK_APP_SECRET, SLACK_CHANNEL_SECRET]
+        .iter()
+        .all(|n| secret_exists(run, root, keychain, n))
+}
+
+fn valid_slack_token(t: &str, prefix: &str) -> bool {
+    t.starts_with(prefix)
+        && t.len() >= prefix.len() + 6
+        && t.len() <= 256
+        && t.bytes()
+            .all(|b| b.is_ascii_graphic() && b != b'"' && b != b'\\')
+}
+
+pub fn valid_slack_bot_token(t: &str) -> bool {
+    valid_slack_token(t, "xoxb-")
+}
+
+pub fn valid_slack_app_token(t: &str) -> bool {
+    valid_slack_token(t, "xapp-")
+}
+
+pub fn valid_slack_channel(c: &str) -> bool {
+    (7..=24).contains(&c.len())
+        && matches!(c.as_bytes().first(), Some(b'C' | b'G' | b'D'))
+        && c[1..]
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+}
+
+/// Reads and validates bot token + channel ID (for posting/updating without requiring app token).
+pub fn slack_app_post_creds(cx: &SendCtx) -> Option<(String, String)> {
+    let bot_token = secret(cx, SLACK_BOT_SECRET).filter(|t| valid_slack_bot_token(t))?;
+    let channel = secret(cx, SLACK_CHANNEL_SECRET).filter(|c| valid_slack_channel(c))?;
+    Some((bot_token, channel))
+}
+
+/// Reads and validates all Slack app credentials (bot token, app token, channel ID).
+pub fn slack_app_creds(cx: &SendCtx) -> Option<SlackAppCreds> {
+    let (bot_token, channel) = slack_app_post_creds(cx)?;
+    let app_token = secret(cx, SLACK_APP_SECRET).filter(|t| valid_slack_app_token(t))?;
+    Some(SlackAppCreds {
+        bot_token,
+        app_token,
+        channel,
+    })
 }
 
 /// `^https://hooks\.slack\.com/(services|workflows|triggers)/[A-Za-z0-9/_-]+$`.
@@ -1209,6 +1292,35 @@ mod tests {
         assert_eq!(secret(&ctx(&run, d.path(), true, kc), "absent"), None);
     }
 
+    /// M3: a Keychain check that timed out or couldn't start is not known,
+    /// never "no link"; `security` that runs and says no is "no link".
+    #[test]
+    fn slack_link_known_says_when_it_cannot_tell() {
+        let d = with_secret(URL);
+        let none = Rec::by_program(|_| Ok(vec![]));
+        let run = |s: &Spec, t| none.run(s, t);
+        assert_eq!(slack_link_known(&run, d.path(), false), Some(true));
+        assert_eq!(slack_link_known(&run, tempdir().path(), false), Some(false));
+        assert!(none.calls.borrow().is_empty());
+        // Found; not found (exit 44 is `Failed`); timed out; no `security`.
+        for (i, known) in [Some(true), Some(false), None, None]
+            .into_iter()
+            .enumerate()
+        {
+            let rec = Rec::by_program(move |_| match i {
+                0 => Ok(b"attributes".to_vec()),
+                1 => Err(RunError::Failed),
+                2 => Err(RunError::TimedOut),
+                _ => Err(RunError::NotFound),
+            });
+            let run = |s: &Spec, t| rec.run(s, t);
+            assert_eq!(slack_link_known(&run, d.path(), true), known);
+            let c = rec.calls.borrow();
+            assert_eq!(c.len(), 1);
+            assert!(!c[0].1.iter().any(|a| a == "-w" || a == "-g"));
+        }
+    }
+
     #[test]
     fn slack_link_checked_without_reading_it() {
         let d = with_secret(URL);
@@ -1808,5 +1920,41 @@ mod tests {
                 "update API reference · waiting 10m"
             ]
         );
+    }
+
+    #[test]
+    fn slack_app_creds_validate_and_redact_debug() {
+        assert!(valid_slack_bot_token("xoxb-12345-67890-abcdef"));
+        assert!(!valid_slack_bot_token("xapp-12345-67890"));
+        assert!(!valid_slack_bot_token("xoxb-short"));
+        assert!(!valid_slack_bot_token("xoxb-has space-12345"));
+        assert!(valid_slack_app_token("xapp-1-A123-456-xyz"));
+        assert!(!valid_slack_app_token("xoxb-1-A123-456-xyz"));
+        assert!(valid_slack_channel("C0123456789"));
+        assert!(valid_slack_channel("G01AB23CD"));
+        assert!(valid_slack_channel("D99887766"));
+        assert!(!valid_slack_channel("U0123456789"));
+        assert!(!valid_slack_channel("c0123456789"));
+        assert!(!valid_slack_channel("C123"));
+
+        let rec = Rec::by_program(|_| Ok(vec![]));
+        let run = |s: &Spec, t| rec.run(s, t);
+        let d = tempdir();
+        let sec = d.path().join("secrets");
+        std::fs::create_dir_all(&sec).unwrap();
+        let cx = ctx(&run, d.path(), false, false);
+        assert!(!slack_app_linked(&run, d.path(), false));
+        assert!(slack_app_creds(&cx).is_none());
+
+        std::fs::write(sec.join(SLACK_BOT_SECRET), "xoxb-111111-222222-secretbot\n").unwrap();
+        std::fs::write(sec.join(SLACK_APP_SECRET), "xapp-1-A111-222-secretapp\n").unwrap();
+        std::fs::write(sec.join(SLACK_CHANNEL_SECRET), "C0123456789\n").unwrap();
+        assert!(slack_app_linked(&run, d.path(), false));
+        let creds = slack_app_creds(&cx).unwrap();
+        assert_eq!(creds.channel, "C0123456789");
+        let dbg = format!("{creds:?}");
+        assert!(!dbg.contains("secretbot"));
+        assert!(!dbg.contains("secretapp"));
+        assert!(dbg.contains("[REDACTED]"));
     }
 }

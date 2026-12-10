@@ -13,3 +13,6 @@ wk-core = { path = "../wk-core" }
 wk-tui = { path = "../wk-tui" }
 serde_json = { version = "1", features = ["preserve_order"] }
 libc = "0.2"
+tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"

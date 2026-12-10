@@ -2,7 +2,9 @@
 
 use crate::tokens::{self, ColorToken};
 use serde_json::Value;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Instant;
 use wk_core::{
     agents::Agent,
     config::Config,
@@ -149,6 +151,9 @@ pub struct SessionItem {
     pub question: Option<String>,
     pub ping_steps: Vec<PingStepItem>,
     pub ping_next: Option<(u32, i64)>,
+    /// The session file's status-line `mission`, the one the senders put in a
+    /// Slack message (RF-33). `mission` above may be a guess.
+    pub status_mission: Option<String>,
 }
 
 impl SessionItem {
@@ -220,11 +225,16 @@ pub struct SignalsItem {
     pub sent_today: u64,
     pub daily_max: u64,
     pub channels: Vec<ChannelItem>,
+    pub slack_mode: String,
     pub slack_connected: bool,
     pub slack_channel: Option<String>,
     /// Where the Slack link is kept: `keychain` or `file` (§3); `None` when
     /// not connected or not said.
     pub slack_stored_in: Option<String>,
+    /// Read from the files with no agent, in app mode only: whether a webhook
+    /// link is kept, the only way the bash timers (`dispatch.sh`) reach Slack.
+    /// `None` when not checked.
+    pub slack_fallback: Option<bool>,
     pub last_test_at: Option<i64>,
     pub scheduled: Vec<ScheduledItem>,
     pub sent: Vec<SentItem>,
@@ -645,6 +655,7 @@ pub fn parse_session(v: &Value) -> Option<SessionItem> {
         question,
         ping_steps,
         ping_next,
+        status_mission: None,
     })
 }
 
@@ -744,12 +755,14 @@ pub fn parse_signals(v: &Value) -> SignalsItem {
         sent_today: v.get("sent_today").and_then(Value::as_u64).unwrap_or(0),
         daily_max: v.get("daily_max").and_then(Value::as_u64).unwrap_or(20),
         channels,
+        slack_mode: clean_opt(v.pointer("/slack/mode")).unwrap_or_else(|| "webhook".into()),
         slack_connected: v
             .pointer("/slack/connected")
             .and_then(Value::as_bool)
             .unwrap_or(false),
         slack_channel: clean_opt(v.pointer("/slack/channel_name")),
         slack_stored_in: clean_opt(v.pointer("/slack/stored_in")),
+        slack_fallback: None,
         last_test_at: v.get("last_test_at").and_then(Value::as_i64),
         scheduled,
         sent,
@@ -1085,6 +1098,7 @@ pub fn load_from_files_with(
             question: s.tail.question.as_deref().map(clean),
             ping_steps: Vec::new(),
             ping_next: None,
+            status_mission: status_mission(root, &s.sid),
         })
         .collect();
 
@@ -1108,6 +1122,7 @@ pub fn load_from_files_with(
             sent_today: 0,
             daily_max,
             channels,
+            slack_mode: cfg.get("slack_mode").unwrap_or("webhook").into(),
             slack_connected: false,
             slack_channel: None,
             ..Default::default()
@@ -1141,6 +1156,15 @@ pub fn load_data_stats_from_files(root: &Path) -> DataStatsItem {
 }
 
 pub fn load_from_files(root: &Path, now: i64) -> AppData {
+    load_from_files_with_check(root, now, real_link_check)
+}
+
+/// Whether a webhook link is kept, for RF-31: `None` when not known.
+pub type LinkCheck = fn(&Path) -> Option<bool>;
+
+/// `load_from_files` with the webhook link check passed in, so a test can
+/// pass one that starts no process (RF-1).
+pub fn load_from_files_with_check(root: &Path, now: i64, check: LinkCheck) -> AppData {
     let claude_home = paths::claude_home();
     let mut data = load_from_files_with(
         root,
@@ -1150,7 +1174,88 @@ pub fn load_from_files(root: &Path, now: i64) -> AppData {
     );
     // Direct-file mode does not spawn `claude agents --json`; drop the synthetic fetch placeholder.
     data.problems.retain(|p| p.id != "claude_list");
+    fill_slack_fallback(&mut data.signals, || check(root));
     data
+}
+
+/// RF-33: the status-line mission in `<root>/sessions/<sid>.json`, the
+/// senders' own input; `None` without one, never a guess.
+pub fn status_mission(root: &Path, sid: &str) -> Option<String> {
+    if !wk_core::hook::safe_sid(sid) {
+        return None;
+    }
+    let bytes = std::fs::read(root.join("sessions").join(format!("{sid}.json"))).ok()?;
+    let file: Value = serde_json::from_slice(&bytes).ok()?;
+    let mission = match file.get("mission")? {
+        Value::Null | Value::Bool(false) => return None,
+        Value::String(m) => clean(m),
+        other => clean(&other.to_string()),
+    };
+    (!mission.is_empty()).then_some(mission)
+}
+
+/// RF-33: each session's status-line mission, from the files.
+pub fn fill_status_missions(root: &Path, sessions: &mut [SessionItem]) {
+    for s in sessions {
+        s.status_mission = status_mission(root, &s.sid);
+    }
+}
+
+/// The real link check: the secret file, or the Keychain without reading
+/// the secret, its answer kept a minute. Under `cfg(test)` it panics, so no
+/// unit test can run `security` (RF-1); integration tests pass their own
+/// check through `load_from_files_with_check` and `LiveSource::start_with_check`.
+pub fn real_link_check(root: &Path) -> Option<bool> {
+    #[cfg(test)]
+    {
+        let _ = root;
+        panic!("tests must pass a link check");
+    }
+    #[cfg(not(test))]
+    cached_check(&FALLBACK_CHECK, root, Instant::now(), || {
+        let mac = cfg!(target_os = "macos");
+        let keychain = wk_core::notify::use_keychain(mac, &|k| std::env::var(k).ok());
+        let run = wk_core::proc::real_runner();
+        wk_core::notify::slack_link_known(&run, root, keychain)
+    })
+}
+
+/// How long a webhook link check holds with no agent: the files are read
+/// every 2s, and asking the Keychain may take up to 2s.
+const FALLBACK_CHECK_SECS: u64 = 60;
+
+type CheckCache = Mutex<Option<(Instant, PathBuf, Option<bool>)>>;
+
+#[cfg(not(test))]
+static FALLBACK_CHECK: CheckCache = Mutex::new(None);
+
+/// RF-31: with no agent, in app mode only, whether a webhook link is kept
+/// (the bash timers reach Slack only through it), `None` when not known.
+/// `kept` runs only then.
+pub fn fill_slack_fallback(sig: &mut SignalsItem, kept: impl FnOnce() -> Option<bool>) {
+    if sig.slack_mode == "app" {
+        sig.slack_fallback = kept();
+    }
+}
+
+/// `check`'s answer for `root`, asked again once it is
+/// `FALLBACK_CHECK_SECS` old or `root` changes. "Not known" is kept the same
+/// way, never turned into "no link" (M3).
+fn cached_check(
+    cache: &CheckCache,
+    root: &Path,
+    now: Instant,
+    check: impl FnOnce() -> Option<bool>,
+) -> Option<bool> {
+    let mut c = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, r, kept)) = c.as_ref() {
+        if r == root && now.saturating_duration_since(*at).as_secs() < FALLBACK_CHECK_SECS {
+            return *kept;
+        }
+    }
+    let kept = check();
+    *c = Some((now, root.to_path_buf(), kept));
+    kept
 }
 
 /// How many transcript turns the session screen loads.
@@ -1264,6 +1369,79 @@ pub fn load_logbook_from_files(
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    /// RF-31 seam (RF-1): the loader asks the link check it is given, in app
+    /// mode only. On the file backend a `secrets/slack-webhook` file is a kept
+    /// link and none is no link, and no process starts.
+    #[test]
+    fn the_loader_asks_the_link_check_it_is_given() {
+        fn file_backend(root: &Path) -> Option<bool> {
+            let no_process = |_: &wk_core::proc::Spec, _| panic!("a process started");
+            wk_core::notify::slack_link_known(&no_process, root, false)
+        }
+        let t = crate::testutil::TempRoot::new();
+        t.put("config", "notify=desktop,slack\nslack_mode=app\n");
+        let fallback = |check: LinkCheck| {
+            load_from_files_with_check(t.path(), 0, check)
+                .signals
+                .slack_fallback
+        };
+        assert_eq!(fallback(file_backend), Some(false));
+        t.put(
+            "secrets/slack-webhook",
+            "https://hooks.slack.com/services/T/B/x\n",
+        );
+        assert_eq!(fallback(file_backend), Some(true));
+        t.put("config", "notify=desktop,slack\n");
+        assert_eq!(fallback(|_| panic!("asked in webhook mode")), None);
+    }
+
+    /// RF-1: under test the real link check panics instead of running
+    /// `security`.
+    #[test]
+    #[should_panic(expected = "tests must pass a link check")]
+    fn the_real_link_check_refuses_to_run_under_test() {
+        let t = crate::testutil::TempRoot::new();
+        t.put("config", "slack_mode=app\n");
+        let _ = load_from_files(t.path(), 0);
+    }
+
+    /// RF-31: the webhook link is checked in app mode only.
+    #[test]
+    fn the_webhook_link_is_checked_in_app_mode_only() {
+        let mut sig = SignalsItem {
+            slack_mode: "webhook".into(),
+            ..Default::default()
+        };
+        fill_slack_fallback(&mut sig, || panic!("checked in webhook mode"));
+        assert_eq!(sig.slack_fallback, None);
+        sig.slack_mode = "app".into();
+        for known in [Some(true), Some(false), None] {
+            fill_slack_fallback(&mut sig, || known);
+            assert_eq!(sig.slack_fallback, known);
+        }
+    }
+
+    /// RF-31: a check holds for a minute, for one data folder; "not known"
+    /// stays not known (M3).
+    #[test]
+    fn the_webhook_link_check_is_kept_a_minute() {
+        use std::time::Duration;
+        let cache = Mutex::new(None);
+        let t0 = Instant::now();
+        let at = |s| t0 + Duration::from_secs(s);
+        let (a, b) = (Path::new("/nonexistent/a"), Path::new("/nonexistent/b"));
+        assert_eq!(cached_check(&cache, a, t0, || Some(true)), Some(true));
+        let again = || panic!("asked again");
+        assert_eq!(cached_check(&cache, a, at(59), again), Some(true));
+        assert_eq!(cached_check(&cache, a, at(60), || None), None);
+        assert_eq!(cached_check(&cache, a, at(119), again), None);
+        assert_eq!(
+            cached_check(&cache, a, at(120), || Some(false)),
+            Some(false)
+        );
+        assert_eq!(cached_check(&cache, b, at(121), || Some(true)), Some(true));
+    }
 
     /// Round 3: a sent ping's desktop channel is named for the platform
     /// too: "Mac" on macOS, "Desktop" elsewhere.

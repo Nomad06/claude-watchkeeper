@@ -1599,6 +1599,7 @@ mod tests {
                         sent_at: Some(1_764_847_800),
                     }],
                     ping_next: None,
+                    status_mission: None,
                 },
                 SessionItem {
                     sid: "b41a0000".into(),
@@ -1629,6 +1630,7 @@ mod tests {
                     question: None,
                     ping_steps: vec![],
                     ping_next: None,
+                    status_mission: None,
                 },
             ],
             signals: SignalsItem {
