@@ -11,7 +11,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private let client = UnixAgentClient()
     private lazy var model = AppModel(client: client, pasteboard: SystemPasteboard(), system: SystemWorkspace())
+    private lazy var settingsModel = SettingsModel(client: client, appModel: model)
     private lazy var panelController = PanelController(model: model)
+    private lazy var settingsWindowController = SettingsWindowController(settingsModel: settingsModel, appModel: model)
+    private var notificationDriver: UserNotificationDriver?
     private var hotKeyManager: HotKeyManager?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -29,12 +32,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
 
+        let driver = UserNotificationDriver(
+            appModel: model,
+            settingsModel: settingsModel,
+            onShowPanel: { [weak self] _ in
+                guard let self else { return }
+                if !self.panelController.isOpen {
+                    self.panelController.open(anchoredTo: self.statusItem?.button)
+                }
+            }
+        )
+        driver.configure()
+        self.notificationDriver = driver
+
         model.onRequestClose = { [weak self] in
             self?.panelController.close()
         }
         model.onRequestOpen = { [weak self] in
             guard let self, !self.panelController.isOpen else { return }
             self.panelController.open(anchoredTo: self.statusItem?.button)
+        }
+        model.onOpenSettings = { [weak self] section in
+            self?.openSettingsWindow(section: section)
+        }
+        model.onPostNotification = { [weak self] banner in
+            self?.notificationDriver?.post(banner: banner)
+        }
+        model.onWithdrawNotification = { [weak self] id in
+            self?.notificationDriver?.withdraw(id: id)
         }
 
         Publishers.CombineLatest3(model.$snapshot, model.$now, model.$agentReachable)
@@ -51,6 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         updateStatusItem()
         model.start()
+        Task { await settingsModel.loadAll() }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -91,7 +117,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func showContextMenu() {
         let menu = NSMenu()
         menu.delegate = self
-        // Items are enabled by hand (Pause needs the agent); AppKit would enable them all again.
+        // Items are enabled by hand (Pause and Settings… need the agent); AppKit would enable them
+        // all again.
         menu.autoenablesItems = false
 
         let pauseItem = model.isPaused
@@ -107,6 +134,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let settingsItem = NSMenuItem(title: Copy.menuSettings, action: #selector(menuOpenSettings), keyEquivalent: ",")
         settingsItem.target = self
+        settingsItem.isEnabled = model.canOpenSettings
         menu.addItem(settingsItem)
 
         menu.addItem(.separator())
@@ -138,13 +166,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         model.openInTerminal()
     }
 
-    /// There is no settings window until M5: open the panel with the settings notice, which
-    /// gives the command that changes settings.
     @objc private func menuOpenSettings() {
-        model.showNotice(.general)
-        if !panelController.isOpen {
-            panelController.open(anchoredTo: statusItem?.button)
-        }
+        model.openSettings()
     }
 
     @objc private func menuToggleLoginItem() {
@@ -166,5 +189,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func menuQuit() {
         NSApp.terminate(nil)
+    }
+
+    /// Settings… (`n1`): the settings window, in place of the panel; on `section` when given
+    /// ("Change hours" opens Notifications), else where it was.
+    private func openSettingsWindow(section: SettingsSection?) {
+        if panelController.isOpen {
+            panelController.close()
+        }
+        if let section {
+            settingsModel.section = section
+        }
+        settingsWindowController.show()
     }
 }

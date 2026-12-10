@@ -660,6 +660,132 @@ public struct OpenTabResponse: Codable, Sendable, Equatable {
     public let error: String?
 }
 
+public struct BannerPayload: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let thread: String
+    public let sid: String?
+    public let title: String
+    public let subtitle: String?
+    public let body: String
+    public let category: String
+    public let sound: String?
+    public let level: String
+    public let state: String
+    public let kind: String
+    public let wait: Int64
+    public let folder: String
+    /// Epoch milliseconds after which the agent no longer waits for the ack.
+    public let deadlineMs: Int64?
+
+    public enum CodingKeys: String, CodingKey {
+        case id, thread, sid, title, subtitle, body, category, sound, level, state, kind, wait, folder
+        case deadlineMs = "deadline_ms"
+    }
+
+    public init(
+        id: String,
+        thread: String,
+        sid: String? = nil,
+        title: String,
+        subtitle: String? = nil,
+        body: String,
+        category: String,
+        sound: String? = nil,
+        level: String = "active",
+        state: String = "needs-you",
+        kind: String = "needs-you",
+        wait: Int64 = 600,
+        folder: String,
+        deadlineMs: Int64? = nil
+    ) {
+        self.id = id
+        self.thread = thread
+        self.sid = sid
+        self.title = title
+        self.subtitle = subtitle
+        self.body = body
+        self.category = category
+        self.sound = sound
+        self.level = level
+        self.state = state
+        self.kind = kind
+        self.wait = wait
+        self.folder = folder
+        self.deadlineMs = deadlineMs
+    }
+}
+
+public struct SettingItem: Codable, Sendable, Equatable, Identifiable {
+    public let key: String
+    public let value: String
+    public let `default`: String
+    public let group: String
+    public let description: String
+    public let changed: Bool
+
+    public var id: String { key }
+
+    public init(
+        key: String,
+        value: String,
+        default: String,
+        group: String,
+        description: String,
+        changed: Bool
+    ) {
+        self.key = key
+        self.value = value
+        self.default = `default`
+        self.group = group
+        self.description = description
+        self.changed = changed
+    }
+}
+
+public struct FolderRule: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { "\(folder)-\(when)-\(channels?.joined(separator: ",") ?? "notify")" }
+    public var folder: String
+    public var when: String
+    /// nil: the rule has no channels of its own and uses `notify`
+    /// (settings.md §3). `rules_get` sends it as null.
+    public var channels: [String]?
+
+    public init(folder: String, when: String, channels: [String]? = nil) {
+        self.folder = folder
+        self.when = when
+        self.channels = channels
+    }
+}
+
+public struct DataFolderStat: Codable, Sendable, Equatable, Identifiable {
+    public let name: String
+    public let files: UInt64
+    public let bytes: UInt64
+
+    public var id: String { name }
+
+    public init(name: String, files: UInt64, bytes: UInt64) {
+        self.name = name
+        self.files = files
+        self.bytes = bytes
+    }
+}
+
+public struct DataStats: Codable, Sendable, Equatable {
+    public let folders: [DataFolderStat]
+    public let totalBytes: UInt64
+
+    public enum CodingKeys: String, CodingKey {
+        case folders
+        case totalBytes = "total_bytes"
+    }
+
+    public init(folders: [DataFolderStat] = [], totalBytes: UInt64 = 0) {
+        self.folders = folders
+        self.totalBytes = totalBytes
+    }
+}
+
 public enum Format {
     /// Every control character (C0, DEL, C1) and bidi control becomes a space, as `fmt::clean`
     /// does in Rust, so session text can't reorder or break a line.

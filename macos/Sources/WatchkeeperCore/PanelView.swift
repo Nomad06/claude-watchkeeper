@@ -96,7 +96,7 @@ struct PanelHeader: View {
                     // The channels come from the agent: no chip without them.
                     if !compact && model.agentReachable {
                         Button {
-                            model.showNotice(.general)
+                            model.openSettings()
                         } label: {
                             HStack(spacing: 6) {
                                 StrokeIcon(IconPaths.bell, box: 16, size: 13, lineWidth: 1.5, color: Tokens.Colors.textSecondary)
@@ -105,17 +105,22 @@ struct PanelHeader: View {
                         }
                         .buttonStyle(ChipButtonStyle())
                     }
-                    Button {
-                        model.showNotice(.general)
-                    } label: {
-                        StrokeIcon(IconPaths.sliders, box: 24, size: 15, lineWidth: 2, color: Tokens.Colors.textMuted)
-                            .frame(width: Tokens.Sizes.buttonHeightSm, height: Tokens.Sizes.buttonHeightSmall)
-                            .reportsFocus()
+                    // The settings window needs the agent (rule 3).
+                    if model.canOpenSettings {
+                        Button {
+                            model.openSettings()
+                        } label: {
+                            StrokeIcon(IconPaths.sliders, box: 24, size: 15, lineWidth: 2, color: Tokens.Colors.textMuted)
+                                .frame(width: Tokens.Sizes.buttonHeightSm, height: Tokens.Sizes.buttonHeightSmall)
+                                .reportsFocus()
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Copy.settingsLabel)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(Copy.settingsLabel)
                 }
             }
+            // As tall as the sliders button, so the header doesn't shrink when it is hidden.
+            .frame(minHeight: Tokens.Sizes.buttonHeightSmall)
             .padding(.horizontal, Tokens.Sizes.popoverPadding)
             .padding(.top, 14)
             .padding(.bottom, compact ? 10 : 4)

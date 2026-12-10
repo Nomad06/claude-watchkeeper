@@ -100,7 +100,7 @@ final class PresentationTests: XCTestCase {
         let snap = Snapshot(sessions: [], signals: .empty, problems: [F.beforeInstall, F.cannotList])
         let cards = Presentation.cards(snapshot: snap, now: F.now, agentReachable: true, notice: nil, timeZone: F.tz)
         XCTAssertEqual(cards, [.problem(F.cannotList), .problem(F.beforeInstall)])
-        XCTAssertEqual(Presentation.cards(snapshot: snap, now: F.now, agentReachable: false, notice: .general, timeZone: F.tz), [.agentDown, .notice(.general)])
+        XCTAssertEqual(Presentation.cards(snapshot: snap, now: F.now, agentReachable: false, notice: .slack, timeZone: F.tz), [.agentDown, .notice(.slack)])
     }
 
     func testProblemButtons() {
@@ -119,13 +119,10 @@ final class PresentationTests: XCTestCase {
         XCTAssertEqual(quiet.cards, [.quiet(until: "08:00", catchup: "docs will get one message at 08:00 if it is still waiting.", canNotify: true)])
     }
 
-    /// Round 1: until the settings window (M5), Settings… and the daily-limit card give the
-    /// command that changes a setting, and say how to see them all.
-    func testSettingsWordsGiveTheConfigCommand() {
-        XCTAssertEqual(SettingsNotice.general.command, "watchkeeper config set <key> <value>")
-        XCTAssertTrue(SettingsNotice.general.detail.contains("watchkeeper config list"))
-        XCTAssertTrue(Copy.dailyLimitDetail.contains("watchkeeper config set notify_daily_max"))
-        XCTAssertFalse(Copy.dailyLimitDetail.contains("in Settings"), "there is no settings window to raise it in")
+    /// With the settings window (`n1`) in place, the daily-limit card says what the design says
+    /// (`m5-edge-states.html`): raise the limit in Settings.
+    func testDailyLimitPointsToSettings() {
+        XCTAssertEqual(Copy.dailyLimitDetail, "Pings start again tomorrow. Raise the limit in Settings.")
     }
 
     /// "Notify me anyway" shows only when a ping would really go out.

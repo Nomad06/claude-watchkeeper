@@ -328,8 +328,14 @@ fn kill_falls_back_without_losing_a_ping() {
 
     let at = sa.max(sb) + 600;
     a.restart(Some(at));
-    assert!(wait_until(Duration::from_secs(2), || a.fakes().sends() == 2));
+    // Both pings fall due in the restart's first tick: on a Mac that is one
+    // "several at once" banner listing both (RF-17); on Linux, one each.
+    let want = if cfg!(target_os = "macos") { 1 } else { 2 };
+    assert!(wait_until(Duration::from_secs(2), || a.fakes().sends() == want));
     let sent = sent_text(a.fakes());
+    if cfg!(target_os = "macos") {
+        assert!(sent.contains("2 sessions need you"), "{sent}");
+    }
     let lines: Vec<&str> = sent.lines().collect();
     assert_eq!(
         lines.iter().filter(|l| l.contains("s-a")).count(),
@@ -347,7 +353,7 @@ fn kill_falls_back_without_losing_a_ping() {
         dispatch(a.fakes(), at, &["check", "s-b", &st, "notify", "1"]),
         Some(0)
     );
-    assert_eq!(a.fakes().sends(), 2, "{}", sent_text(a.fakes()));
+    assert_eq!(a.fakes().sends(), want, "{}", sent_text(a.fakes()));
 }
 
 #[test]

@@ -24,7 +24,7 @@ use wk_core::steps::{self, Channel};
 use wk_core::{copy, events, jump, logbook, paths, rules, sessions, settings, transcript};
 
 /// The ops this file answers, in `IMPLEMENTATION.md` §3 order.
-const OPS: [&str; 26] = [
+const OPS: [&str; 27] = [
     "jump",
     "open_in_new_tab",
     "attach_command",
@@ -51,6 +51,7 @@ const OPS: [&str; 26] = [
     "ack",
     "reply",
     "answer",
+    "demo_notify",
 ];
 
 /// The list ops: the array each answers, and whether its oldest items come
@@ -91,6 +92,7 @@ pub(crate) enum Job {
     NotifyNow(Claimed),
     Jump(Box<JumpJob>),
     OpenTab(Box<OpenJob>),
+    DemoNotify(Vec<notify::Banner>),
 }
 
 /// A `notify_now` that passed its checks on the loop thread and holds its
@@ -233,7 +235,30 @@ pub(crate) fn handle(st: &AgentState, req: &Map<String, Value>, now: i64) -> Han
         },
         // Rule 3: never fake a capability. Nothing is touched.
         "reply" | "answer" => Err(Fail("unsupported", None)),
-        "ack" => ok(),
+        // The notification id is `notification_id` (the transport's `id` is
+        // the request's own); a `wk.` string `id` is read too (§3). `late`
+        // means the agent had already fallen back: the app withdraws its banner.
+        "ack" => match req
+            .get("notification_id")
+            .and_then(Value::as_str)
+            .or_else(|| {
+                req.get("id")
+                    .and_then(Value::as_str)
+                    .filter(|s| s.starts_with("wk."))
+            }) {
+            Some(nid) if !st.native.ack(nid) => with(json!({"late": true})),
+            _ => ok(),
+        },
+        "demo_notify" => match text(req, "type") {
+            Ok(kind) => {
+                let cfg = Config::load(root);
+                match notify::demo_banners(kind, cfg.get("notify_sound"), now) {
+                    Some(banners) => return Handled::Deferred(Job::DemoNotify(banners)),
+                    None => Err(bad()),
+                }
+            }
+            Err(f) => Err(f),
+        },
         "attach_command" => attach_command(st.agents.as_ref(), req),
         "resume_command" => resume_command(root, req),
         "mute" => mute(root, req, now),
@@ -294,6 +319,7 @@ pub(crate) fn run_job(cx: &EffectCtx, job: &Job, id: &Value, now: i64) -> Value 
         Job::NotifyNow(c) => notify_now_send(cx, c, now),
         Job::Jump(j) => jump_run(cx, j),
         Job::OpenTab(o) => open_tab_run(cx, o),
+        Job::DemoNotify(banners) => demo_notify_run(cx, banners),
     };
     answer(id, out)
 }
@@ -808,7 +834,19 @@ fn send_ctx<'a>(cx: &'a EffectCtx) -> SendCtx<'a> {
 fn test_notify(cx: &EffectCtx, ch: Channel, now: i64) -> Out {
     let sc = send_ctx(cx);
     let sent = match ch {
-        Channel::Desktop => notify::desktop(&sc, copy::TEST_TITLE, copy::TEST_BODY),
+        Channel::Desktop => {
+            let cfg = Config::load(cx.root);
+            let sound = cfg.get("notify_sound");
+            let banner = notify::test_banner(sound);
+            if !cx.mac {
+                // Spec §3: the app name, summary and body of a Linux banner.
+                notify::linux_banner(&sc, &banner, None).0
+            } else {
+                (cfg.get("native_notifications").unwrap_or("auto") != "off"
+                    && cx.native.is_some_and(|n| n.post_and_wait(&banner)))
+                    || notify::desktop_with_sound(&sc, copy::TEST_TITLE, copy::TEST_BODY, sound)
+            }
+        }
         Channel::Slack => match notify::slack_link(&sc) {
             Some(url) => notify::slack_to(&sc, &url, copy::TEST_SLACK),
             None => return Err(Fail("no_link", None)),
@@ -823,6 +861,24 @@ fn test_notify(cx: &EffectCtx, ch: Channel, now: i64) -> Out {
     } else {
         Err(Fail("failed", None))
     }
+}
+
+/// `--demo`: on a Mac, every banner to the app at once and one wait for the
+/// acks, then AppleScript for each one the app didn't take; elsewhere `notify-send`.
+fn demo_notify_run(cx: &EffectCtx, banners: &[notify::Banner]) -> Out {
+    let sc = send_ctx(cx);
+    let native_on = Config::load(cx.root).get("native_notifications") != Some("off");
+    let refs: Vec<&notify::Banner> = banners.iter().collect();
+    let acked = match cx.native {
+        Some(n) if cx.mac && native_on => n.post_all_and_wait(&refs),
+        _ => vec![false; refs.len()],
+    };
+    let posted = refs
+        .iter()
+        .zip(acked)
+        .filter(|(b, ok)| *ok || notify::desktop_banner_fallback(&sc, b))
+        .count();
+    with(json!({"posted": posted}))
 }
 
 /// Gives back a deferred job's claim when it can't run (the worker is gone).
@@ -888,12 +944,18 @@ fn notify_now_send(cx: &EffectCtx, c: &Claimed, now: i64) -> Out {
     let root = cx.root;
     let key = Key::CatchUp(c.k);
     let cfg = Config::load(root);
-    let msg = notify::message(&c.file, now, cfg.get("notify_detail") == Some("minimal"));
-    let sent: Vec<Channel> = notify::send(&send_ctx(cx), &c.channels, &msg)
-        .into_iter()
-        .filter(|(_, ok)| *ok)
-        .map(|(ch, _)| ch)
-        .collect();
+    let minimal = cfg.get("notify_detail") == Some("minimal");
+    let msg = notify::message(&c.file, now, minimal);
+    let banner = super::effects::session_banner(root, &cfg, &c.sid, &c.file, now, c.k, minimal);
+    let sent = super::effects::send_channels(
+        &send_ctx(cx),
+        cx.native,
+        &cfg,
+        &c.channels,
+        &msg,
+        Some(&banner),
+        super::effects::linux_jump(cx, &c.file),
+    );
     if sent.is_empty() {
         let _ = ledger::release(root, &c.sid, c.stamp, key);
         return Err(Fail("failed", None));
@@ -930,6 +992,48 @@ mod tests {
             json!({"id": "a", "ok": true, "value": "1"})
         );
         assert!(is_op("doctor") && !is_op("version") && !is_op("bogus"));
+    }
+
+    /// On Linux the test is a §3 banner: app name, summary and body.
+    #[test]
+    fn linux_test_notification_is_a_section_3_banner() {
+        use std::cell::RefCell;
+        use wk_core::proc::{RunError, Spec};
+        let d = std::env::temp_dir().join(format!("wk-ops-test-notify-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let calls = RefCell::new(Vec::new());
+        let run = |s: &Spec, _t: std::time::Duration| -> Result<Vec<u8>, RunError> {
+            let mut c = vec![s.program.to_string()];
+            c.extend(s.args.iter().map(|a| a.to_string()));
+            calls.borrow_mut().push(c);
+            Ok(Vec::new())
+        };
+        let cx = EffectCtx {
+            root: &d,
+            run: &run,
+            mac: false,
+            keychain: false,
+            claude: "claude",
+            native: None,
+            banner_jump: None,
+        };
+        assert!(test_notify(&cx, Channel::Desktop, 1_000).is_ok());
+        assert_eq!(
+            calls.into_inner(),
+            [[
+                "notify-send",
+                "-a",
+                "Watchkeeper",
+                "-p",
+                "-h",
+                "string:x-canonical-private-synchronous:wk.test",
+                "--",
+                copy::TEST_BANNER_TITLE,
+                "Notifications are working · Test notification: this is how a waiting session will look."
+            ]]
+        );
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// M-3: a poll older than `LISTED_FOR` can still answer `gone`, but it

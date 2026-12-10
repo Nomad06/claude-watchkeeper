@@ -13,6 +13,8 @@ signals
    notify_daily_max   20              at most this many pings a day
 •  quiet_hours        22-8            no pings from 22:00 to 08:00
    quiet_all_day                      no quiet days (e.g. sat,sun)
+   notify_sound       Glass           Mac banner sound (or none)
+   native_notifications auto            Mac app banners (auto or off)
 
 logbook
    logbook_after      60              idle minutes before an open session gets an entry

@@ -32,7 +32,7 @@ let package = Package(
             name: "WatchkeeperTests",
             dependencies: ["WatchkeeperCore"],
             path: "Tests/WatchkeeperTests",
-            exclude: ["Goldens"]
+            exclude: ["Goldens", "Fixtures"]
         ),
     ]
 )

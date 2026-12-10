@@ -165,15 +165,19 @@ To switch watchkeeper off without uninstalling, use `/plugin` inside Claude Code
 
 ## Notifications
 
-A session that waits for you (a question, a permission prompt, or it says it is blocked) sends a notification after 10 minutes, and reminders after 30 and 90 minutes. Replying to the session cancels them. Finished sessions stay quiet unless you ask for them (`notify_done=1`).
+A session that waits for you (a question, a permission prompt, or it says it is blocked) sends a native Mac banner after 10 minutes, and silent reminders after 30 and 90 minutes that replace it ("Last reminder at 15:50"). The banner has Jump and Mute buttons; a permission prompt shows its command and a Show button. Jump appears only for a session whose terminal Watchkeeper can bring forward; otherwise the banner offers *Copy attach command*, and clicking it opens the session in the panel. Pings that fall due together (for example when quiet hours end or the Mac wakes) come as one silent "3 sessions need you" banner instead of one each; clicking it opens the panel, and later reminders come one by one again. Replying to a session removes its banners, also when you answered while Watchkeeper wasn't running. The sound is `notify_sound` (default `Glass`). Finished sessions stay quiet unless you ask for them (`notify_done=1`). `native_notifications=off` (or no running app) falls back to basic AppleScript banners.
 
-**Change the setup** any time by running:
+On Linux the agent sends the same words through `notify-send` (`{mission} · waiting {wait}`), and a reminder replaces the session's earlier notification where `notify-send` supports it (libnotify 0.7.11 from 2022 and newer); older versions show a new one. The notification of a session Watchkeeper can bring forward has a Jump button where `notify-send` supports actions (`--action`, libnotify 0.7.10 and newer; a tmux or WezTerm session needs the tty recorded when it started, since the button outlives any session list); if `notify-send` doesn't report the notification's id within a second, later notifications come without the button until the agent restarts, so reminders keep replacing. Reply isn't offered on Linux.
+
+Try the banners without a waiting session: `watchkeeper agent --demo all` (or one of `needs-you`, `question`, `permission`, `blocked`, `reminder`, `focus`, `finished`, `minimal`, `several`).
+
+**Change the setup** any time: click Watchkeeper in the menu bar → sliders icon (top-right), or right-click it → *Settings…*, to open the **Settings** window (channels, sound, triggers, quiet hours & quiet days, reminder timeline, daily limits, folder rules, and live Mac/Slack preview), or run:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Nomad06/claude-watchkeeper/main/install.sh | bash -s -- --notifications
 ```
 
-A settings window comes in a later version; until then the menu bar's *Settings…* (right-click the icon) shows the command that changes settings. To pause pings for an hour, right-click the icon → *Pause 1 hour*, or use *Pause 1 hour* at the bottom of the list.
+You can also send a test notification from Settings (*Send test*). To pause pings for an hour, right-click the icon → *Pause 1 hour*, or use *Pause 1 hour* at the bottom of the list.
 
 **Slack** needs a Slack "incoming webhook" link, which can only post into the one channel you pick. The setup walks you through it: create an app at [api.slack.com/apps](https://api.slack.com/apps) → *Incoming Webhooks* → *Add New Webhook to Workspace* → pick a channel (a private channel or your own DM) → paste the link. Some workspaces only let admins add apps; then ask your Slack admin, or stay with Mac notifications.
 
@@ -242,7 +246,7 @@ No. Non-interactive runs (`claude -p` and the SDK) don't get the status line.
 About 25 output tokens per reply for the status line. Watchkeeper makes no other model calls, unless you turn on `logbook_summary=ai` (one small Haiku call per session).
 
 **I don't get Mac notifications.**
-Run the setup again (`install.sh --notifications`, above) and keep Mac notifications on: it sends a test notification. If nothing appears, open System Settings → Notifications, find *Script Editor* and allow notifications. Also check that Focus / Do Not Disturb is off.
+Open Watchkeeper → sliders (Settings) → Notifications → *Send test*. If nothing appears, open **System Settings → Notifications**, find **Watchkeeper** and allow notifications. Without the app (or with `native_notifications=off`) the banners come from AppleScript: then find *Script Editor* there and allow it. Also check that Focus / Do Not Disturb is off: this build can't break through Focus. A reminder step saved as Through Focus says "Marked Through Focus (needs a signed app)" in Settings: Time Sensitive banners need a Developer ID signed app.
 
 **My Mac was asleep. Do I get a flood of messages?**
 No. After waking up you get at most one message per waiting session, and never more than `notify_daily_max` a day.

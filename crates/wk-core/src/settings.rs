@@ -24,6 +24,7 @@ pub enum Rule {
     Triggers,
     Steps,
     Weekdays,
+    Sound,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -44,7 +45,7 @@ const fn s(key: &'static str, default: &'static str, group: &'static str, rule: 
 }
 
 /// In the order of the settings screen.
-pub static ALL: [Setting; 15] = [
+pub static ALL: [Setting; 17] = [
     s("stale_minutes", "15", "watch", Rule::Minutes),
     s("enforce_footer", "0", "watch", Rule::Bool),
     s("notify", "desktop", "signals", Rule::Channels),
@@ -67,6 +68,13 @@ pub static ALL: [Setting; 15] = [
     s("notify_daily_max", "20", "signals", Rule::Count),
     s("quiet_hours", "", "signals", Rule::QuietHours),
     s("quiet_all_day", "", "signals", Rule::Weekdays),
+    s("notify_sound", "Glass", "signals", Rule::Sound),
+    s(
+        "native_notifications",
+        "auto",
+        "signals",
+        Rule::OneOf(&["auto", "off"]),
+    ),
     s("logbook_after", "60", "logbook", Rule::Minutes),
     s("logbook_days", "30", "logbook", Rule::Days),
     s(
@@ -133,6 +141,8 @@ pub fn describe(s: &Setting, value: &str) -> String {
             Some((from, to)) => format!("no pings from {from:02}:00 to {to:02}:00"),
             None => NO_QUIET.into(),
         },
+        "notify_sound" => copy::NOTIFY_SOUND_DESCRIPTION.into(),
+        "native_notifications" => copy::NATIVE_NOTIFICATIONS_DESCRIPTION.into(),
         "logbook_after" => "idle minutes before an open session gets an entry".into(),
         "logbook_days" => "days to keep the logbook".into(),
         "logbook_summary" if value == "ai" => {
@@ -247,6 +257,17 @@ pub fn validate(key: &str, value: &str) -> Result<String, String> {
                 Ok(value.into())
             } else {
                 Err(copy::QUIET_ALL_DAY_REFUSED.into())
+            }
+        }
+        Rule::Sound => {
+            let valid = value.len() <= 32
+                && value
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+            if valid {
+                Ok(value.into())
+            } else {
+                Err(copy::NOTIFY_SOUND_REFUSED.into())
             }
         }
     }
@@ -717,6 +738,25 @@ mod tests {
     fn every_default_validates() {
         for st in &ALL {
             assert_eq!(validate(st.key, st.default), Ok(st.default.to_string()));
+        }
+    }
+
+    #[test]
+    fn m5_notification_settings_validate() {
+        assert_eq!(validate("notify_sound", "Glass"), Ok("Glass".into()));
+        assert_eq!(validate("notify_sound", "none"), Ok("none".into()));
+        assert_eq!(validate("notify_sound", "Ping_v2"), Ok("Ping_v2".into()));
+        assert!(validate("notify_sound", "a/b").is_err());
+        assert!(validate("notify_sound", "has space").is_err());
+        for mode in ["auto", "off"] {
+            assert_eq!(validate("native_notifications", mode), Ok(mode.to_string()));
+        }
+        // IMPLEMENTATION.md §2 Open 2 names `auto|off` only.
+        for bad in ["on", "sometimes"] {
+            assert_eq!(
+                validate("native_notifications", bad),
+                Err("Use auto or off".into())
+            );
         }
     }
 }

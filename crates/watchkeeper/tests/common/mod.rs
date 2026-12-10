@@ -404,7 +404,7 @@ pub const GUARDED: [&str; 17] = [
 /// `calls/{name}` (a clipboard tool also appends its stdin to
 /// `calls/{name}.in`), then sources `answers/{name}.sh` when that exists: a test's own `sh`
 /// snippet, which can `echo`, `sleep` or `exit`. Then `osascript` logs to
-/// `sent_log` only a `display notification`, `notify-send` always; `curl`
+/// `sent_log` only a `display notification`, `notify-send` all but `--help`; `curl`
 /// (its stdin also recorded) answers 200 and `claude` answers `agents` with
 /// the `agents.json` beside `bin`.
 pub fn write_fakes(bin: &Path, calls: &Path, answers: &Path, sent_log: &Path, names: &[&str]) {
@@ -433,7 +433,10 @@ pub fn write_fakes(bin: &Path, calls: &Path, answers: &Path, sent_log: &Path, na
             "osascript" => s.push_str(&format!(
                 "case \"$*\" in *'display notification'*) printf '%s\\n' \"$*\" >>'{sent}' ;; esac\n"
             )),
-            "notify-send" => s.push_str(&format!("printf '%s\\n' \"$*\" >>'{sent}'\n")),
+            // `--help` (the agent's probe for the Jump button) is no send.
+            "notify-send" => s.push_str(&format!(
+                "[ \"$1\" = --help ] || printf '%s\\n' \"$*\" >>'{sent}'\n"
+            )),
             "curl" => s.push_str("printf 200\n"),
             "claude" => s.push_str(&format!(
                 "case \"$1\" in\n  agents) cat '{}' ;;\n  -p) cat >/dev/null; printf 'Goal: g\\nDone: d\\nNext: n\\nBlocked: none\\n' ;;\nesac\n",

@@ -238,6 +238,87 @@ fn render_tokens_swift(root: &Value) -> String {
         let v = val.as_str().expect("shortcut string");
         let _ = writeln!(s, "        public static let {prop}: String = {v:?}");
     }
+    s.push_str("    }\n\n");
+
+    // Notification tokens (`docs/design/tokens.json` -> notification)
+    let notif = &root["notification"];
+    let light = &notif["banner_light"];
+    let dark = &notif["banner_dark"];
+    let app_icon = &notif["app_icon"];
+    let tiles = &notif["state_tile"];
+    let ts_label = &notif["time_sensitive_label"];
+    s.push_str("    public enum Notification {\n");
+    let _ = writeln!(
+        s,
+        "        public static let bannerLightBackground = Color(hex: {})\n\
+         public static let bannerLightTitle = Color(hex: {})\n\
+         public static let bannerLightBody = Color(hex: {})\n\
+         public static let bannerLightMeta = Color(hex: {})\n\
+         public static let bannerLightButton = Color(hex: {})\n\
+         public static let bannerLightPrimaryButton = Color(hex: {})\n\
+         public static let bannerLightRadius: CGFloat = {}\n\
+         public static let bannerDarkBackground = Color(hex: {})\n\
+         public static let bannerDarkTitle = Color(hex: {})\n\
+         public static let bannerDarkBody = Color(hex: {})\n\
+         public static let bannerDarkMeta = Color(hex: {})\n\
+         public static let bannerDarkBorder = Color(hex: {})\n\
+         public static let appIconBackground = Color(hex: {})\n\
+         public static let appIconBackgroundNS = NSColor(hex: {})\n\
+         public static let appIconRadius: CGFloat = {}\n\
+         public static let stateTileNeedsYouBg = Color(hex: {})\n\
+         public static let stateTileNeedsYouBgNS = NSColor(hex: {})\n\
+         public static let stateTileNeedsYouGlyph = Color(hex: {})\n\
+         public static let stateTileNeedsYouGlyphNS = NSColor(hex: {})\n\
+         public static let stateTileBlockedBg = Color(hex: {})\n\
+         public static let stateTileBlockedBgNS = NSColor(hex: {})\n\
+         public static let stateTileBlockedGlyph = Color(hex: {})\n\
+         public static let stateTileBlockedGlyphNS = NSColor(hex: {})\n\
+         public static let stateTileDoneBg = Color(hex: {})\n\
+         public static let stateTileDoneBgNS = NSColor(hex: {})\n\
+         public static let stateTileDoneGlyph = Color(hex: {})\n\
+         public static let stateTileDoneGlyphNS = NSColor(hex: {})\n\
+         public static let stateTileNeedsYouDarkBg = Color(hex: {})\n\
+         public static let stateTileNeedsYouDarkBgNS = NSColor(hex: {})\n\
+         public static let stateTileNeedsYouDarkGlyph = Color(hex: {})\n\
+         public static let stateTileNeedsYouDarkGlyphNS = NSColor(hex: {})\n\
+         public static let timeSensitiveText: String = {:?}\n\
+         public static let timeSensitiveColor = Color(hex: {})\n\
+         public static let timeSensitiveSize: CGFloat = {}",
+        hex_literal(&light["background"]),
+        hex_literal(&light["title"]),
+        hex_literal(&light["body"]),
+        hex_literal(&light["meta"]),
+        hex_literal(&light["button"]),
+        hex_literal(&light["primary_button"]),
+        num_f64(&light["radius"]),
+        hex_literal(&dark["background"]),
+        hex_literal(&dark["title"]),
+        hex_literal(&dark["body"]),
+        hex_literal(&dark["meta"]),
+        hex_literal(&dark["border"]),
+        hex_literal(&app_icon["background"]),
+        hex_literal(&app_icon["background"]),
+        num_f64(&app_icon["radius"]),
+        hex_literal(&tiles["needs_you"]["background"]),
+        hex_literal(&tiles["needs_you"]["background"]),
+        hex_literal(&tiles["needs_you"]["glyph"]),
+        hex_literal(&tiles["needs_you"]["glyph"]),
+        hex_literal(&tiles["blocked"]["background"]),
+        hex_literal(&tiles["blocked"]["background"]),
+        hex_literal(&tiles["blocked"]["glyph"]),
+        hex_literal(&tiles["blocked"]["glyph"]),
+        hex_literal(&tiles["done"]["background"]),
+        hex_literal(&tiles["done"]["background"]),
+        hex_literal(&tiles["done"]["glyph"]),
+        hex_literal(&tiles["done"]["glyph"]),
+        hex_literal(&tiles["needs_you_dark"]["background"]),
+        hex_literal(&tiles["needs_you_dark"]["background"]),
+        hex_literal(&tiles["needs_you_dark"]["glyph"]),
+        hex_literal(&tiles["needs_you_dark"]["glyph"]),
+        ts_label["text"].as_str().expect("time_sensitive text"),
+        hex_literal(&ts_label["color"]),
+        num_f64(&ts_label["size"]),
+    );
     s.push_str("    }\n");
     s.push_str("}\n\n");
 

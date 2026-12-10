@@ -11,11 +11,14 @@ final class SnapshotTests: XCTestCase {
             .appendingPathComponent("Goldens", isDirectory: true)
     }
 
-    /// Every `m1`–`m5` state, from the designs' sample data (`DesignFixtures`).
-    static func cases() -> [(name: String, view: AnyView)] {
+    /// Every `m1`–`m5` state, from the designs' sample data (`DesignFixtures`), then `n1` and
+    /// `n2` from theirs (`NotificationFixtures`).
+    static func cases() throws -> [(name: String, view: AnyView)] {
         func panel(_ m: AppModel) -> AnyView {
             AnyView(PanelView(model: m, maxListHeight: 2000, animatePulse: false, scrollable: false))
         }
+        let settingsFixture = try NotificationFixtures.makeSettingsFixture()
+        let n2Cards = try NotificationFixtures.n2Cards()
         return [
             ("m1-icon", AnyView(StatusItemCatalogView())),
             ("m2-sessions", panel(DesignFixtures.m2Model())),
@@ -28,11 +31,13 @@ final class SnapshotTests: XCTestCase {
             ("m5-quiet", panel(DesignFixtures.m5Quiet())),
             ("m5-needs-fixing", panel(DesignFixtures.m5NeedsFixing())),
             ("m5-agent-down", panel(DesignFixtures.agentDown())),
+            ("n1-settings", AnyView(SettingsView(settings: settingsFixture.settings, appModel: settingsFixture.appModel, scrollable: false))),
+            ("n2-banners", AnyView(N2Board(cards: n2Cards))),
         ]
     }
 
     func testSnapshotsMatchGoldens() throws {
-        let cases = Self.cases()
+        let cases = try Self.cases()
 
         let update = ProcessInfo.processInfo.environment["UPDATE_GOLDENS"] == "1"
         try FileManager.default.createDirectory(at: goldensDir, withIntermediateDirectories: true)

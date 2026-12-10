@@ -65,6 +65,11 @@ public final class AppModel: ObservableObject {
     /// right-click menu, which has no panel of its own).
     public var onRequestClose: (() -> Void)?
     public var onRequestOpen: (() -> Void)?
+    /// Settings… (right-click, the sliders button, ⌘,): the app opens the settings window (`n1`),
+    /// on the given section, or where it was when nil.
+    public var onOpenSettings: ((SettingsSection?) -> Void)?
+    public var onPostNotification: ((BannerPayload) -> Void)?
+    public var onWithdrawNotification: ((String) -> Void)?
 
     public let timeZone: TimeZone
     private let client: (any AgentTransport)?
@@ -212,7 +217,22 @@ public final class AppModel: ObservableObject {
         case .problems(let problems):
             agentReachable = true
             snapshot = Snapshot(sessions: snapshot.sessions, signals: snapshot.signals, problems: problems, truncated: snapshot.truncated)
+        case .postNotification(let banner):
+            agentReachable = true
+            onPostNotification?(banner)
+        case .withdrawNotification(let id):
+            agentReachable = true
+            onWithdrawNotification?(id)
         }
+    }
+
+    /// True when the agent had already fallen back: the banner must go.
+    public func ackNotification(id: String) async -> Bool {
+        (try? await client?.ack(notificationID: id)) ?? false
+    }
+
+    public func openPanelTab(_ tab: PanelTab) {
+        switchTab(tab)
     }
 
     public func loadSnapshot() async {
@@ -290,6 +310,24 @@ public final class AppModel: ObservableObject {
             route = .logbook
             Task { await loadLogbook(date: logbookDate) }
         }
+    }
+
+    /// The settings window loads and saves through the agent, so it is offered only while the
+    /// agent answers (rule 3): right-click Settings…, the sliders button, ⌘, and Change hours.
+    public var canOpenSettings: Bool {
+        agentReachable
+    }
+
+    /// Settings…: the settings window (`n1`), opened by the app; nothing while the agent is down.
+    public func openSettings(_ section: SettingsSection? = nil) {
+        guard canOpenSettings else { return }
+        onOpenSettings?(section)
+    }
+
+    /// "Change hours" (`m5` quiet hours): the settings window's Notifications section, where the
+    /// quiet hours are.
+    public func changeQuietHours() {
+        openSettings(.notifications)
     }
 
     public func showNotice(_ n: SettingsNotice) {
@@ -548,12 +586,10 @@ public final class AppModel: ObservableObject {
     /// Every key the panel handles (`m2`–`m5`). The panel maps events to `PanelKey` and closes
     /// itself on `.closePanel`.
     public func handle(_ key: PanelKey) -> KeyResult {
-        // Agent down: the panel shows only the agent-down card, so only Settings… and Esc work.
+        // Agent down: the panel shows only the agent-down card, so only Esc works (the settings
+        // window needs the agent too).
         if !agentReachable {
             switch key {
-            case .settings:
-                showNotice(.general)
-                return .handled
             case .escape:
                 if notice != nil {
                     notice = nil
@@ -572,7 +608,7 @@ public final class AppModel: ObservableObject {
             switchTab(.logbook)
             return .handled
         case .settings:
-            showNotice(.general)
+            openSettings()
             return .handled
         case .search:
             if activeTab != .logbook { switchTab(.logbook) }

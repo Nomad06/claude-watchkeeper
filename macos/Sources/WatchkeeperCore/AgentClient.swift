@@ -6,6 +6,8 @@ public enum AgentEvent: Sendable, Equatable {
     case sessions([Session], truncated: Bool)
     case signals(Signals)
     case problems([Problem])
+    case postNotification(BannerPayload)
+    case withdrawNotification(id: String)
     case connected(Bool)
 }
 
@@ -36,6 +38,15 @@ public protocol AgentTransport: Sendable {
     func history(sid: String) async throws -> [HistorySegment]
     func transcriptTail(sid: String, turns: Int) async throws -> [TranscriptTurn]
     func doctor() async throws -> [DoctorCheck]
+    /// True when the ack came too late: the agent already sent its fallback.
+    func ack(notificationID: String) async throws -> Bool
+    func configList() async throws -> [SettingItem]
+    func configSet(key: String, value: String) async throws -> String
+    func configReset(key: String) async throws -> String
+    func rulesGet() async throws -> [FolderRule]
+    func rulesSet(rules: [FolderRule]) async throws
+    func testNotify(channel: String) async throws
+    func dataStats() async throws -> DataStats
     func configGet(key: String) async throws -> String
     func startSubscription(onEvent: @escaping @Sendable (AgentEvent) -> Void)
     func stopSubscription()
@@ -178,6 +189,69 @@ public final class UnixAgentClient: AgentTransport, @unchecked Sendable {
         return try JSONDecoder().decode(Resp.self, from: data).checks
     }
 
+    public func ack(notificationID: String) async throws -> Bool {
+        let data = try await sendRequest(["op": "ack", "notification_id": notificationID], timeout: 3.0)
+        return Self.ackWasLate(data)
+    }
+
+    static func ackWasLate(_ data: Data) -> Bool {
+        let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        return (obj?["late"] as? Bool) ?? false
+    }
+
+    public func configList() async throws -> [SettingItem] {
+        let data = try await sendRequest(["op": "config_list"], timeout: 5.0)
+        struct Resp: Decodable { let settings: [SettingItem] }
+        return try JSONDecoder().decode(Resp.self, from: data).settings
+    }
+
+    public func configSet(key: String, value: String) async throws -> String {
+        let data = try await sendRequest(["op": "config_set", "key": key, "value": value], timeout: 5.0)
+        struct Resp: Decodable { let value: String }
+        return try JSONDecoder().decode(Resp.self, from: data).value
+    }
+
+    public func configReset(key: String) async throws -> String {
+        let data = try await sendRequest(["op": "config_reset", "key": key], timeout: 5.0)
+        struct Resp: Decodable { let value: String }
+        return try JSONDecoder().decode(Resp.self, from: data).value
+    }
+
+    public func rulesGet() async throws -> [FolderRule] {
+        let data = try await sendRequest(["op": "rules_get"], timeout: 5.0)
+        return try Self.decodeRules(data)
+    }
+
+    static func decodeRules(_ data: Data) throws -> [FolderRule] {
+        struct Resp: Decodable { let rules: [FolderRule] }
+        return try JSONDecoder().decode(Resp.self, from: data).rules
+    }
+
+    public func rulesSet(rules: [FolderRule]) async throws {
+        _ = try await sendRequest(["op": "rules_set", "rules": Self.encodeRules(rules)], timeout: 5.0)
+    }
+
+    /// A rule without channels of its own leaves `channels` out (the agent
+    /// then uses `notify`); nothing is invented.
+    static func encodeRules(_ rules: [FolderRule]) -> [[String: Any]] {
+        rules.map { rule in
+            var obj: [String: Any] = ["folder": rule.folder, "when": rule.when]
+            if let chs = rule.channels, !chs.isEmpty {
+                obj["channels"] = chs
+            }
+            return obj
+        }
+    }
+
+    public func testNotify(channel: String) async throws {
+        _ = try await sendRequest(["op": "test_notify", "channel": channel], timeout: 22.0)
+    }
+
+    public func dataStats() async throws -> DataStats {
+        let data = try await sendRequest(["op": "data_stats"], timeout: 5.0)
+        return try JSONDecoder().decode(DataStats.self, from: data)
+    }
+
     public func configGet(key: String) async throws -> String {
         let data = try await sendRequest(["op": "config_get", "key": key], timeout: 3.0)
         guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -311,20 +385,31 @@ public final class UnixAgentClient: AgentTransport, @unchecked Sendable {
     /// One subscription line as an event, or nil for a line the app doesn't use.
     public static func decodeEvent(_ data: Data) -> AgentEvent? {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let kind = obj["event"] as? String,
-              let raw = obj[kind],
-              let sub = try? JSONSerialization.data(withJSONObject: raw) else {
+              let kind = obj["event"] as? String else {
             return nil
         }
         let decoder = JSONDecoder()
+        func sub<T: Decodable>(_ key: String, _ type: T.Type) -> T? {
+            guard let raw = obj[key],
+                  let subData = try? JSONSerialization.data(withJSONObject: raw) else {
+                return nil
+            }
+            return try? decoder.decode(type, from: subData)
+        }
         switch kind {
         case "sessions":
-            guard let sessions = try? decoder.decode([Session].self, from: sub) else { return nil }
-            return .sessions(sessions, truncated: (obj["truncated"] as? Bool) ?? false)
+            return sub("sessions", [Session].self).map {
+                .sessions($0, truncated: (obj["truncated"] as? Bool) ?? false)
+            }
         case "signals":
-            return (try? decoder.decode(Signals.self, from: sub)).map(AgentEvent.signals)
+            return sub("signals", Signals.self).map { .signals($0) }
         case "problems":
-            return (try? decoder.decode([Problem].self, from: sub)).map(AgentEvent.problems)
+            return sub("problems", [Problem].self).map { .problems($0) }
+        case "post_notification":
+            return sub("post_notification", BannerPayload.self).map { .postNotification($0) }
+        case "withdraw_notification":
+            return ((obj["withdraw_notification"] as? [String: Any])?["id"] as? String)
+                .map { .withdrawNotification(id: $0) }
         default:
             return nil
         }

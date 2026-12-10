@@ -362,6 +362,14 @@ final class FakeTransport: AgentTransport, @unchecked Sendable {
         guard let v = configValues[key] else { throw AgentClientError.serverError(code: "unknown_key", message: nil) }
         return v
     }
+    func ack(notificationID: String) async throws -> Bool { record("ack \(notificationID)"); return false }
+    func configList() async throws -> [SettingItem] { record("config_list"); return [] }
+    func configSet(key: String, value: String) async throws -> String { record("config_set \(key) \(value)"); return value }
+    func configReset(key: String) async throws -> String { record("config_reset \(key)"); return "" }
+    func rulesGet() async throws -> [FolderRule] { record("rules_get"); return [] }
+    func rulesSet(rules: [FolderRule]) async throws { record("rules_set") }
+    func testNotify(channel: String) async throws { record("test_notify \(channel)") }
+    func dataStats() async throws -> DataStats { record("data_stats"); return DataStats(folders: [], totalBytes: 0) }
     func startSubscription(onEvent: @escaping @Sendable (AgentEvent) -> Void) {}
     func stopSubscription() {}
 }

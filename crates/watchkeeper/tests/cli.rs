@@ -99,7 +99,7 @@ fn bad_invocations_exit_1() {
     assert_eq!(o.status.code(), Some(1));
     assert_eq!(
         String::from_utf8_lossy(&o.stderr),
-        "usage: watchkeeper agent\n"
+        "usage: watchkeeper agent [--demo TYPE]\n"
     );
     assert!(o.stdout.is_empty());
     assert!(
