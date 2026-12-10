@@ -68,7 +68,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key>
   <string>Watchkeeper</string>
   <key>CFBundleIdentifier</key>
-  <string>io.watchkeeper.app</string>
+  <string>io.github.nomad06.watchkeeper.app</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>

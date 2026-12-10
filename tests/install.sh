@@ -138,7 +138,7 @@ make_fake_app_zip() {
   local rel="$1" stage="$T/app-stage"
   rm -rf "$stage"
   mkdir -p "$stage/Watchkeeper.app/Contents/MacOS"
-  printf '<plist><dict><key>CFBundleIdentifier</key><string>io.watchkeeper.app</string></dict></plist>\n' \
+  printf '<plist><dict><key>CFBundleIdentifier</key><string>io.github.nomad06.watchkeeper.app</string></dict></plist>\n' \
     > "$stage/Watchkeeper.app/Contents/Info.plist"
   # Records how the installer runs it (uninstall: --unregister-login-item).
   printf '#!/bin/sh\n# knows --unregister-login-item\nprintf "%%s\\n" "$*" >> "%s/calls/watchkeeper-app"\nexit 0\n' "$T" \
@@ -759,7 +759,7 @@ XEOF5
   # wait on it: it is removed without being started.
   OLD_APP="$WATCHKEEPER_SYSTEM_APPS/Watchkeeper.app"
   mkdir -p "$OLD_APP/Contents/MacOS"
-  printf '<string>io.watchkeeper.app</string>\n' > "$OLD_APP/Contents/Info.plist"
+  printf '<string>io.github.nomad06.watchkeeper.app</string>\n' > "$OLD_APP/Contents/Info.plist"
   printf '#!/bin/sh\nprintf "started\\n" >> "%s/calls/watchkeeper-app"\nexit 0\n' "$T" > "$OLD_APP/Contents/MacOS/Watchkeeper"
   chmod 755 "$OLD_APP/Contents/MacOS/Watchkeeper"
   rm -f "$T/calls/watchkeeper-app"
