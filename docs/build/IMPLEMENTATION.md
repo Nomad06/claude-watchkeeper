@@ -53,7 +53,7 @@ Already decided (follow them):
 7. The privacy promises in the README stay true. Slack gets the folder name, mission, next step, times and the terminal tab label, nothing else.
 
 Open: ask the maintainer, don't decide alone:
-1. **Reply and permission answers** (M9): how text and answers reach a session. Run the spike first. Never fake this UI.
+1. **Reply and permission answers** (M9): how text and answers reach a session. Run the spike first. Never fake this UI. **Decided 2026-12-10** (the maintainer delegated the choice; see `plans/2026-12-07-m9-reply.md`): not in 1.0. Jump and "Copy attach command" only, `reply` and `answer` stay `unsupported`, and nothing types into a session. Revisit only after a hands-on trial with a real Claude Code, and with the maintainer's own approval for input into a session (rule 7).
 2. **Apple Developer ID** for signing and notarizing Watchkeeper.app: not yet. Builds are ad-hoc signed, native notification features sit behind `native_notifications=auto|off`, and the AppleScript fallback stays in releases. Revisit when an ID exists.
 3. **Distribution of the app:** a Homebrew cask, `install.sh`, or both.
 4. **Names:** "Signals" and "pings" in the terminal app versus "notifications" and "reminders" in the README. The designs use both; pick one pair per surface and record it in the README.
