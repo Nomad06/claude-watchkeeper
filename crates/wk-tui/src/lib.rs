@@ -5,6 +5,8 @@ pub mod model;
 pub mod render;
 pub mod source;
 pub mod state;
+#[cfg(test)]
+mod testutil;
 pub mod tokens;
 
 use crate::clipboard::CopyResult;
@@ -198,15 +200,23 @@ fn event_loop<B: ratatui::backend::Backend>(
 ) -> io::Result<()> {
     while quit().is_none() {
         while let Ok(ev) = rx.try_recv() {
-            state.apply_source(ev);
+            match ev {
+                SourceEvent::Copy { label, text } => {
+                    apply_action(state, Action::Copy { label, text }, send, copy);
+                }
+                ev => state.apply_source(ev),
+            }
         }
         state.now = wk_core::now();
+        state.expire_toast();
         let mut width = 0;
         terminal.draw(|f| {
             let area = f.area();
             width = area.width;
             render::render(state, area, f.buffer_mut(), mode);
         })?;
+        // Keys follow what was drawn (below 80 columns, only the list).
+        state.width = width;
 
         if let Some(Event::Key(key)) = input.next(Duration::from_millis(250))? {
             for act in state.handle_key(key) {
@@ -235,13 +245,14 @@ fn apply_action(
     match act {
         Action::Quit => {}
         Action::Copy { label, text } => {
-            state.toast = Some(match copy(&text) {
+            let (message, is_error) = match copy(&text) {
                 CopyResult::Local => (format!("Copied {label}"), false),
                 CopyResult::Osc52 => (format!("Copied {label} via OSC 52"), false),
                 CopyResult::Failed => (format!("Couldn't copy {label}"), true),
-            });
+            };
+            state.set_toast(message, is_error);
         }
-        Action::Toast { message, is_error } => state.toast = Some((message, is_error)),
+        Action::Toast { message, is_error } => state.set_toast(message, is_error),
         Action::Source(cmd) => send(cmd),
     }
 }
@@ -344,6 +355,81 @@ mod tests {
             &|_| panic!("nothing is copied"),
         );
         assert!(r.is_ok());
+    }
+
+    /// M1: the loop clears a toast that has shown long enough, without
+    /// waiting for a key.
+    #[test]
+    fn the_loop_clears_an_old_toast() {
+        struct Quit;
+        impl Input for Quit {
+            fn next(&mut self, _wait: Duration) -> io::Result<Option<Event>> {
+                Ok(None)
+            }
+        }
+        let mut terminal = Terminal::new(TestBackend::new(164, 34)).unwrap();
+        let mut state = AppState::new(0, None);
+        state.set_toast("Saved notify".into(), false);
+        let (_tx, rx) = mpsc::channel::<SourceEvent>();
+        let ticks = Cell::new(0);
+        let quit = || {
+            ticks.set(ticks.get() + 1);
+            (ticks.get() > 2).then_some(0)
+        };
+        let r = event_loop(
+            &mut terminal,
+            &mut state,
+            &mut |_| {},
+            &rx,
+            ColorMode::NoColor,
+            &mut Quit,
+            &quit,
+            &|_| CopyResult::Local,
+        );
+        assert!(r.is_ok());
+        assert_eq!(state.toast, None);
+    }
+
+    /// M3: a copy the source asks for (a jump with no agent to answer) is
+    /// made here, on the UI thread, with the given copy, and the toast
+    /// names what was copied.
+    #[test]
+    fn a_copy_from_the_source_uses_the_given_copy() {
+        struct Quit;
+        impl Input for Quit {
+            fn next(&mut self, _wait: Duration) -> io::Result<Option<Event>> {
+                Ok(Some(Event::Key(KeyEvent::from(KeyCode::Char('q')))))
+            }
+        }
+        let mut terminal = Terminal::new(TestBackend::new(164, 34)).unwrap();
+        let mut state = AppState::new(wk_core::now(), None);
+        let (tx, rx) = mpsc::channel::<SourceEvent>();
+        tx.send(SourceEvent::Copy {
+            label: "attach command".into(),
+            text: "claude attach 7c2e".into(),
+        })
+        .unwrap();
+        let copied = RefCell::new(Vec::new());
+        let copy = |text: &str| {
+            copied.borrow_mut().push(text.to_string());
+            CopyResult::Local
+        };
+        let r = event_loop(
+            &mut terminal,
+            &mut state,
+            &mut |_| {},
+            &rx,
+            ColorMode::NoColor,
+            &mut Quit,
+            &|| None,
+            &copy,
+        );
+        assert!(r.is_ok());
+        assert_eq!(copied.into_inner(), ["claude attach 7c2e"]);
+        assert_eq!(
+            state.toast,
+            Some(("Copied attach command".to_string(), false))
+        );
     }
 
     /// A copy key copies through the copy it is given (never the real

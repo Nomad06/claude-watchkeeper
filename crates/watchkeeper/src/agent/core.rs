@@ -100,7 +100,7 @@ pub(crate) fn local(at: i64) -> Tm {
 }
 
 pub(crate) fn day(at: i64) -> String {
-    localtime::ymd(&local(at))
+    localtime::local_day(at)
 }
 
 pub(crate) fn compact_day(at: i64) -> String {
@@ -914,7 +914,7 @@ pub(crate) fn signals_with(
         channels: vec![
             ChannelRow {
                 id: "desktop",
-                label: if mac { "Mac" } else { "Desktop" },
+                label: wk_core::copy::desktop_label(mac),
                 on: on.contains(&Channel::Desktop),
             },
             ChannelRow {

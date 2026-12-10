@@ -1,0 +1,24 @@
+watchkeeper  ▲2 ■1 ✓2 ○1 ●2 ~4             Mac+Slack  14:32
+────────────────────────────────────────────────────────────────────────────────
+▶▲ ┌────────────────────────────────────────────────────────────────────────┐
+   │ ? Keyboard shortcuts — Watch keys                                      │
+ ▲ │────────────────────────────────────────────────────────────────────────│
+   │  ↑↓        move                                                        │
+ ■ │  ↵         jump to the session's terminal                              │
+   │  o         open session                                                │
+ ✓ │  n         jump to the session that has waited longest                 │
+ ✓ │  /         filter                                                      │
+ ○ │  g         group by                                                    │
+ ● │  p         pause pings                                                 │
+ ● │  a         copy attach command                                         │
+   │  y         copy resume command                                         │
+─ d│  m         mute pings for this session                                 │───
+Sho│                                                                        │
+pin│  Global keys                                                           │
+   │  1 Watch   2 Logbook   3 Signals   4 Settings   : command palette      │
+   │  ? help   q quit                                                       │
+   │                                                                        │
+   │                                                                        │
+   └────────────────────────────────────────────────────────────────────────┘
+
+  ?  toggle   esc  close

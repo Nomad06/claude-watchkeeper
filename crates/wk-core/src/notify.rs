@@ -113,19 +113,36 @@ fn esc(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
-/// Port of `message()` in `dispatch.sh`. Slack gets the status-line mission only,
-/// never the first-prompt guess.
-pub fn message(file: &Map<String, Value>, now: i64, minimal: bool) -> Message {
+/// What a ping says about a session: the parts `message` composes. The
+/// terminal app's Slack preview shows the same parts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Words {
+    pub icon: &'static str,
+    /// `needs you`, `is blocked` or `finished`.
+    pub what: &'static str,
+    pub folder: String,
+    /// The banner's mission: the status-line mission, else the first-prompt guess.
+    pub mission: Option<String>,
+    /// Slack's mission: the status-line mission only.
+    pub slack_mission: Option<String>,
+    pub next: Option<String>,
+    /// How long it has waited: `10m`.
+    pub ago: String,
+}
+
+/// The parts of `message()` in `dispatch.sh`, from a session file; with
+/// `minimal` (`notify_detail=minimal`) no mission and no next step.
+pub fn words(file: &Map<String, Value>, now: i64, minimal: bool) -> Words {
     let get = |k: &str| file.get(k);
     let cwd = text(alt(get("cwd"), None)).unwrap_or_default();
-    let folder = folder_name(&cwd).unwrap_or("session");
+    let folder = folder_name(&cwd).unwrap_or("session").to_string();
     let (icon, what) = match text(get("state")).as_deref() {
         Some("blocked") => ("⛔", "is blocked"),
         Some("done") => ("✅", "finished"),
         _ => ("✋", "needs you"),
     };
     let ago = age(now - crate::sessions::epoch(get("updated_at")).unwrap_or(0));
-    let (mission, smission, next) = if minimal {
+    let (mission, slack_mission, next) = if minimal {
         (None, None, None)
     } else {
         (
@@ -134,22 +151,37 @@ pub fn message(file: &Map<String, Value>, now: i64, minimal: bool) -> Message {
             text(alt(get("next"), None)),
         )
     };
-    let title = format!("{icon} Claude {what} · {}", clean(folder));
+    Words {
+        icon,
+        what,
+        folder,
+        mission,
+        slack_mission,
+        next,
+        ago,
+    }
+}
+
+/// Port of `message()` in `dispatch.sh`. Slack gets the status-line mission only,
+/// never the first-prompt guess.
+pub fn message(file: &Map<String, Value>, now: i64, minimal: bool) -> Message {
+    let w = words(file, now, minimal);
+    let title = format!("{} Claude {} · {}", w.icon, w.what, clean(&w.folder));
     let mut parts = Vec::new();
-    if let Some(m) = &mission {
+    if let Some(m) = &w.mission {
         parts.push(clean(m));
     }
-    parts.push(format!("waiting {ago}"));
-    if let Some(n) = &next {
+    parts.push(format!("waiting {}", w.ago));
+    if let Some(n) = &w.next {
         parts.push(format!("next: {}", clean(n)));
     }
-    let mut slack = format!("{icon} *{}*", esc(folder));
-    if let Some(m) = &smission {
+    let mut slack = format!("{} *{}*", w.icon, esc(&w.folder));
+    if let Some(m) = &w.slack_mission {
         slack.push_str(" · ");
         slack.push_str(&esc(m));
     }
-    slack.push_str(&format!(" — {what}, waiting {ago}"));
-    if let Some(n) = &next {
+    slack.push_str(&format!(" — {}, waiting {}", w.what, w.ago));
+    if let Some(n) = &w.next {
         slack.push_str("\nNext: ");
         slack.push_str(&esc(n));
     }
@@ -200,10 +232,18 @@ pub fn secret(cx: &SendCtx, name: &str) -> Option<String> {
 }
 
 fn secret_exists(run: Runner, root: &Path, keychain: bool, name: &str) -> bool {
+    secret_known(run, root, keychain, name) == Some(true)
+}
+
+/// Whether the secret `name` exists, without reading it: the secret file, or
+/// `security` without `-w`. `None` when the Keychain couldn't answer: the check
+/// timed out or `security` couldn't start. `security` exits non-zero (44) for
+/// an item it doesn't have, which is "no".
+fn secret_known(run: Runner, root: &Path, keychain: bool, name: &str) -> Option<bool> {
     if !keychain {
-        return root.join("secrets").join(name).is_file();
+        return Some(root.join("secrets").join(name).is_file());
     }
-    run(
+    match run(
         &Spec {
             program: "security",
             args: &["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", name],
@@ -213,14 +253,22 @@ fn secret_exists(run: Runner, root: &Path, keychain: bool, name: &str) -> bool {
             quiet: false,
         },
         Duration::from_secs(2),
-    )
-    .is_ok()
+    ) {
+        Ok(_) => Some(true),
+        Err(RunError::Failed) => Some(false),
+        Err(RunError::TimedOut | RunError::NotFound) => None,
+    }
 }
 
 /// Whether the Slack link exists, without reading it: `security` without `-w`
 /// (the Keychain), or the secret file.
 pub fn slack_linked(run: Runner, root: &Path, keychain: bool) -> bool {
     secret_exists(run, root, keychain, SLACK_SECRET)
+}
+
+/// `slack_linked`, or `None` when the Keychain couldn't answer.
+pub fn slack_link_known(run: Runner, root: &Path, keychain: bool) -> Option<bool> {
+    secret_known(run, root, keychain, SLACK_SECRET)
 }
 
 /// Whether all Slack app credentials exist, without reading them.
@@ -978,6 +1026,27 @@ mod tests {
     }
 
     #[test]
+    fn words_are_the_parts_of_the_message() {
+        let w = words(&session(), S0 + 600, false);
+        assert_eq!(
+            (w.icon, w.what, w.folder.as_str(), w.ago.as_str()),
+            ("✋", "needs you", "api", "10m")
+        );
+        assert_eq!(w.slack_mission.as_deref(), Some("fix flaky test"));
+        assert_eq!(w.next.as_deref(), Some("choose A or B"));
+        let mut f = session();
+        f.insert("mission".into(), Value::Null);
+        f.insert("mission_guess".into(), json!("a guess"));
+        let w = words(&f, S0 + 600, false);
+        assert_eq!(
+            (w.mission.as_deref(), w.slack_mission),
+            (Some("a guess"), None)
+        );
+        let w = words(&session(), S0 + 600, true);
+        assert_eq!((w.mission, w.slack_mission, w.next), (None, None, None));
+    }
+
+    #[test]
     fn message_like_dispatch() {
         let m = message(&session(), S0 + 600, false);
         assert_eq!(m.title, "✋ Claude needs you · api");
@@ -1221,6 +1290,35 @@ mod tests {
         );
         assert!(rec.calls.borrow().is_empty());
         assert_eq!(secret(&ctx(&run, d.path(), true, kc), "absent"), None);
+    }
+
+    /// M3: a Keychain check that timed out or couldn't start is not known,
+    /// never "no link"; `security` that runs and says no is "no link".
+    #[test]
+    fn slack_link_known_says_when_it_cannot_tell() {
+        let d = with_secret(URL);
+        let none = Rec::by_program(|_| Ok(vec![]));
+        let run = |s: &Spec, t| none.run(s, t);
+        assert_eq!(slack_link_known(&run, d.path(), false), Some(true));
+        assert_eq!(slack_link_known(&run, tempdir().path(), false), Some(false));
+        assert!(none.calls.borrow().is_empty());
+        // Found; not found (exit 44 is `Failed`); timed out; no `security`.
+        for (i, known) in [Some(true), Some(false), None, None]
+            .into_iter()
+            .enumerate()
+        {
+            let rec = Rec::by_program(move |_| match i {
+                0 => Ok(b"attributes".to_vec()),
+                1 => Err(RunError::Failed),
+                2 => Err(RunError::TimedOut),
+                _ => Err(RunError::NotFound),
+            });
+            let run = |s: &Spec, t| rec.run(s, t);
+            assert_eq!(slack_link_known(&run, d.path(), true), known);
+            let c = rec.calls.borrow();
+            assert_eq!(c.len(), 1);
+            assert!(!c[0].1.iter().any(|a| a == "-w" || a == "-g"));
+        }
     }
 
     #[test]

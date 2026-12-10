@@ -412,6 +412,10 @@ fn session(inp: &Inputs, base: Base, file: Option<Map<String, Value>>) -> Sessio
     }
 }
 
+/// Days a session file is kept after its last change: the hook deletes
+/// older ones (bash `find -mtime +7`), and Settings says so.
+pub const SESSION_FILE_DAYS: u64 = 7;
+
 /// The last non-empty component of `cwd`; `None` when there is none. The one
 /// copy of this rule: callers pick their own fallback (`?`, `session`).
 pub fn folder_name(cwd: &str) -> Option<&str> {
